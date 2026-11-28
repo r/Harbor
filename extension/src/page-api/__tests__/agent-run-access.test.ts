@@ -88,6 +88,22 @@ describe('agent.run receiving boundary', () => {
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['page_example_test_go_to']);
   });
 
+  it("tells the built-in model a page tool's annotation hints in its description, as the site's claims", async () => {
+    mocks.pageToolsForAgent.mockResolvedValue({
+      serverId: 'page:example.test', generation: 3,
+      tools: [
+        { name: 'where', description: 'Where the reader is', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+        { name: 'go_to', description: 'Scroll to an anchor', inputSchema: { type: 'object' } },
+      ],
+    });
+    await run();
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools.map((t: { description: string }) => t.description)).toEqual([
+      'From example.test: Where the reader is. The site says this tool only reads, changing nothing.',
+      'From example.test: Scroll to an anchor',
+    ]);
+  });
+
   it("offers the site's own server tools with no MCP grants and no allowlist, and doesn't list them twice", async () => {
     mocks.hasPermission.mockImplementation(async (_origin, scope) => !String(scope).startsWith('mcp:'));
     mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);

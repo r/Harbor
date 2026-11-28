@@ -68,6 +68,7 @@ import {
 } from './handlers';
 import { browserAPI } from '../browser-compat';
 import { forgetLatestPage, latestPage, notePageConnected } from './tab-pages';
+import { withToolHints } from './tool-hints';
 
 const PORT_NAME = 'harbor-page-api';
 
@@ -262,7 +263,9 @@ async function handleAgentRun(
       const pageTools = await pageToolsForAgent(ctx.origin, ctx.tabId);
       if (pageTools) {
         for (const t of pageTools.tools) {
-          tools.push({ serverId: pageTools.serverId, name: t.name, description: describedBySite(ctx.origin, t.description), inputSchema: t.inputSchema, generation: pageTools.generation });
+          // The model's tool format has no field for the page's annotation
+          // hints, so they're stated in the description, as the site's claims.
+          tools.push({ serverId: pageTools.serverId, name: t.name, description: withToolHints(describedBySite(ctx.origin, t.description), t.annotations), inputSchema: t.inputSchema, generation: pageTools.generation });
         }
       }
     }

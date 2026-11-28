@@ -98,9 +98,15 @@ description, it isn't prefixed with the site's host, so `_meta`'s
 declares an `outputSchema` should return an object that matches it: an MCP
 client may reject a call whose result has no `structuredContent`.
 
-Harbor's built-in agent's `agent.run()` sends its
-model only a name, description and input schema, because the model's tool
-format has no place for the rest.
+Harbor's built-in agent's `agent.run()` sends its model a name, description
+and input schema, because the model's tool format has no place for the rest.
+The annotation hints the page set are written into the description instead,
+as the site's claims, after the `From <host>:` prefix: for example "The site
+says this tool only reads, changing nothing." They follow MCP's meaning, so
+`destructiveHint` and `idempotentHint` are stated only for a tool that isn't
+read-only, and a hint that isn't set is left unsaid
+(`page-api/tool-hints.ts`). No Harbor gate reads them here either. The title
+and `outputSchema` don't reach the built-in model.
 
 A sync that fails validation is dropped as a whole, with a log line that
 names no page-supplied content (`no-payload-logs.test.ts`).
