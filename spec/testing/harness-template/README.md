@@ -43,6 +43,29 @@ Set `mock.languageModel.textSessionStreamTokens` to the text chunks your app sho
 
 See `mock.js` for the full control API (e.g. `mock.agent.toolsList`, `mock.agent.toolCallResult`).
 
+### Page tools (`document.modelContext`)
+
+The mock also installs `document.modelContext`, the page-tools registry from the current [WebMCP draft](https://webmachinelearning.github.io/webmcp/). A page registers its own tools and can call them directly, with no permission prompt:
+
+```js
+const registration = new AbortController();
+await document.modelContext.registerTool({
+  name: 'get_cart_items',
+  description: 'Returns current shopping cart contents',
+  inputSchema: { type: 'object', properties: {} },
+  execute: async (input, { signal }) => getCartFromDOM(),
+}, { signal: registration.signal });
+
+const [tool] = await document.modelContext.getTools();
+await document.modelContext.executeTool(tool, {});
+
+registration.abort();   // unregisters the tool; there is no removeTool()
+```
+
+`execute` is required; there's no `handler` alias. `registerTool()` and an unregistration both fire `toolchange` on `document.modelContext`. Tool annotations keep only the spec's four hints (`readOnlyHint`, `untrustedContentHint`, `consequentialHint`, `debugging`); MCP's `destructiveHint`, `idempotentHint` and `openWorldHint` are dropped.
+
+Like Harbor, which injects into the top frame only: a non-empty `exposedTo` on `registerTool()` rejects with `NotSupportedError`, and a non-empty `fromOrigins` on `getTools()` adds nothing. `mock.modelContext.tools` and `mock.modelContext.origin` let a test inspect or set the mock's state directly. `example.model-context.test.mjs` walks through registering, listing, calling and cancelling a tool.
+
 ### Multi-agent (`agent.agents`)
 
 The mock supports `agent.agents.register`, `unregister`, `getInfo`, `discover`, `list`, `invoke`, `send`, `onMessage` and `onInvoke`, with Harbor's shapes. `example.multi-agent.test.mjs` walks through a full flow.

@@ -6,7 +6,7 @@
 
 This repository contains a browser extension plus a small native bridge that implement the **[Web Agent API](spec/)** specification:
 
-- **Harbor** — The extension. Provides LLM connections (Ollama, OpenAI, Anthropic), hosts MCP servers, manages the native bridge, and exposes `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` (W3C [WebMCP](https://webmachinelearning.github.io/webmcp/); `navigator.modelContext` is the same object, kept as Harbor's older name) to web pages.
+- **Harbor** — The extension. Provides LLM connections (Ollama, OpenAI, Anthropic), hosts MCP servers, manages the native bridge, and exposes `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` (the [WebMCP draft](https://webmachinelearning.github.io/webmcp/)) to web pages.
 
 ---
 

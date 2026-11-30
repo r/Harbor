@@ -214,7 +214,7 @@ const result = await window.agent.tools.call({
 
 ## document.modelContext — page tools (WebMCP)
 
-Register your own JavaScript functions as tools the AI can call. This implements `registerTool()` from the [W3C WebMCP draft](https://webmachinelearning.github.io/webmcp/). The draft puts `modelContext` on `document`. `navigator.modelContext` is the same object, kept as Harbor's older name; `addTool`/`removeTool` are older aliases of `registerTool` and of aborting its signal. Both keep working.
+Register your own JavaScript functions as tools the AI can call. This implements `registerTool()` from the [W3C WebMCP draft](https://webmachinelearning.github.io/webmcp/). The draft puts `modelContext` on `document`; there's no `navigator.modelContext`, `addTool` or `removeTool`.
 
 ```javascript
 // Register a page tool. It runs in page context, so no server is needed.
@@ -249,7 +249,7 @@ const results = await window.agent.tools.call({
 registration.abort();
 ```
 
-To support browsers both with and without a native implementation, feature-detect: `const mc = document.modelContext ?? navigator.modelContext;`. Harbor adds the API shortly after the page starts, so a script that checks once at load can miss it: if `mc` is missing, register on the `agent-ready` event instead (`window.addEventListener('agent-ready', register, { once: true })`).
+Harbor adds the API shortly after the page starts, so a script that checks once at load can miss it: feature-detect with `document.modelContext`, and if it's missing, register on the `agent-ready` event instead (`window.addEventListener('agent-ready', register, { once: true })`).
 
 Page tools run in your page's JavaScript context, with no network or MCP server needed. The person's agent can call them too, during the `agent.run()` or `agent.chat.open()` your page starts. In `agent.run()`, Harbor's built-in agent sees them as `page:<host>/<tool>`. The person's own ACP agent (goose, Claude Code, Codex) gets them in both, as an MCP server named `page:<host>`. Page chat on Harbor's built-in model has no tools, so a page chat reaches your tools only when the person has chosen their own agent. Only the name, description and input schema leave the page, plus a `title`, `outputSchema` and `annotations` if you set them. Annotations such as `readOnlyHint` help the person's agent decide how to treat a tool; Harbor's own checks don't rely on them. They need no permission beyond the one that starts the run or chat. They last as long as the document: a reload drops them, and a hash or `pushState` change doesn't. Treat what your tools return as something an agent will read: return data, not instructions. The person's agent can also reach your page from outside the browser: if they open your page through their agent, or share the tab with it, the agent can list and call the same tools. So a page needs no "Ask" button of its own. Register your tools, and the person's agent can use them. See [WEB_AGENTS_API.md](WEB_AGENTS_API.md#page-tools-and-the-persons-agent).
 

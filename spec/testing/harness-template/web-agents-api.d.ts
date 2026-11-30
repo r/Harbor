@@ -1,5 +1,7 @@
 /**
- * TypeScript declarations for the Web Agent API (LanguageModel and window.agent).
+ * TypeScript declarations for the Web Agent API (LanguageModel, window.agent,
+ * and document.modelContext, the current WebMCP draft:
+ * https://webmachinelearning.github.io/webmcp/).
  * Generated from Harbor's spec/testing harness; matches the real API surface.
  */
 
@@ -95,6 +97,69 @@ interface ApiError {
   code: string;
   message: string;
   details?: unknown;
+}
+
+// document.modelContext — the current WebMCP draft's page-tools registry
+// (https://webmachinelearning.github.io/webmcp/). Harbor's polyfill injects
+// into the top frame only, so exposedTo and fromOrigins reach no other
+// frame, and the declarative form API isn't implemented.
+
+interface ToolAnnotations {
+  readOnlyHint?: boolean;
+  untrustedContentHint?: boolean;
+  consequentialHint?: boolean;
+  debugging?: boolean;
+}
+
+interface ToolExecuteCallbackOptions {
+  signal: AbortSignal;
+}
+
+type ToolExecuteCallback = (inputObject: Record<string, unknown>, options: ToolExecuteCallbackOptions) => Promise<unknown>;
+
+interface ModelContextTool {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema?: object;
+  outputSchema?: object;
+  execute: ToolExecuteCallback;
+  annotations?: ToolAnnotations;
+}
+
+interface ModelContextRegisterToolOptions {
+  /** Rejects with NotSupportedError if given any entries: Harbor has no other frame to reach. */
+  exposedTo?: string[];
+  signal?: AbortSignal;
+}
+
+interface ModelContextGetToolOptions {
+  /** Adds nothing in Harbor: no other frame is reachable, so the result is the same tools either way. */
+  fromOrigins?: string[];
+}
+
+interface ModelContextExecuteToolOptions {
+  signal?: AbortSignal;
+}
+
+/** A registered page tool, as getTools() returns it. Distinct from ToolDescriptor, which is agent.tools.list()'s shape. */
+interface Tool {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly inputSchema: object | null;
+  readonly outputSchema: object | null;
+  readonly source: unknown;
+  readonly origin: string;
+  readonly annotations: ToolAnnotations | null;
+}
+
+interface ToolActivatedEventInit extends EventInit {
+  toolName?: string;
+}
+
+interface ToolCancelEventInit extends EventInit {
+  toolName?: string;
 }
 
 interface AgentRunOptions {
@@ -292,6 +357,34 @@ declare global {
     oncontextoverflow: ((this: LanguageModel, ev: Event) => unknown) | null;
     clone(options?: { signal?: AbortSignal }): Promise<LanguageModel>;
     destroy(): undefined;
+  }
+
+  class ToolActivatedEvent extends Event {
+    constructor(type: string, eventInitDict?: ToolActivatedEventInit);
+    readonly toolName: string;
+  }
+
+  class ToolCancelEvent extends Event {
+    constructor(type: string, eventInitDict?: ToolCancelEventInit);
+    readonly toolName: string;
+  }
+
+  // document.modelContext. [SameObject]: the same ModelContext every time.
+  interface ModelContext extends EventTarget {
+    registerTool(tool: ModelContextTool, options?: ModelContextRegisterToolOptions): Promise<undefined>;
+    /** While `promise` is pending, the agent-facing tool list waits rather than syncing early. Returns undefined. */
+    waitForToolsUntil(promise: Promise<unknown>): undefined;
+    getTools(options?: ModelContextGetToolOptions): Promise<Tool[]>;
+    /** Needs no Harbor permission: this is the page calling its own code. */
+    executeTool(tool: Tool, inputObject?: Record<string, unknown>, options?: ModelContextExecuteToolOptions): Promise<string>;
+    ontoolchange: ((this: ModelContext, ev: Event) => unknown) | null;
+    /** Belongs to the declarative form API; defined, but Harbor never fires it. */
+    ontoolactivated: ((this: ModelContext, ev: ToolActivatedEvent) => unknown) | null;
+    ontoolcancel: ((this: ModelContext, ev: ToolCancelEvent) => unknown) | null;
+  }
+
+  interface Document {
+    readonly modelContext: ModelContext;
   }
 
   interface Window {
