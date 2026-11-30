@@ -113,10 +113,6 @@ Keep these apart in every piece of copy. Don't promote something to a higher gro
 - **Per-origin consent.** Harbor shows a consent prompt, keeps per-site grants and an audit log, and gives the person a record of what their agent did for each site.
 - **The Prompt API's `LanguageModel`.** Code written for Chrome's Prompt API runs on Harbor unchanged, on Harbor's built-in model or the person's own agent. Pages don't list or pick models; the person picks in Harbor. `LanguageModel.create()` asks the person for consent the first time a site uses it. It's text only for now, with no `tools` option. It replaces Harbor's older `window.ai`, a shape of the Prompt API that Chrome has since dropped.
 
-**In progress:**
-
-- **Aligning `document.modelContext` with the current WebMCP draft.** This removes Harbor's older `navigator.modelContext`, `addTool` and `removeTool`, and runs the applicable WebMCP Web Platform Tests.
-
 **Demonstrated in related prototypes, outside Harbor:**
 
 - **A modified goose harness** with a web pane, where the person and their agent use a website together. It reads the same MCP server link tags as Harbor and calls the page's tools.
@@ -308,7 +304,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 | Layer | Standard | Harbor's stance |
 |---|---|---|
 | Page calls a model | **Prompt API** (`LanguageModel`), W3C Web Machine Learning CG | Implement the spec itself, with the person's choice of backend. Contribute conformance and portability evidence. |
-| Page declares tools | **WebMCP** (`document.modelContext`), W3C Web Machine Learning CG | Implemented, and reachable by the person's own agent. Aligning with the current draft and its tests. |
+| Page declares tools | **WebMCP** (`document.modelContext`), W3C Web Machine Learning CG | Implements the current draft, checked against the applicable WebMCP Web Platform Tests, and reachable by the person's own agent. |
 | Agent finds a site's tools | MCP, with server discovery still being proposed | Reads MCP server link tags today. Will follow whichever discovery proposal settles. |
 | Agent reaches a company | Remote MCP, A2A, the Personal Agent Protocol, UCP, Web Bot Auth | Complementary. Harbor doesn't implement them. They're how the person's agent reaches companies directly. |
 | Page works with the person's own agent, under permissions | **No standard yet** | Experimental Agent API (`window.agent`). This is what Harbor would bring to a standards venue, as a proposal. |
