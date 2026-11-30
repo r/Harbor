@@ -14,14 +14,21 @@ const acp = vi.hoisted(() => ({
   createCalls: [] as Array<{ sessionId: string; agentId: string }>,
   destroyCalls: [] as string[],
   promptReplies: new Map<string, string>(),
+  promptFails: new Set<string>(),
+}));
+
+const llm = vi.hoisted(() => ({
+  calls: [] as Array<{ messages: Array<{ role: string; content: string }> }>,
+  reply: null as string | null,
 }));
 
 vi.mock('../harbor-core', () => ({
   harborRequest: vi.fn(async (type: string, payload?: unknown) => {
     if (type === 'system.getCapabilities') return { bridgeReady: true, hasConfiguredModel: true };
     if (type === 'llm.chat') {
-      const messages = (payload as { messages: Array<{ role: string; content: string }> }).messages;
-      return { content: `built-in reply to: ${messages.map((m) => m.content).join(' | ')}` };
+      const call = payload as { messages: Array<{ role: string; content: string }> };
+      llm.calls.push(call);
+      return { content: llm.reply ?? `built-in reply to: ${call.messages.map((m) => m.content).join(' | ')}` };
     }
     return {};
   }),
@@ -57,6 +64,9 @@ vi.mock('../acp-text-session', () => ({
     acp.destroyCalls.push(sessionId);
   }),
   promptAcpTextSession: vi.fn(async (sessionId: string, input: string) => {
+    if (acp.promptFails.has(sessionId)) {
+      return { ok: false, error: { error: { code: 'ERR_AGENT_FAILED', message: 'agent turn failed' } } };
+    }
     const text = acp.promptReplies.get(sessionId) ?? `agent reply to: ${input}`;
     return { ok: true, text };
   }),
@@ -87,6 +97,9 @@ beforeEach(() => {
   acp.createCalls.length = 0;
   acp.destroyCalls.length = 0;
   acp.promptReplies.clear();
+  acp.promptFails.clear();
+  llm.calls.length = 0;
+  llm.reply = null;
   consent.result = null;
   backend.setting = null;
   __lmSessionsForTests().clear();
@@ -163,6 +176,85 @@ describe('history bookkeeping on both backends', () => {
     await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'a follow-up' }));
     expect(vi.mocked(promptAcpTextSession)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(promptAcpTextSession).mock.calls[0][1]).not.toContain('earlier context');
+  });
+});
+
+describe('prefix on the built-in backend', () => {
+  it('merges the prefix text and the reply into one stored assistant turn', async () => {
+    const { sessionId } = (await create({ initialPrompts: [{ role: 'system', content: 'S' }] })).result!;
+    llm.reply = '-FILL';
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', {
+      sessionId, input: [{ role: 'user', content: 'Q' }, { role: 'assistant', content: 'PRE', prefix: true }],
+    }));
+    const session = __lmSessionsForTests().get(sessionId)!;
+    expect(session.history).toEqual([
+      { role: 'system', content: 'S' },
+      { role: 'user', content: 'Q' },
+      { role: 'assistant', content: 'PRE-FILL' },
+    ]);
+    // Sent to the model as the trailing assistant message, unmodified —
+    // that's what makes it a continuation, not a second-guessed rewrite.
+    expect(llm.calls[0].messages.at(-1)).toEqual({ role: 'assistant', content: 'PRE', prefix: true });
+  });
+
+  it("puts the responseConstraint schema instruction on the user's own input, never into the prefix text", async () => {
+    const { sessionId } = (await create()).result!;
+    llm.reply = '1}';
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', {
+      sessionId,
+      input: [{ role: 'user', content: 'Q' }, { role: 'assistant', content: '{"k":', prefix: true }],
+      responseConstraint: { type: 'object' },
+    }));
+    const sent = llm.calls[0].messages;
+    const prefixMsg = sent.at(-1)!;
+    expect(prefixMsg.content).toBe('{"k":'); // untouched — the model sees exactly what the page gave it
+    const userMsg = sent.at(-2)!;
+    expect(userMsg.content).toContain('Q');
+    expect(userMsg.content).toContain('Respond only with JSON matching this schema');
+  });
+});
+
+describe('a failed responseConstraint JSON check', () => {
+  it("adds nothing to the built-in backend's stored history", async () => {
+    const { sessionId } = (await create()).result!;
+    llm.reply = 'not json';
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'x', responseConstraint: { type: 'object' } }));
+    expect(__lmSessionsForTests().get(sessionId)!.history).toEqual([]);
+  });
+
+  it("adds nothing to an ACP session's stored history, but still clears its append queue", async () => {
+    backend.setting = { type: 'acp', agentId: 'agent-1' };
+    const { sessionId } = (await create()).result!;
+    await handleLanguageModelAppend(ctx('languageModel.append', { sessionId, input: [{ role: 'user', content: 'APPENDED' }] }));
+    acp.promptReplies.set(sessionId, 'not json');
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'y', responseConstraint: { type: 'object' } }));
+    // Only the append (not the turn that failed its JSON check) is in history.
+    expect(__lmSessionsForTests().get(sessionId)!.history).toEqual([{ role: 'user', content: 'APPENDED' }]);
+
+    const { promptAcpTextSession } = await import('../acp-text-session');
+    vi.mocked(promptAcpTextSession).mockClear();
+    acp.promptReplies.delete(sessionId);
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'z' }));
+    // The appended message was already sent on the failed turn above — a
+    // later turn must not resend it and duplicate it for the agent.
+    expect(vi.mocked(promptAcpTextSession).mock.calls[0][1]).not.toContain('APPENDED');
+  });
+});
+
+describe('ACP append queue', () => {
+  it("is cleared once the queued messages are sent, even when that turn's agent call itself fails", async () => {
+    backend.setting = { type: 'acp', agentId: 'agent-1' };
+    const { sessionId } = (await create()).result!;
+    await handleLanguageModelAppend(ctx('languageModel.append', { sessionId, input: [{ role: 'user', content: 'APPENDED' }] }));
+    acp.promptFails.add(sessionId);
+    const failed = await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'y' }));
+    expect((failed as { ok: boolean }).ok).toBe(false);
+
+    const { promptAcpTextSession } = await import('../acp-text-session');
+    vi.mocked(promptAcpTextSession).mockClear();
+    acp.promptFails.delete(sessionId);
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'z' }));
+    expect(vi.mocked(promptAcpTextSession).mock.calls[0][1]).not.toContain('APPENDED');
   });
 });
 

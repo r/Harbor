@@ -756,24 +756,30 @@ function normalizeInput(input: LanguageModelPrompt): LanguageModelMessage[] {
 }
 
 /**
- * A "system" message anywhere but index 0 is a TypeError; a `prefix: true`
- * message that isn't the last message, or isn't "assistant", is a
- * SyntaxError. The spec validates `prefix` only within one call's own
- * input — never against the stored history (amendment): a session whose
- * history already ends with a "prefix" message (recorded verbatim on a
- * past prefill turn) must not make the *next* prompt()/append() call fail
- * just because that old message is no longer last once the new input is
- * added.
+ * A "system" message is allowed only as `initialPrompts[0]` — nowhere
+ * else, and never in `prompt()`/`promptStreaming()`/`append()` input, not
+ * even at that input's own index 0 (those calls are never the start of
+ * the conversation). Anywhere else is a `TypeError`. `allowSystemAtStart`
+ * is true only for create()'s own call.
+ *
+ * A `prefix: true` message that isn't the last message, or isn't
+ * "assistant", is a SyntaxError. The spec validates `prefix` (like
+ * "system") only within one call's own input — never against the stored
+ * history: a session whose history already ends with a "prefix" message
+ * (recorded verbatim on a past prefill turn) must not make the *next*
+ * prompt()/append() call fail just because that old message is no longer
+ * last once the new input is added.
  */
-function validatePlacement(input: readonly LanguageModelMessage[], allowPrefix = true): void {
+function validatePlacement(input: readonly LanguageModelMessage[], options: { allowPrefix?: boolean; allowSystemAtStart?: boolean } = {}): void {
+  const { allowPrefix = true, allowSystemAtStart = false } = options;
   input.forEach((m, i) => {
-    if (m.role === 'system' && i !== 0) {
-      throw new TypeError('A "system" message may only be the first message in the conversation');
+    if (m.role === 'system' && !(allowSystemAtStart && i === 0)) {
+      throw new TypeError('A "system" message may only be the first message of initialPrompts');
     }
     if (m.prefix) {
       // Allowed only on the last message of a prompt()/promptStreaming()
-      // input (amendment) — never in initialPrompts or append(), even as
-      // that input's own last (or only) message.
+      // input — never in initialPrompts or append(), even as that
+      // input's own last (or only) message.
       if (!allowPrefix) {
         throw new DOMException('A "prefix" message is only allowed in prompt()/promptStreaming()', 'SyntaxError');
       }
@@ -785,11 +791,24 @@ function validatePlacement(input: readonly LanguageModelMessage[], allowPrefix =
 }
 
 /**
+ * A reply that doesn't parse as JSON, when `responseConstraint` was given
+ * (and not `omitResponseConstraintInput`), rejects with a `DOMException`
+ * named "SyntaxError" — not a plain JS `SyntaxError`, so it's consistent
+ * with every other rejection the spec defines as a DOMException.
+ */
+function checkJsonOrThrow(text: string): void {
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    throw new DOMException(e instanceof Error ? e.message : 'Invalid JSON', 'SyntaxError');
+  }
+}
+
+/**
  * Records one completed turn: `input` plus the model's `reply`. When
  * `input`'s last message is a prefill (`prefix: true`, role "assistant"),
  * the prefix text and the reply are stored as one assistant turn — the
- * same message the person would have seen if they'd typed it themselves
- * (amendment: "store prefix + reply as one assistant turn").
+ * same message the person would have seen if they'd typed it themselves.
  */
 function pushTurn(history: LanguageModelMessage[], input: readonly LanguageModelMessage[], reply: string): void {
   const last = input[input.length - 1];
@@ -873,7 +892,7 @@ class LanguageModelImpl extends EventTarget {
   static async create(options: LanguageModelCreateOptions = {}): Promise<LanguageModelImpl> {
     if (options.signal?.aborted) throw options.signal.reason;
     const initialPrompts = normalizeMessages(options.initialPrompts);
-    validatePlacement(initialPrompts, false);
+    validatePlacement(initialPrompts, { allowPrefix: false, allowSystemAtStart: true });
     const unsupported = unsupportedOptionsReason(options);
     if (unsupported !== null) throw new DOMException(unsupported, 'NotSupportedError');
 
@@ -984,13 +1003,13 @@ class LanguageModelImpl extends EventTarget {
       throw toLanguageModelError(e, signal);
     }
     settle();
-    // Outside the try/catch above on purpose: a SyntaxError here must reach
-    // the page as-is, not get re-mapped to OperationError by
-    // toLanguageModelError. History only records a turn that actually
-    // passed this check — a reply that fails the responseConstraint JSON
-    // check adds nothing to history.
+    // Outside the try/catch above on purpose: checkJsonOrThrow's
+    // DOMException("SyntaxError") must reach the page as-is, not get
+    // re-mapped to OperationError by toLanguageModelError. History only
+    // records a turn that actually passed this check — a reply that
+    // fails the responseConstraint JSON check adds nothing to history.
     if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-      JSON.parse(text);
+      checkJsonOrThrow(text);
     }
     pushTurn(this.#history, messages, text);
     return text;
@@ -1031,6 +1050,13 @@ class LanguageModelImpl extends EventTarget {
     const entry = {
       abort(reason?: unknown) {
         if (settled) return;
+        // Settled *here*, synchronously, not left for pull() to notice
+        // later: a 'done' event already queued (delivered before this
+        // abort, but not yet read by pull()) must find the stream
+        // already settled when pull() finally processes it, or that
+        // late 'done' would still record a turn and close the stream a
+        // second time.
+        settle();
         void iterator.return?.();
         try { readableController?.error(reason); } catch { /* already closed or errored */ }
       },
@@ -1041,12 +1067,12 @@ class LanguageModelImpl extends EventTarget {
       if (options.signal.aborted) entry.abort(options.signal.reason);
       else options.signal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const settle = () => {
+    function settle() {
       if (settled) return;
       settled = true;
-      this.#inFlight.delete(entry);
+      session.#inFlight.delete(entry);
       options.signal?.removeEventListener('abort', onExternalAbort);
-    };
+    }
 
     return new ReadableStream<string>({
       start(controller) {
@@ -1066,9 +1092,10 @@ class LanguageModelImpl extends EventTarget {
             settle();
             // Validate before recording — a reply that fails the
             // responseConstraint check adds nothing to history — and do it
-            // outside any catch that would re-map a SyntaxError.
+            // outside any catch that would re-map checkJsonOrThrow's own
+            // DOMException.
             if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-              JSON.parse(fullText);
+              checkJsonOrThrow(fullText);
             }
             pushTurn(session.#history, messages, fullText);
             controller.close();
@@ -1089,7 +1116,7 @@ class LanguageModelImpl extends EventTarget {
         } catch (e) {
           settle();
           try {
-            controller.error(e instanceof SyntaxError ? e : toLanguageModelError(e, options.signal));
+            controller.error(e instanceof DOMException && e.name === 'SyntaxError' ? e : toLanguageModelError(e, options.signal));
           } catch { /* destroy()/abort() already errored this controller */ }
         }
       },
@@ -1104,7 +1131,7 @@ class LanguageModelImpl extends EventTarget {
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
-    validatePlacement(messages, false);
+    validatePlacement(messages, { allowPrefix: false });
     const { signal, settle } = this.#trackedSignal(options.signal);
     try {
       await sendRequest('languageModel.append', { sessionId: this.#sessionId, input: messages }, signal);

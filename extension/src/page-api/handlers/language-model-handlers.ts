@@ -73,10 +73,11 @@ interface LanguageModelSessionState {
   /** Set only for a session on the person's own ACP agent, so clone() can open another on the same agent. */
   agentId?: string;
   /**
-   * append()ed messages not yet delivered to the ACP agent (amendment:
-   * "messages appended since the last turn are delivered to the agent
-   * with the next turn's input"). The built-in model doesn't need this —
-   * it's stateless, so `history` alone already carries every appended
+   * append()ed messages not yet delivered to the ACP agent — append()
+   * itself can't reach the agent (it's not a turn), so these are
+   * delivered along with the next prompt()/promptStreaming() turn's own
+   * input, then cleared. The built-in model doesn't need this — it's
+   * stateless, so `history` alone already carries every appended
    * message into the next prompt's `generationMessages`.
    */
   pendingAcpAppend: LanguageModelMessage[];
@@ -113,9 +114,9 @@ function isSamplingMode(value: unknown): value is LanguageModelSamplingMode {
  * Defence in depth: injected.ts already rejects a non-text
  * `expectedInputs`/`expectedOutputs` type or a non-empty `tools` before
  * ever sending a message, but a page can call these transport types
- * directly. Applies the same rule here (amendment): such a payload makes
- * availability() report "unavailable" and create() fail with
- * ERR_NOT_SUPPORTED.
+ * directly. Applying the same rule here makes availability() report
+ * "unavailable" and create() fail with ERR_NOT_SUPPORTED for the same
+ * payload.
  */
 function hasUnsupportedOptions(payload: { expectedInputs?: unknown; expectedOutputs?: unknown; tools?: unknown }): boolean {
   for (const key of ['expectedInputs', 'expectedOutputs'] as const) {
@@ -136,11 +137,11 @@ function hasUnsupportedOptions(payload: { expectedInputs?: unknown; expectedOutp
  *
  * A trailing prefill (`prefix: true`, role "assistant") has no ACP
  * protocol equivalent — `session/prompt` has no "continue this text"
- * primitive — so this asks the agent in plain language to continue from
- * it (amendment: "tell the agent to begin its reply with the prefix
- * text"). Best effort, same honesty bar as clone()'s own ACP path: the
- * agent is a chat assistant taking a text instruction, not a completion
- * engine honoring a protocol guarantee.
+ * primitive — so this tells the agent, in plain language, to begin its
+ * reply with the prefix text and continue from there. Best effort, same
+ * honesty bar as clone()'s own ACP path: the agent is a chat assistant
+ * taking a text instruction, not a completion engine honoring a
+ * protocol guarantee.
  */
 export function messagesToAcpInput(messages: LanguageModelMessage[]): string {
   const withoutSystem = messages.filter((m) => m.role !== 'system');
@@ -154,11 +155,24 @@ export function messagesToAcpInput(messages: LanguageModelMessage[]): string {
   return withoutSystem.map((m) => `${m.role}: ${m.content}`).join('\n\n');
 }
 
-/** Best-effort structured output: the schema is added to the input; the reply's own JSON-ness is checked client-side. */
+/**
+ * Best-effort structured output: the schema is added to the input; the
+ * reply's own JSON-ness is checked client-side. The instruction goes
+ * with the user's own input, never into a trailing prefix's text — the
+ * model must still see the prefix exactly as the page gave it. With a
+ * prefix, that means appending to the message *before* it (or, if
+ * there's nothing before it, adding a new one).
+ */
 function withResponseConstraint(messages: LanguageModelMessage[], schema: unknown): LanguageModelMessage[] {
   const instruction = `Respond only with JSON matching this schema:\n${JSON.stringify(schema)}`;
   if (messages.length === 0) return [{ role: 'user', content: instruction }];
   const last = messages[messages.length - 1];
+  if (last.role === 'assistant' && last.prefix) {
+    const rest = messages.slice(0, -1);
+    if (rest.length === 0) return [{ role: 'user', content: instruction }, last];
+    const target = rest[rest.length - 1];
+    return [...rest.slice(0, -1), { ...target, content: `${target.content}\n\n${instruction}` }, last];
+  }
   return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${instruction}` }];
 }
 
@@ -168,9 +182,9 @@ function withResponseConstraint(messages: LanguageModelMessage[], schema: unknow
 
 /**
  * Shared by the availability() handler and create()'s own step-3 check.
- * "available" requires one of (amendment): the person has selected an ACP
- * agent, or the bridge is ready AND at least one model is configured — the
- * bridge being merely *reachable* isn't enough, since it can be up with no
+ * "available" requires one of: the person has selected an ACP agent, or
+ * the bridge is ready AND at least one model is configured — the bridge
+ * being merely *reachable* isn't enough, since it can be up with no
  * model set up yet.
  */
 async function checkAvailability(): Promise<'available' | 'unavailable'> {
@@ -208,7 +222,7 @@ export async function handleLanguageModelCreate(ctx: RequestContext): HandlerRes
   const history = readMessages(payload.initialPrompts) ?? [];
   const samplingMode = isSamplingMode(payload.samplingMode) ? payload.samplingMode : 'balanced';
 
-  // Defence in depth (amendment): same option checks as injected.ts's own
+  // Defence in depth: same option checks as injected.ts's own
   // client-side validation, for a page that calls this transport type
   // directly instead of through LanguageModel.create().
   if (hasUnsupportedOptions(payload)) {
@@ -338,20 +352,23 @@ export async function preparePrompt(ctx: RequestContext): Promise<PromptRequest 
   const combined = session.history.concat(messages);
   const generationMessages = withSchema ? withResponseConstraint(combined, responseConstraint) : combined;
   // The ACP agent's own session already holds everything up to the last
-  // turn it was actually sent; anything append()ed since then (amendment)
-  // still needs to go along with *this* turn's own input, in order.
+  // turn it was actually sent; anything append()ed since then still
+  // needs to go along with *this* turn's own input, in order. Cleared
+  // here, not once the turn succeeds: these messages are being handed to
+  // this turn's own request right now, so a later failure of *this* turn
+  // must not resend them on the next one and duplicate them for the
+  // agent.
   const acpTurnInput = [...session.pendingAcpAppend, ...messages];
+  session.pendingAcpAppend = [];
   const acpInput = withSchema ? withResponseConstraint(acpTurnInput, responseConstraint) : acpTurnInput;
 
   return { sessionId, input: messages, generationMessages, acpInput, checkJson: withSchema, session };
 }
 
 /**
- * Records the turn in the session's stored history once it has an answer,
- * merging a trailing prefill (`prefix: true`) with the reply into one
- * assistant turn (amendment) — same rule as injected.ts's own `pushTurn`.
- * Clears any append()ed messages this turn just delivered to the ACP
- * agent, so they aren't sent again on the next one.
+ * Records the turn in the session's stored history once it has an
+ * answer, merging a trailing prefill (`prefix: true`) with the reply
+ * into one assistant turn — same rule as injected.ts's own `pushTurn`.
  */
 export function recordTurn(session: LanguageModelSessionState, input: LanguageModelMessage[], answer: string): void {
   const last = input[input.length - 1];
@@ -360,7 +377,6 @@ export function recordTurn(session: LanguageModelSessionState, input: LanguageMo
   } else {
     session.history.push(...input, { role: 'assistant', content: answer });
   }
-  session.pendingAcpAppend = [];
 }
 
 export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerResponse {
@@ -411,8 +427,8 @@ export async function handleLanguageModelAppend(ctx: RequestContext): HandlerRes
   // No generation, so no fresh model:prompt check: append() itself never
   // reaches a model or an agent. It still has to reach the ACP agent
   // *eventually*: these messages are queued and sent along with the next
-  // prompt()/promptStreaming() turn's own input (amendment), since an ACP
-  // session has no way to be told about a message outside a turn.
+  // prompt()/promptStreaming() turn's own input, since an ACP session
+  // has no way to be told about a message outside a turn.
   resolved.session.history.push(...messages);
   resolved.session.pendingAcpAppend.push(...messages);
   return successResponse(ctx.id, null);

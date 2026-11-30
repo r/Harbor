@@ -170,7 +170,7 @@ describe('LanguageModel IDL surface', () => {
     await expect(creating).rejects.toThrow();
   });
 
-  it('prompt() with a responseConstraint rejects a non-JSON reply with SyntaxError, not OperationError', async () => {
+  it('prompt() with a responseConstraint rejects a non-JSON reply with a DOMException named SyntaxError, not a plain JS SyntaxError or OperationError', async () => {
     const p = page();
     const session = await mkSession(p);
     const prompting = session.prompt('x', { responseConstraint: { type: 'object' } });
@@ -178,10 +178,11 @@ describe('LanguageModel IDL surface', () => {
     p.deliver({ response: { id: p.lastRequest('languageModel.prompt').id, ok: true, result: 'not json' } });
     let error;
     try { await prompting; } catch (e) { error = e; }
-    expect(error?.constructor?.name).toBe('SyntaxError');
+    expect(error?.constructor?.name).toBe('DOMException');
+    expect(error?.name).toBe('SyntaxError');
   });
 
-  it('promptStreaming() with a responseConstraint errors the stream with SyntaxError on a non-JSON reply', async () => {
+  it('promptStreaming() with a responseConstraint errors the stream with a DOMException named SyntaxError on a non-JSON reply', async () => {
     const p = page();
     const session = await mkSession(p);
     const iterator = session.promptStreaming('x', { responseConstraint: { type: 'object' } })[Symbol.asyncIterator]();
@@ -194,7 +195,8 @@ describe('LanguageModel IDL surface', () => {
     p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
     let error;
     try { await second; } catch (e) { error = e; }
-    expect(error?.constructor?.name).toBe('SyntaxError');
+    expect(error?.constructor?.name).toBe('DOMException');
+    expect(error?.name).toBe('SyntaxError');
   });
 
   it('omitResponseConstraintInput without a responseConstraint is a TypeError', async () => {
