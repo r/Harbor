@@ -2,10 +2,11 @@
 
 **JavaScript APIs injected into web pages for AI agent capabilities.**
 
-The Harbor extension injects two global objects into every web page:
+The Harbor extension injects these into every web page:
 
 - **`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
 - **`window.agent`** — Tools, browser access, sessions, and multi-agent communication
+- **`document.modelContext`** — The page's own tools, for the person's agent to call, implementing [WebMCP](https://webmachinelearning.github.io/webmcp/)
 
 These APIs are gated by feature flags configured in Harbor's sidebar.
 
@@ -514,7 +515,7 @@ try {
 
 Pages can register JavaScript functions as "page tools" that appear alongside MCP tools. Page tools execute in the page context. The person's agent can call them too (see [Page tools and the person's agent](#page-tools-and-the-persons-agent)).
 
-**Registration API:** `document.modelContext`, as in the [WebMCP draft](https://webmachinelearning.github.io/webmcp/). `navigator.modelContext` is the same object, kept as Harbor's older name.
+**Registration API:** `document.modelContext`, as in the [WebMCP draft](https://webmachinelearning.github.io/webmcp/). There's no `navigator.modelContext`, `addTool` or `removeTool`.
 
 #### document.modelContext.registerTool(tool, options?)
 
@@ -552,35 +553,51 @@ registration.abort();
 | `title` | no | A human-readable name, passed to the agent as MCP's `title` |
 | `inputSchema` | no | JSON Schema for the input |
 | `outputSchema` | no | JSON Schema for the result. Passed to the agent only when its `type` is `"object"`, as MCP requires; return a matching object |
-| `annotations` | no | MCP's tool hints: `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`. Harbor passes on only these, with the right types. They inform the person's agent; Harbor's own permission and policy checks ignore them |
-| `execute(input, { signal })` | yes | `handler` is accepted as an older name |
+| `annotations` | no | The spec's four tool hints: `readOnlyHint`, `untrustedContentHint`, `consequentialHint`, `debugging`. Harbor passes on only these, with the right types. They inform the person's agent; Harbor's own permission and policy checks ignore them (`debugging` in particular grants nothing) |
+| `execute(input, { signal })` | yes | Required; there is no `handler` alias |
 
-A `title`, `outputSchema` or `annotations` of the wrong type is left out; the tool still registers. `document.modelContext.tools` lists each tool with the fields Harbor kept.
+A `title`, `outputSchema` or `annotations` of the wrong type is left out; the tool still registers. Registering, and later unregistering, each fire a `toolchange` event on `document.modelContext`.
 
 The promise rejects with:
 
 - `InvalidStateError` for a duplicate name, an invalid name or an empty description.
-- `TypeError` when `execute` is missing.
+- `TypeError` when `execute` is missing, or when `inputSchema`/`outputSchema` is present but not an object.
 - the signal's abort reason when `options.signal` is already aborted.
-- `NotSupportedError` for a non-empty `options.exposedTo`. Harbor doesn't share a page's tools with other origins.
+- `NotSupportedError` for a non-empty `options.exposedTo`. Harbor's polyfill runs in the top frame only, so there's no other frame to expose a tool to.
 
-#### navigator.modelContext.addTool(descriptor) / removeTool(name)
+#### document.modelContext.getTools(options?)
 
-`addTool`/`removeTool` are older aliases of `registerTool` and of aborting its signal, kept on `navigator.modelContext`. Both keep working. `addTool` registers synchronously and replaces a tool of the same name; `removeTool(name)` returns `true` if a tool was removed.
-
-```javascript
-navigator.modelContext.addTool({ name: 'get_cart_items', description: '…', handler: async () => [] });
-navigator.modelContext.removeTool('get_cart_items');
-```
-
-#### navigator.modelContext.tools
-
-Read-only snapshot of all registered page tools.
+Resolves to this document's own tools, sorted by name, as `Tool` objects (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `source`, `origin`, `annotations`).
 
 ```javascript
-const tools = navigator.modelContext.tools;
+const tools = await document.modelContext.getTools();
 console.log(`${tools.length} page tools registered`);
 ```
+
+A non-empty `options.fromOrigins` adds nothing: Harbor's polyfill runs in the top frame only, so no other frame is reachable and the result is the same either way. An entry that isn't a valid, potentially trustworthy origin rejects the whole call with `SecurityError`.
+
+#### document.modelContext.executeTool(tool, inputObject?, options?)
+
+Runs a tool the page itself registered, returning a promise that resolves to the JSON string of its result. This is the page calling its own code, so it needs no Harbor permission.
+
+```javascript
+const [tool] = await document.modelContext.getTools();
+const result = await document.modelContext.executeTool(tool, { includeMetadata: true });
+```
+
+Rejects with `NotFoundError` if the tool isn't currently registered in this document, `DataError` if `inputObject` isn't a plain object, and `OperationError` if `execute` rejects or its result can't be serialized. Aborting `options.signal` aborts the `execute` call's own signal, rejects with the abort reason, and fires a `toolcancel` event on `document.modelContext`.
+
+#### document.modelContext.waitForToolsUntil(promise)
+
+While `promise` is pending (and for an implementation-defined timeout), Harbor holds off syncing the agent-facing tool list, so a page that registers several tools across a microtask or two doesn't flicker through a partial list. Returns `undefined`.
+
+#### Events on document.modelContext
+
+`ontoolchange` fires after each registration and unregistration. `ontoolcancel` (a `ToolCancelEvent` carrying `toolName`) fires when the person's agent's call to a page tool is cancelled, and on an `executeTool()` abort. `ontoolactivated` belongs to the declarative form API below, so it's defined — its constructor and handler work — but Harbor never fires it.
+
+#### The declarative form API isn't implemented
+
+The WebMCP draft also describes inferring tools from `<form>` markup. That part of the draft isn't implemented here; Harbor supports only the imperative `registerTool()` call above.
 
 #### Page tools in agent.tools.list()
 

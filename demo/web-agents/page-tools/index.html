@@ -36,7 +36,7 @@
         yourself, choose <strong>Share this tab with your agent</strong> there.
       </p>
       <p class="demo-text">What the page's functions did:</p>
-      <div id="log" class="log" aria-live="polite">Tools registered: reading_position, go_to (registerTool), count_words (addTool).</div>
+      <div id="log" class="log" aria-live="polite">Tools registered: reading_position, go_to, count_words.</div>
     </section>
 
     <article class="chapter demo-card">
@@ -63,7 +63,7 @@
     // checks once while loading can miss it: register now if it's there,
     // otherwise when Harbor says it's ready.
     function registerPageTools() {
-      const mc = document.modelContext ?? navigator.modelContext;
+      const mc = document.modelContext;
       if (!mc) return false;
       // The draft's API: async, an execute callback, unregister by aborting the signal.
       mc.registerTool({
@@ -85,7 +85,8 @@
         description: 'Scroll to a paragraph by its anchor (p1 to p5) and highlight it.',
         inputSchema: { type: 'object', properties: { anchor: { type: 'string' } }, required: ['anchor'] },
         outputSchema: { type: 'object', properties: { at: { type: 'string' } }, required: ['at'] },
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        // Not read-only (it scrolls and highlights), but nothing the person needs to confirm first.
+        annotations: { readOnlyHint: false, consequentialHint: false },
         execute: async ({ anchor }) => {
           const el = document.getElementById(String(anchor));
           if (!el || !el.matches('.chapter p')) throw new Error(`No paragraph with anchor "${anchor}"`);
@@ -94,12 +95,11 @@
           return { at: anchor };
         },
       });
-      // Harbor's older alias still works and reaches the agent too.
-      mc.addTool({
+      mc.registerTool({
         name: 'count_words',
         description: 'Count the words in a paragraph, by its anchor.',
         inputSchema: { type: 'object', properties: { anchor: { type: 'string' } }, required: ['anchor'] },
-        handler: async ({ anchor }) => {
+        execute: async ({ anchor }) => {
           const el = document.getElementById(String(anchor));
           if (!el) throw new Error(`No paragraph with anchor "${anchor}"`);
           const words = el.textContent.trim().split(/\s+/).length;
@@ -113,7 +113,7 @@
     if (!registerPageTools()) {
       log.textContent = 'Waiting for Harbor (or another WebMCP implementation). Without one, nothing changes.';
       window.addEventListener('agent-ready', () => {
-        if (registerPageTools()) log.textContent = 'Tools registered: reading_position, go_to (registerTool), count_words (addTool).';
+        if (registerPageTools()) log.textContent = 'Tools registered: reading_position, go_to, count_words.';
       }, { once: true });
     }
   </script>

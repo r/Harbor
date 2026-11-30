@@ -878,7 +878,7 @@ await window.agent.tools.call({
 
 #### Page Tools (`document.modelContext`)
 
-Pages can register JavaScript functions as tools available to the AI via the `document.modelContext` polyfill. Page tools run in the page's own JavaScript context and never cross the extension boundary.
+Pages register JavaScript functions as tools through `document.modelContext`, a `ModelContext` that implements the [WebMCP draft](https://webmachinelearning.github.io/webmcp/)'s imperative API. Page tools run in the page's own JavaScript context and never cross the extension boundary.
 
 **Registration:**
 ```javascript
@@ -887,19 +887,27 @@ await document.modelContext.registerTool({
   name: 'get_cart_items',
   description: 'Returns current shopping cart contents',
   inputSchema: { type: 'object', properties: {} },
-  execute: async (args, { signal }) => {
+  execute: async (input, { signal }) => {
     return getCartFromDOM();
   },
 }, { signal: registration.signal });
 ```
 
-**Listing:** Page tools appear in `agent.tools.list()` alongside MCP tools, with `serverId: 'page'` and a `page/` name prefix.
+`execute` is required; there is no `handler` alias. A successful registration fires a `toolchange` event on `document.modelContext`.
 
-**Calling:** `agent.tools.call({ tool: 'page/get_cart_items' })` executes the handler in page context. Bare names (without the `page/` prefix) also match if a page tool with that name exists.
+**Listing:** `document.modelContext.getTools()` resolves to this document's own tools, sorted by name. `agent.tools.list()` also lists them alongside MCP tools, with `serverId: 'page'` and a `page/` name prefix.
 
-**Removal:** Abort the signal (`registration.abort()`) to unregister the tool. `navigator.modelContext` is the same object, kept as Harbor's older name; `addTool`/`removeTool` are older aliases of `registerTool` and of aborting its signal (`navigator.modelContext.removeTool('get_cart_items')`). Both keep working.
+**Calling:** The person's agent reaches a page tool through `agent.tools.call({ tool: 'page/get_cart_items' })`, which Harbor's own permission and policy checks gate; bare names (without the `page/` prefix) also match if a page tool with that name exists. A page can also call its own tool directly with `document.modelContext.executeTool(tool, input)`; that needs no Harbor permission, since it's the page calling its own code, and it must not reach the background or the agent.
 
-**Note:** Page tools are not yet available to `agent.run()` (Phase 2).
+**Removal:** Abort the `signal` passed to `registerTool()` to unregister the tool; this also fires `toolchange`. There is no `removeTool()`.
+
+**Harbor's limits:** Harbor's polyfill injects into the top frame only (`all_frames: false`), so the spec's cross-frame behavior is unreachable here:
+- `registerTool()`'s `exposedTo`, if given any entries, rejects with `NotSupportedError`, because there's no other frame to expose the tool to.
+- `getTools()`'s `fromOrigins` adds nothing: the result is the same tools either way, since no other frame is reachable.
+- The declarative form API (tools inferred from `<form>` markup, part of the draft but not yet in the spec) isn't implemented. Harbor supports only the imperative `registerTool()` call.
+- `toolactivated`, which belongs to that declarative form API, is defined — its constructor and `ontoolactivated` handler work — but Harbor never fires it.
+
+A page's tools are offered to the person's agent, whether that's `agent.run()` on Harbor's built-in model or the person's own agent. Every call goes through Harbor's per-call policy check. See `docs/PAGE_TOOLS_FOR_AGENTS.md`.
 
 ---
 
@@ -1330,6 +1338,80 @@ dictionary ToolCallOptions {
 };
 
 // =============================================================================
+// Page Tools Types (document.modelContext — the WebMCP draft,
+// https://webmachinelearning.github.io/webmcp/)
+// =============================================================================
+
+dictionary ToolAnnotations {
+  boolean readOnlyHint = false;
+  boolean untrustedContentHint = false;
+  boolean consequentialHint = false;
+  boolean debugging = false;
+};
+
+dictionary ToolExecuteCallbackOptions {
+  required AbortSignal signal;
+};
+
+callback ToolExecuteCallback = Promise<any> (object inputObject, ToolExecuteCallbackOptions options);
+
+dictionary ModelContextTool {
+  required DOMString name;
+  USVString title;
+  required DOMString description;
+  object inputSchema;
+  object outputSchema;
+  required ToolExecuteCallback execute;
+  ToolAnnotations annotations;
+};
+
+dictionary ModelContextRegisterToolOptions {
+  sequence<USVString> exposedTo;
+  AbortSignal signal;
+};
+
+dictionary ModelContextGetToolOptions {
+  sequence<USVString> fromOrigins;
+};
+
+dictionary ModelContextExecuteToolOptions {
+  AbortSignal signal;
+};
+
+// A registered page tool, as returned by getTools(). Distinct from
+// ToolDescriptor above, which describes a tool as agent.tools.list() reports it.
+interface Tool {
+  readonly attribute DOMString name;
+  readonly attribute USVString title;
+  readonly attribute DOMString description;
+  readonly attribute object? inputSchema;
+  readonly attribute object? outputSchema;
+  readonly attribute WindowProxy? source;
+  readonly attribute USVString origin;
+  readonly attribute object? annotations;
+};
+
+dictionary ToolActivatedEventInit : EventInit {
+  DOMString toolName = "";
+};
+
+[Exposed=Window]
+interface ToolActivatedEvent : Event {
+  constructor(DOMString type, optional ToolActivatedEventInit eventInitDict = {});
+  readonly attribute DOMString toolName;
+};
+
+dictionary ToolCancelEventInit : EventInit {
+  DOMString toolName = "";
+};
+
+[Exposed=Window]
+interface ToolCancelEvent : Event {
+  constructor(DOMString type, optional ToolCancelEventInit eventInitDict = {});
+  readonly attribute DOMString toolName;
+};
+
+// =============================================================================
 // LanguageModel Types (the Prompt API — https://webmachinelearning.github.io/prompt-api/)
 // =============================================================================
 // LanguageModel itself, and its supporting types, are defined by the Prompt
@@ -1499,6 +1581,24 @@ interface Agent {
 
 partial interface Window {
   readonly attribute Agent agent;
+};
+
+// document.modelContext — the WebMCP draft's page-tools registry.
+// Harbor's exposedTo/fromOrigins limits are under "Harbor's limits" above.
+[Exposed=Window]
+interface ModelContext : EventTarget {
+  Promise<undefined> registerTool(ModelContextTool tool, optional ModelContextRegisterToolOptions options = {});
+  undefined waitForToolsUntil(Promise<any> promise);
+  Promise<sequence<Tool>> getTools(optional ModelContextGetToolOptions options = {});
+  Promise<DOMString> executeTool(Tool tool, optional object inputObject, optional ModelContextExecuteToolOptions options = {});
+  attribute EventHandler ontoolchange;
+  attribute EventHandler ontoolactivated;
+  attribute EventHandler ontoolcancel;
+};
+
+partial interface Document {
+  // [SameObject]: the same ModelContext every time.
+  readonly attribute ModelContext modelContext;
 };
 ```
 
