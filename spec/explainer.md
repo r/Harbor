@@ -902,7 +902,7 @@ await document.modelContext.registerTool({
 **Removal:** Abort the `signal` passed to `registerTool()` to unregister the tool; this also fires `toolchange`. There is no `removeTool()`.
 
 **Harbor's limits:** Harbor's polyfill injects into the top frame only (`all_frames: false`), so the spec's cross-frame behavior is unreachable here:
-- `registerTool()`'s `exposedTo`, if given any entries, rejects with `NotSupportedError`, because there's no other frame to expose the tool to.
+- `registerTool()`'s `exposedTo` entries are validated the way the spec requires (an invalid URL, or an origin that isn't potentially trustworthy, rejects with `SecurityError`), but a valid entry has no effect, because there's no other frame to expose the tool to.
 - `getTools()`'s `fromOrigins` adds nothing: the result is the same tools either way, since no other frame is reachable.
 - The declarative form API (tools inferred from `<form>` markup, part of the draft but not yet in the spec) isn't implemented. Harbor supports only the imperative `registerTool()` call.
 - `toolactivated`, which belongs to that declarative form API, is defined — its constructor and `ontoolactivated` handler work — but Harbor never fires it.

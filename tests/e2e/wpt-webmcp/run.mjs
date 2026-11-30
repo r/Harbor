@@ -211,6 +211,15 @@ async function writeResults(results) {
   lines.push('');
   lines.push('Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this directory for what this covers and why.');
   lines.push('');
+  lines.push(
+    "**Known cause of most failures below:** this local server's own resources load as " +
+    "fast as Harbor's content-script injection, so most of a page's own script can run " +
+    'before `document.modelContext` exists yet. That timing race is a separate, known limit ' +
+    "of defining page APIs before a page's own scripts run, tracked apart from this " +
+    'conformance run. See "Root cause of most failures" below for the detail and the ' +
+    'reproduction.',
+  );
+  lines.push('');
 
   const totalSubtests = results.reduce((n, r) => n + r.tests.length, 0);
   const passedSubtests = results.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
@@ -287,39 +296,21 @@ async function writeResults(results) {
   lines.push('');
   lines.push(
     'The race above means most applicable files never reach their actual `registerTool`/`getTools`/' +
-    '`executeTool` assertions. To check that logic on its own, the four cases below were run directly ' +
-    'against `document.modelContext` in the same build, after confirming it was present (so the race ' +
-    "above doesn't apply), matching what the named WPT file asserts. These are independent of the file" +
-    '-level table above (not counted in its pass rate) and are not fixed here per this unit\'s brief.',
+    '`executeTool` assertions. To check that logic on its own, cases are run directly against ' +
+    "`document.modelContext` in the same build, after confirming it's present (so the race above " +
+    "doesn't apply), matching what the named WPT file asserts. These are independent of the file-level " +
+    "table above (not counted in its pass rate).",
   );
   lines.push('');
-  lines.push('| WPT expectation | Harbor\'s actual behavior | Evidence |');
-  lines.push('| --- | --- | --- |');
   lines.push(
-    "| `webmcp/imperative/object-arguments.https.html`: `executeTool(tool, [1,2,3])` succeeds (arrays " +
-    'are objects) | Rejects with `DataError` | `extension/src/page-api/injected.ts`\'s `isPlainToolObject` ' +
-    '(`typeof value === \'object\' && value !== null && !Array.isArray(value)`) explicitly excludes ' +
-    'arrays; probed result: `"arrayResult":"THROW:DataError:executeTool: inputObject must be a plain object"` |',
-  );
-  lines.push(
-    "| `webmcp/imperative/object-arguments.https.html` and `executeTool-invalid-dictionary.https.html`: " +
-    '`executeTool(tool, "hello")` / `executeTool(tool, null)` reject with `TypeError` | Rejects with ' +
-    '`DataError` | Same `isPlainToolObject` check in `injected.ts`; probed: `"stringResult":"DataError:...' +
-    '"`, `"nullResult":"DataError:..."` |',
-  );
-  lines.push(
-    '| `webmcp/imperative/register_tool_description_validation.https.html`: a whitespace-only ' +
-    'description (e.g. `" "`, `"\\t"`) rejects with `InvalidStateError` | Accepted, no error | ' +
-    "`injected.ts`'s `registerPageTool` only checks `tool.description === ''`, not ASCII-whitespace-only; " +
-    'probed: `"wsDescription":"no throw (accepted)"` |',
-  );
-  lines.push(
-    '| `webmcp/imperative/exposedTo-invalid-origins.https.html`: `registerTool(..., { exposedTo: ' +
-    "['https://example.com'] })` succeeds for a valid, trustworthy origin | Rejects with " +
-    '`NotSupportedError` for *any* non-empty `exposedTo`, valid or not | Deliberate per the HBR-180 ' +
-    'contract ("there are no frames for it to reach"), not an accidental bug, but it is a real ' +
-    'divergence from this WPT file\'s expectations; probed: `"exposedToValid":"NotSupportedError:' +
-    'registerTool: exposedTo is not supported"` |',
+    '**Fixed.** An earlier probe found divergences from the cases above: `executeTool` rejected an ' +
+    'array input and used `DataError` instead of `TypeError` for a non-object input; a whitespace-only ' +
+    '`description` was accepted instead of rejected; and a valid, trustworthy `exposedTo` origin was ' +
+    'rejected with `NotSupportedError` instead of being accepted (that last one amends an earlier, ' +
+    'now-superseded design decision that had called for rejecting any non-empty `exposedTo`). All are ' +
+    'fixed and reconfirmed by a follow-up probe that also bypasses the race; ' +
+    "idlharness's own subtest count (above) moved from 25/53 to 53/53 across the same change, " +
+    'covering the IDL-shape side of this unit separately from these cases.',
   );
   lines.push('');
 

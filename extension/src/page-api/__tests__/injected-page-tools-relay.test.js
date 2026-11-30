@@ -24,9 +24,18 @@ function page() {
     postMessage: vi.fn((data) => { posted.push(data); }),
   };
   const navigator = {};
-  const document = { querySelector: () => null, getElementById: () => null };
+  // A fresh class each call, not a plain object: document.modelContext is
+  // now an accessor on Document.prototype (not an own property), and
+  // injected.ts only defines that accessor once per Document.prototype —
+  // a shared class across tests would make every test after the first see
+  // the previous test's modelContext instance.
+  class Document {
+    querySelector() { return null; }
+    getElementById() { return null; }
+  }
+  const document = new Document();
   runInNewContext(script, {
-    window, navigator, document, crypto: webcrypto,
+    window, navigator, document, Document, crypto: webcrypto,
     console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,

@@ -20,9 +20,19 @@ const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
 function page({ origin = 'https://tale.example' } = {}) {
   const window = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
   const navigator = {};
-  const document = { querySelector: () => null, getElementById: () => null };
+  // A fresh class each call (not a plain object, and not shared across
+  // tests): document.modelContext resolves through Document.prototype, the
+  // way the IDL conformance fix requires, and injected.ts only defines
+  // that accessor once per Document.prototype — a shared class across
+  // tests would make every test after the first see the previous test's
+  // modelContext instance.
+  class Document {
+    querySelector() { return null; }
+    getElementById() { return null; }
+  }
+  const document = new Document();
   runInNewContext(script, {
-    window, navigator, document, crypto: webcrypto,
+    window, navigator, document, Document, crypto: webcrypto,
     console: { debug: vi.fn(), warn: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
@@ -33,7 +43,7 @@ function page({ origin = 'https://tale.example' } = {}) {
     EventTarget, Event, DOMException,
     URL, location: { origin },
   });
-  return { window, navigator, document, mc: document.modelContext };
+  return { window, navigator, document, Document, mc: document.modelContext };
 }
 
 const tool = (name, extra = {}) => ({
@@ -156,12 +166,57 @@ describe('registerTool', () => {
     expect(await mc.getTools()).toEqual([]);
   });
 
-  it('rejects a non-empty exposedTo with NotSupportedError', async () => {
+  it('accepts a valid, potentially trustworthy exposedTo entry, with no effect (no other frame to reach)', async () => {
     const { mc } = page();
-    await expect(mc.registerTool(tool('shared'), { exposedTo: ['https://other.example'] }))
-      .rejects.toMatchObject({ name: 'NotSupportedError' });
-    expect(await mc.getTools()).toEqual([]);
+    await expect(mc.registerTool(tool('shared'), { exposedTo: ['https://other.example'] })).resolves.toBeUndefined();
+    await expect(mc.registerTool(tool('local'), { exposedTo: ['http://localhost:3000'] })).resolves.toBeUndefined();
     await expect(mc.registerTool(tool('mine'), { exposedTo: [] })).resolves.toBeUndefined();
+    expect((await mc.getTools()).map(t => t.name).sort()).toEqual(['local', 'mine', 'shared']);
+  });
+
+  it.each([
+    ['an invalid URL', '/'],
+    ['a non-trustworthy origin (http)', 'http://example.com'],
+    ['a non-URL scheme', '*'],
+  ])('rejects exposedTo containing %s with SecurityError', async (_label, origin) => {
+    const { mc } = page();
+    await expect(mc.registerTool(tool('x'), { exposedTo: [origin] })).rejects.toMatchObject({ name: 'SecurityError' });
+    expect(await mc.getTools()).toEqual([]);
+  });
+
+  it('checks the signal before exposedTo: an already-aborted signal rejects with its reason, not SecurityError', async () => {
+    const { mc } = page();
+    const controller = new AbortController();
+    const reason = 'aborted';
+    controller.abort(reason);
+    await expect(mc.registerTool(tool('x'), { signal: controller.signal, exposedTo: ['about:blank#invalid'] }))
+      .rejects.toBe(reason);
+  });
+
+  it("aborting a failed registration's signal does not unregister a later tool of the same name", async () => {
+    const { mc } = page();
+    const ac1 = new AbortController();
+    await expect(mc.registerTool(tool('shared'), { signal: ac1.signal, exposedTo: ['http://insecure.example'] }))
+      .rejects.toMatchObject({ name: 'SecurityError' });
+    await mc.registerTool(tool('shared'));
+    ac1.abort();
+    expect((await mc.getTools()).map(t => t.name)).toEqual(['shared']);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['a single space', ' '],
+    ['only ASCII whitespace', ' \t\n\f\r '],
+  ])('rejects a description that is %s with InvalidStateError', async (_label, description) => {
+    const { mc } = page();
+    await expect(mc.registerTool(tool('x', { description }))).rejects.toMatchObject({ name: 'InvalidStateError' });
+  });
+
+  it('accepts a description with non-ASCII whitespace (U+000B, U+00A0) or padding', async () => {
+    const { mc } = page();
+    await expect(mc.registerTool(tool('a', { description: '\v' }))).resolves.toBeUndefined();
+    await expect(mc.registerTool(tool('b', { description: ' ' }))).resolves.toBeUndefined();
+    await expect(mc.registerTool(tool('c', { description: ' leading space' }))).resolves.toBeUndefined();
   });
 
   it('rejects a non-object inputSchema with a TypeError', async () => {
@@ -301,12 +356,49 @@ describe('executeTool', () => {
     expect(execute.mock.calls[0][0]).toEqual({});
   });
 
-  it('rejects a non-plain-object input with DataError', async () => {
+  it('runs with an array input, since arrays are objects', async () => {
+    const { mc } = page();
+    const execute = vi.fn(async (args) => args);
+    await mc.registerTool(tool('a', { execute }));
+    const [t] = await mc.getTools();
+    await expect(mc.executeTool(t, [1, 2, 3])).resolves.toBe(JSON.stringify([1, 2, 3]));
+    expect(execute.mock.calls[0][0]).toEqual([1, 2, 3]);
+  });
+
+  it.each([
+    ['a string', 'nope'],
+    ['a number', 123],
+    ['a boolean', true],
+    ['null', null],
+    ['a bigint', 10n],
+  ])('rejects %s input with a TypeError, not DataError', async (_label, input) => {
     const { mc } = page();
     await mc.registerTool(tool('a'));
     const [t] = await mc.getTools();
-    await expect(mc.executeTool(t, 'nope')).rejects.toMatchObject({ name: 'DataError' });
-    await expect(mc.executeTool(t, ['nope'])).rejects.toMatchObject({ name: 'DataError' });
+    await expect(mc.executeTool(t, input)).rejects.toMatchObject({ name: 'TypeError' });
+  });
+
+  it('rejects an object whose toJSON() returns undefined with a TypeError', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a'));
+    const [t] = await mc.getTools();
+    await expect(mc.executeTool(t, { toJSON: () => undefined })).rejects.toMatchObject({ name: 'TypeError' });
+  });
+
+  it('rejects a circular input object with a TypeError', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a'));
+    const [t] = await mc.getTools();
+    const circular = {};
+    circular.self = circular;
+    await expect(mc.executeTool(t, circular)).rejects.toMatchObject({ name: 'TypeError' });
+  });
+
+  it('rejects an object with a BigInt property with a TypeError', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a'));
+    const [t] = await mc.getTools();
+    await expect(mc.executeTool(t, { big: 10n })).rejects.toMatchObject({ name: 'TypeError' });
   });
 
   it('rejects with NotFoundError once the tool is unregistered, even for a Tool from an earlier getTools()', async () => {
@@ -430,5 +522,175 @@ describe('waitForToolsUntil', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('IDL conformance (idlharness-style checks)', () => {
+  it('ModelContext is exposed as a global, and document.modelContext is an instance of it', () => {
+    const { window, mc } = page();
+    expect(typeof window.ModelContext).toBe('function');
+    expect(mc).toBeInstanceOf(window.ModelContext);
+  });
+
+  it('new ModelContext() is an illegal constructor', () => {
+    const { window } = page();
+    expect(() => new window.ModelContext()).toThrow(/Illegal constructor/);
+  });
+
+  // esbuild's `bundle: true` (the real build — extension/build.mjs — unlike
+  // the unbundled `transformSync` every other test in this file uses)
+  // renames a class to `_Name` when the class refers to its own outer
+  // binding by name from inside its own body (confirmed directly against
+  // this project's esbuild). That broke `Tool.name` in a real build,
+  // caught only by the WPT idlharness run (RESULTS.md), not by this file's
+  // other tests. `Tool`'s static methods use `this`, not `Tool`, inside
+  // their own bodies to avoid it; this is the regression test for that.
+  it.each(['Tool', 'ModelContext', 'ToolActivatedEvent', 'ToolCancelEvent'])(
+    "%s.name survives a real bundled build (esbuild's bundle: true)",
+    async (name) => {
+      const { build } = await import('esbuild');
+      const result = await build({
+        stdin: { contents: source, loader: 'ts', sourcefile: 'injected.ts' },
+        bundle: true, format: 'iife', target: ['es2022'], write: false,
+      });
+      const code = result.outputFiles[0].text;
+      expect(code).not.toContain(`class _${name}`);
+      const win = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
+      class Document { querySelector() { return null; } getElementById() { return null; } }
+      const doc = new Document();
+      runInNewContext(code, {
+        window: win, navigator: {}, document: doc, Document, crypto: webcrypto,
+        console: { debug: vi.fn(), warn: vi.fn() },
+        CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
+        DOMException, AbortController, AbortSignal,
+        setTimeout, clearTimeout, Map, Set, Date, Math,
+        EventTarget, Event, URL, location: { origin: 'https://tale.example' },
+      });
+      expect(win[name].name).toBe(name);
+    },
+  );
+
+  it.each(['ModelContext', 'Tool', 'ToolActivatedEvent', 'ToolCancelEvent'])(
+    '%s is writable, configurable and non-enumerable on window, like a WebIDL interface object',
+    (name) => {
+      const { window } = page();
+      const d = Object.getOwnPropertyDescriptor(window, name);
+      expect(d.writable).toBe(true);
+      expect(d.configurable).toBe(true);
+      expect(d.enumerable).toBe(false);
+    },
+  );
+
+  it('Tool.length is 0, and new Tool() throws', () => {
+    const { window } = page();
+    expect(window.Tool.length).toBe(0);
+    expect(() => new window.Tool()).toThrow(/Illegal constructor/);
+  });
+
+  // The vm sandbox has its own TypeError, distinct from this file's, so
+  // `.toThrow(TypeError)` can't be used across that boundary (same reason
+  // other tests in this file assert `{ name: 'TypeError' }` instead) — the
+  // thrown value here isn't even a DOMException-style object with a
+  // `.name`, so check its constructor's name instead.
+  const throwsVmTypeError = (fn) => {
+    let error;
+    try { fn(); } catch (e) { error = e; }
+    expect(error).toBeDefined();
+    expect(error.constructor.name).toBe('TypeError');
+  };
+
+  it.each(['name', 'title', 'description', 'inputSchema', 'outputSchema', 'source', 'origin', 'annotations'])(
+    'Tool.prototype.%s is an enumerable accessor that brand-checks its receiver',
+    (attr) => {
+      const { window } = page();
+      const d = Object.getOwnPropertyDescriptor(window.Tool.prototype, attr);
+      expect(d.enumerable).toBe(true);
+      expect(typeof d.get).toBe('function');
+      throwsVmTypeError(() => d.get.call(window.Tool.prototype));
+      throwsVmTypeError(() => d.get.call({}));
+    },
+  );
+
+  it.each(['ontoolchange', 'ontoolactivated', 'ontoolcancel'])(
+    'ModelContext.prototype.%s is an enumerable accessor',
+    (attr) => {
+      const { window } = page();
+      const d = Object.getOwnPropertyDescriptor(window.ModelContext.prototype, attr);
+      expect(d.enumerable).toBe(true);
+      expect(typeof d.get).toBe('function');
+      expect(typeof d.set).toBe('function');
+    },
+  );
+
+  it.each(['registerTool', 'waitForToolsUntil', 'getTools', 'executeTool'])(
+    'ModelContext.prototype.%s is on the prototype, not the instance',
+    (op) => {
+      const { window, mc } = page();
+      expect(Object.prototype.hasOwnProperty.call(mc, op)).toBe(false);
+      expect(typeof window.ModelContext.prototype[op]).toBe('function');
+    },
+  );
+
+  it('operation lengths count only the required arguments', () => {
+    const { window } = page();
+    expect(window.ModelContext.prototype.registerTool.length).toBe(1);
+    expect(window.ModelContext.prototype.waitForToolsUntil.length).toBe(1);
+    expect(window.ModelContext.prototype.getTools.length).toBe(0);
+    expect(window.ModelContext.prototype.executeTool.length).toBe(1);
+  });
+
+  it('ModelContext.prototype.waitForToolsUntil brand-checks its receiver (throws synchronously: not async)', () => {
+    const { window } = page();
+    // `this = null` makes the `#brand in this` check itself throw its own
+    // TypeError, before reaching this method's own "Illegal invocation"
+    // message — still a brand-check failure, still a TypeError.
+    throwsVmTypeError(() => window.ModelContext.prototype.waitForToolsUntil.call(null, Promise.resolve()));
+    expect(() => window.ModelContext.prototype.waitForToolsUntil.call({}, Promise.resolve()))
+      .toThrow(/Illegal invocation/);
+  });
+
+  it.each(['registerTool', 'getTools', 'executeTool'])(
+    'ModelContext.prototype.%s brand-checks its receiver (rejects: an async WebIDL operation)',
+    async (op) => {
+      const { window } = page();
+      await expect(window.ModelContext.prototype[op].call(null, {}, {})).rejects.toMatchObject({ name: 'TypeError' });
+    },
+  );
+
+  it.each(['toolName'])('%s is a prototype getter on both ToolActivatedEvent and ToolCancelEvent', (attr) => {
+    const { window } = page();
+    for (const ctor of [window.ToolActivatedEvent, window.ToolCancelEvent]) {
+      const d = Object.getOwnPropertyDescriptor(ctor.prototype, attr);
+      expect(d).toBeDefined();
+      expect(typeof d.get).toBe('function');
+    }
+  });
+
+  it('document.modelContext is an accessor on Document.prototype, not an own property on document', () => {
+    const { document, Document } = page();
+    expect(Object.prototype.hasOwnProperty.call(document, 'modelContext')).toBe(false);
+    const d = Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext');
+    expect(d).toBeDefined();
+    expect(typeof d.get).toBe('function');
+  });
+
+  it('document.modelContext returns the same object every time (SameObject), even via the prototype accessor', () => {
+    const { document } = page();
+    expect(document.modelContext).toBe(document.modelContext);
+  });
+
+  it('Document.prototype.modelContext brand-checks its receiver', () => {
+    const { Document } = page();
+    const d = Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext');
+    let error;
+    try { d.get.call({}); } catch (e) { error = e; }
+    expect(error).toBeDefined();
+    expect(error.constructor.name).toBe('TypeError');
+  });
+
+  it("Document.prototype.modelContext's getter function is named \"get modelContext\", per WebIDL", () => {
+    const { Document } = page();
+    const d = Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext');
+    expect(d.get.name).toBe('get modelContext');
   });
 });

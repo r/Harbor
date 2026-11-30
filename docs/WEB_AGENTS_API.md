@@ -563,7 +563,7 @@ The promise rejects with:
 - `InvalidStateError` for a duplicate name, an invalid name or an empty description.
 - `TypeError` when `execute` is missing, or when `inputSchema`/`outputSchema` is present but not an object.
 - the signal's abort reason when `options.signal` is already aborted.
-- `NotSupportedError` for a non-empty `options.exposedTo`. Harbor's polyfill runs in the top frame only, so there's no other frame to expose a tool to.
+- `SecurityError` for an `options.exposedTo` entry that isn't a valid URL, or whose origin isn't potentially trustworthy. A valid, trustworthy entry is accepted and has no effect: Harbor's polyfill runs in the top frame only, so there's no other frame to expose a tool to.
 
 #### document.modelContext.getTools(options?)
 

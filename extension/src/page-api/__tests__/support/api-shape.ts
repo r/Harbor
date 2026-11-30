@@ -103,14 +103,20 @@ export function loadInjectedApi(
   const source = readFileSync(filePath, 'utf-8');
   const { code } = transformSync(source, { loader: 'ts', format: 'iife', target: 'es2022' });
 
-  const doc: Record<string, unknown> = {
+  // A fresh class each call, not a plain object: document.modelContext is
+  // an accessor on Document.prototype (not an own property), and
+  // injected.ts only defines that accessor once per Document.prototype —
+  // a shared class across calls would make the second call see the
+  // first's modelContext instance.
+  class Doc {
     getElementById(id: string) {
       return id === flagsElementId ? { textContent: JSON.stringify(flags) } : null;
-    },
+    }
     querySelector() {
       return null;
-    },
-  };
+    }
+  }
+  const doc: Doc & Record<string, unknown> = new Doc() as Doc & Record<string, unknown>;
   const win: Record<string, unknown> = {
     addEventListener() {},
     removeEventListener() {},
@@ -123,6 +129,7 @@ export function loadInjectedApi(
   const sandbox = {
     window: win,
     document: doc,
+    Document: Doc,
     navigator: nav,
     location: { origin: 'https://harbor-test.example' },
     crypto: { randomUUID: () => 'test-uuid' },
