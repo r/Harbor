@@ -66,6 +66,21 @@ The standards don't yet cover **permissioned access to a person's own agent**, a
 
 This track is an experiment. Its shape isn't settled, and it isn't an adopted standard. Say "experimental" or "proposed" every time.
 
+The Agent API is being narrowed to what only the person's agent can do:
+
+- **`agent.run()`:** hand a task to the person's agent.
+- **`agent.chat.open()`:** hand the conversation to the surface's own chat.
+- **`agent.sessions`:** longer-lived conversations with the person's agent.
+- **`agent.mcp.register()` and `discover()`:** point the agent to the site's own MCP server.
+- **Permissions:** the grants behind all of the above.
+
+Two parts are being removed:
+
+- **`agent.tools.list()` and `tools.call()`.** A page reaches its own tools through WebMCP. It reaches the person's installed tools only through the person's agent, never directly.
+- **The multi-agent API (`agent.agents.*`).** Work across several sites is orchestrated by the person's agent, which holds the person's authority, not by a website. A site that wants to plan a trip across vendors hands the plan to the person's agent.
+
+Browser control (`agent.browser.*`) stays a stopgap outside the proposal.
+
 The security problems here are real. Each needs an explicit answer:
 
 - Instructions from a website must stay distinguishable from the person's instructions.
