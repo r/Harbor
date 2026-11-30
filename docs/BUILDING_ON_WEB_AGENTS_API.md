@@ -2,7 +2,7 @@
 
 **Use this document in another project** when you want to build on the Web Agent API. Copy it into your repo (e.g. `docs/` or `.cursor/`) and point your AI assistant at it so it has clear examples, API surface, and capabilities.
 
-The Web Agent API is provided by **Harbor**: a single browser extension that injects `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper.pdf).
+The Web Agent API is provided by **Harbor**: a single browser extension that injects `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper/whitepaper.pdf).
 
 **The core idea: you choose everything.** Choose the LLM (Ollama, llamafile, OpenAI, Anthropic — whatever the user has configured). Choose the MCP servers (Brave Search, GitHub, filesystem, or your own). Choose the integration style (manual tool calls, autonomous agents, or page-registered tools). The API gives you building blocks, not opinions.
 
