@@ -128,7 +128,7 @@ interface ModelContextTool {
 }
 
 interface ModelContextRegisterToolOptions {
-  /** Rejects with NotSupportedError if given any entries: Harbor has no other frame to reach. */
+  /** Each entry is validated (SecurityError for an invalid URL or a non-trustworthy origin), but has no effect: Harbor has no other frame to reach. */
   exposedTo?: string[];
   signal?: AbortSignal;
 }
@@ -372,13 +372,13 @@ declare global {
   // document.modelContext. [SameObject]: the same ModelContext every time.
   interface ModelContext extends EventTarget {
     registerTool(tool: ModelContextTool, options?: ModelContextRegisterToolOptions): Promise<undefined>;
-    /** While `promise` is pending, the agent-facing tool list waits rather than syncing early. Returns undefined. */
+    /** While `promise` is pending, plus a single 10-second deadline from your first outstanding call (a later call can't push it out), the agent-facing tool list waits rather than syncing early. Omitting `promise` throws TypeError. Returns undefined. */
     waitForToolsUntil(promise: Promise<unknown>): undefined;
     getTools(options?: ModelContextGetToolOptions): Promise<Tool[]>;
-    /** Needs no Harbor permission: this is the page calling its own code. */
-    executeTool(tool: Tool, inputObject?: Record<string, unknown>, options?: ModelContextExecuteToolOptions): Promise<string>;
+    /** Needs no Harbor permission: this is the page calling its own code. Accepts any object, arrays included. */
+    executeTool(tool: Tool, inputObject?: object, options?: ModelContextExecuteToolOptions): Promise<string>;
     ontoolchange: ((this: ModelContext, ev: Event) => unknown) | null;
-    /** Belongs to the declarative form API; defined, but Harbor never fires it. */
+    /** Fires for every tool execution — an agent's call and your own executeTool() alike — right as it starts. */
     ontoolactivated: ((this: ModelContext, ev: ToolActivatedEvent) => unknown) | null;
     ontoolcancel: ((this: ModelContext, ev: ToolCancelEvent) => unknown) | null;
   }

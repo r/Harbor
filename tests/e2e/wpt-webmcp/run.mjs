@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// WebMCP WPT conformance run (HBR-180 unit U3).
+// WebMCP WPT conformance run (HBR-180 unit U3, amended in unit U4).
 //
 // Fetches the applicable web-platform-tests/wpt `webmcp/` test files at a
 // pinned commit (see manifest.mjs), serves them on http://127.0.0.1:8793,
@@ -7,7 +7,15 @@
 // temporary profile, and collects per-subtest testharness.js results.
 // Writes tests/e2e/wpt-webmcp/RESULTS.md.
 //
-// Usage: node wpt-webmcp/run.mjs [--keep-open]
+// Usage: node wpt-webmcp/run.mjs [--keep-open] [--gate-on-model-context]
+//
+// `--gate-on-model-context` is off by default. With it, this also runs a
+// second, diagnostic pass that holds every test behind one extra
+// promise_test waiting for document.modelContext (server.mjs's
+// MODEL_CONTEXT_GATE) — the same approach used to confirm fixes directly
+// during HBR-180's work — and RESULTS.md reports both: the page as it sees
+// the API today (the default pass, where load timing is what it is), and
+// with load timing set aside (clearly labeled as diagnostic).
 //
 // Follows docs/agent-workflow.md's "Known pitfalls": the RDP client's
 // evaluateJSAsync returns a grip for the returned promise, not its value, so
@@ -25,16 +33,21 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchFirefox } from '../../../scripts/firefox-runner.mjs';
 import { ensureCache, CACHE_ROOT } from './fetch.mjs';
 import { startServer } from './server.mjs';
-import { APPLICABLE_FILES, NOT_APPLICABLE, WINDOW_JS_WRAPPERS, WPT_COMMIT, WPT_REPO } from './manifest.mjs';
+import { APPLICABLE_FILES, NOT_APPLICABLE, SUBTEST_NOT_APPLICABLE, WINDOW_JS_WRAPPERS, WPT_COMMIT, WPT_REPO } from './manifest.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const keepOpen = process.argv.includes('--keep-open');
+const alsoGated = process.argv.includes('--gate-on-model-context');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const HOST = '127.0.0.1';
 const PORT = 8793;
 const PER_FILE_TIMEOUT_MS = 90_000;
 const OVERALL_DEADLINE_MS = 480_000;
+
+// The gate's own injected subtest (server.mjs's MODEL_CONTEXT_GATE), not
+// part of any WPT file — excluded from a gated pass's own counts.
+const GATE_SUBTEST_NAME = '__harbor_wait_for_model_context';
 
 function checkBuild() {
   const manifestPath = path.resolve(__dirname, '../../../extension/dist-firefox/manifest.json');
@@ -61,7 +74,7 @@ function checkPortFree(port) {
   }
 }
 
-async function loadWebExtDeps(signal) {
+async function loadWebExtDeps() {
   const require = createRequire(new URL('../package.json', import.meta.url));
   const base = path.dirname(require.resolve('web-ext'));
   const load = relative => import(pathToFileURL(path.join(base, 'lib', relative)).href);
@@ -83,21 +96,24 @@ function testUrlFor(relativePath, serverUrl) {
   return serverUrl(wrapper ? wrapper.url : relativePath);
 }
 
-async function main() {
-  checkBuild();
+/**
+ * Runs every APPLICABLE_FILES entry once, in one fresh Firefox profile, and
+ * returns `{ path, status, tests, excludedSubtests, error? }` per file.
+ * `gateOnModelContext` is server.mjs's diagnostic gate (see the file
+ * header); when on, this also strips the gate's own injected subtest.
+ */
+async function runOnce({ gateOnModelContext, label }) {
   checkPortFree(PORT);
-
-  console.log(`[wpt-webmcp] Pinned commit: ${WPT_REPO}@${WPT_COMMIT}`);
   await ensureCache();
-  const { close: closeServer, url: serverUrl } = await startServer({ cacheRoot: CACHE_ROOT, host: HOST, port: PORT });
-  console.log(`[wpt-webmcp] Serving ${CACHE_ROOT} on http://${HOST}:${PORT}`);
+  const { close: closeServer, url: serverUrl } = await startServer({ cacheRoot: CACHE_ROOT, host: HOST, port: PORT, gateOnModelContext });
+  console.log(`[wpt-webmcp] ${label}: serving ${CACHE_ROOT} on http://${HOST}:${PORT}`);
 
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(new Error('WPT conformance run timed out')), OVERALL_DEADLINE_MS);
 
-  const { deps, getRemote } = await loadWebExtDeps(controller.signal);
+  const { deps, getRemote } = await loadWebExtDeps();
   let session;
-  const results = []; // { path, status: 'ok' | 'timeout' | 'error', tests: [...], error? }
+  const results = [];
 
   try {
     const firstUrl = testUrlFor(APPLICABLE_FILES[0], serverUrl);
@@ -178,14 +194,24 @@ async function main() {
 
     for (const relativePath of APPLICABLE_FILES) {
       const testUrl = testUrlFor(relativePath, serverUrl);
-      console.log(`[wpt-webmcp] Running ${relativePath}`);
+      console.log(`[wpt-webmcp] [${label}] Running ${relativePath}`);
+      // A few otherwise-applicable files have some subtests that still need
+      // iframes, cross-origin hosts, or Permissions Policy (manifest.mjs's
+      // SUBTEST_NOT_APPLICABLE). Those are excluded from this file's own
+      // pass/fail numbers and reported separately, by name.
+      const exclusions = SUBTEST_NOT_APPLICABLE[relativePath] ?? [];
+      const excludedNames = new Set([...exclusions.map(e => e.name), GATE_SUBTEST_NAME]);
       try {
         const outcome = await runTestFile(testUrl, PER_FILE_TIMEOUT_MS);
-        results.push({ path: relativePath, ...outcome });
-        const passed = outcome.tests.filter(t => t.status === 'PASS').length;
-        console.log(`[wpt-webmcp]   ${outcome.status}: ${passed}/${outcome.tests.length} subtests passed`);
+        const excludedSubtests = outcome.tests
+          .filter(t => excludedNames.has(t.name))
+          .map(t => ({ name: t.name, reason: exclusions.find(e => e.name === t.name)?.reason ?? 'the diagnostic gate itself' }));
+        const tests = outcome.tests.filter(t => !excludedNames.has(t.name));
+        results.push({ path: relativePath, ...outcome, tests, excludedSubtests });
+        const passed = tests.filter(t => t.status === 'PASS').length;
+        console.log(`[wpt-webmcp]   ${outcome.status}: ${passed}/${tests.length} subtests passed${excludedSubtests.length ? ` (${excludedSubtests.length} excluded)` : ''}`);
       } catch (error) {
-        results.push({ path: relativePath, status: 'error', tests: [], error: error.message });
+        results.push({ path: relativePath, status: 'error', tests: [], excludedSubtests: [], error: error.message });
         console.log(`[wpt-webmcp]   error: ${error.message}`);
       }
     }
@@ -195,45 +221,41 @@ async function main() {
     await closeServer();
   }
 
-  await writeResults(results);
-  console.log(`[wpt-webmcp] Wrote ${path.join(__dirname, 'RESULTS.md')}`);
-
-  const totalSubtests = results.reduce((n, r) => n + r.tests.length, 0);
-  const passedSubtests = results.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
-  console.log(`[wpt-webmcp] ${passedSubtests}/${totalSubtests} subtests passed across ${results.length} applicable files`);
+  return results;
 }
 
-async function writeResults(results) {
-  const lines = [];
-  lines.push('# WebMCP web-platform-tests conformance run');
-  lines.push('');
-  lines.push(`Generated ${new Date().toISOString().slice(0, 10)} against [web-platform-tests/wpt@${WPT_COMMIT.slice(0, 12)}](https://github.com/${WPT_REPO}/tree/${WPT_COMMIT}/webmcp).`);
-  lines.push('');
-  lines.push('Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this directory for what this covers and why.');
-  lines.push('');
-  lines.push(
-    "**Known cause of most failures below:** this local server's own resources load as " +
-    "fast as Harbor's content-script injection, so most of a page's own script can run " +
-    'before `document.modelContext` exists yet. That timing race is a separate, known limit ' +
-    "of defining page APIs before a page's own scripts run, tracked apart from this " +
-    'conformance run. See "Root cause of most failures" below for the detail and the ' +
-    'reproduction.',
-  );
-  lines.push('');
+async function main() {
+  checkBuild();
 
+  console.log(`[wpt-webmcp] Pinned commit: ${WPT_REPO}@${WPT_COMMIT}`);
+  const todayResults = await runOnce({ gateOnModelContext: false, label: 'today' });
+
+  let diagnosticResults = null;
+  if (alsoGated) {
+    diagnosticResults = await runOnce({ gateOnModelContext: true, label: 'diagnostic: load timing set aside' });
+  }
+
+  await writeResults(todayResults, diagnosticResults);
+  console.log(`[wpt-webmcp] Wrote ${path.join(__dirname, 'RESULTS.md')}`);
+
+  const totalSubtests = todayResults.reduce((n, r) => n + r.tests.length, 0);
+  const passedSubtests = todayResults.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
+  console.log(`[wpt-webmcp] ${passedSubtests}/${totalSubtests} subtests passed across ${todayResults.length} applicable files`);
+  if (diagnosticResults) {
+    const dTotal = diagnosticResults.reduce((n, r) => n + r.tests.length, 0);
+    const dPassed = diagnosticResults.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
+    console.log(`[wpt-webmcp] diagnostic (load timing set aside): ${dPassed}/${dTotal} subtests passed across ${diagnosticResults.length} applicable files`);
+  }
+}
+
+function countsFor(results) {
   const totalSubtests = results.reduce((n, r) => n + r.tests.length, 0);
   const passedSubtests = results.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
-  const passedFiles = results.filter(r => r.status === 'ok' && r.tests.every(t => t.status === 'PASS')).length;
+  const passedFiles = results.filter(r => r.status === 'ok' && r.tests.length > 0 && r.tests.every(t => t.status === 'PASS')).length;
+  return { totalSubtests, passedSubtests, passedFiles };
+}
 
-  lines.push('## Counts');
-  lines.push('');
-  lines.push(`- Applicable files: ${results.length} (${passedFiles} fully passing)`);
-  lines.push(`- Subtests: ${passedSubtests}/${totalSubtests} passed`);
-  lines.push(`- Not applicable: ${NOT_APPLICABLE.length} files`);
-  lines.push('');
-
-  lines.push('## Applicable files');
-  lines.push('');
+function resultsTable(lines, results) {
   lines.push('| File | Status | Subtests | Failing subtest messages |');
   lines.push('| --- | --- | --- | --- |');
   for (const r of results) {
@@ -242,10 +264,45 @@ async function writeResults(results) {
     const failMessages = r.error
       ? [`runner error: ${r.error}`]
       : failing.map(t => `**${t.name}** (${t.status}): ${(t.message ?? '').replace(/\|/g, '\\|').slice(0, 300)}`);
-    const cell = failMessages.length ? failMessages.join('<br>') : '—';
+    const note = r.excludedSubtests?.length ? [`*${r.excludedSubtests.length} subtest(s) excluded — see "Not applicable subtests" below*`] : [];
+    const cell = [...failMessages, ...note].join('<br>') || '—';
     lines.push(`| \`${r.path}\` | ${r.status} | ${passed}/${r.tests.length} | ${cell} |`);
   }
   lines.push('');
+}
+
+async function writeResults(results, diagnosticResults) {
+  const lines = [];
+  lines.push('# WebMCP web-platform-tests conformance run');
+  lines.push('');
+  lines.push(`Generated ${new Date().toISOString().slice(0, 10)} against [web-platform-tests/wpt@${WPT_COMMIT.slice(0, 12)}](https://github.com/${WPT_REPO}/tree/${WPT_COMMIT}/webmcp).`);
+  lines.push('');
+  lines.push('Run with `npm run test:wpt-webmcp` from `tests/e2e/`. Add `--gate-on-model-context` to also run the diagnostic pass below. See `README.md` in this directory for what this covers and why.');
+  lines.push('');
+  lines.push(
+    "**Known cause of most failures below:** in Firefox, the `<script>` Harbor's content script " +
+    "inserts to inject `document.modelContext` (`run_at: document_start`, `async = false`) only runs " +
+    "after the page's own parser-blocking scripts finish parsing — it does not run earlier just because " +
+    "it was inserted earlier. A WPT test file's own first script runs before that point, so " +
+    '`document.modelContext` is reliably undefined when it does. This is deterministic in Firefox, not ' +
+    'a race that depends on network timing (see "Root cause" below for the direct reproduction). It is ' +
+    "a separate, known limit of defining page APIs before a page's own scripts run, tracked apart from " +
+    'this conformance run.',
+  );
+  lines.push('');
+
+  const { totalSubtests, passedSubtests, passedFiles } = countsFor(results);
+
+  lines.push('## Counts');
+  lines.push('');
+  lines.push(`- Applicable files: ${results.length} (${passedFiles} fully passing)`);
+  lines.push(`- Subtests: ${passedSubtests}/${totalSubtests} passed`);
+  lines.push(`- Not applicable: ${NOT_APPLICABLE.length} files`);
+  lines.push('');
+
+  lines.push('## Applicable files (as a page sees the API today)');
+  lines.push('');
+  resultsTable(lines, results);
 
   lines.push('## Not applicable');
   lines.push('');
@@ -256,61 +313,82 @@ async function writeResults(results) {
   }
   lines.push('');
 
-  lines.push('## Root cause of most failures: a page-load race, not registerTool/getTools/executeTool logic');
+  const excludedTotal = results.reduce((n, r) => n + (r.excludedSubtests?.length ?? 0), 0);
+  if (excludedTotal > 0) {
+    lines.push('## Not applicable subtests (within an otherwise applicable file)');
+    lines.push('');
+    lines.push(
+      "Most of a file's subtests are applicable, but these specific ones still need "
+      + 'iframes, cross-origin hosts, or Permissions Policy, so they are excluded from '
+      + "the counts above and not run as part of this file's own pass/fail numbers.",
+    );
+    lines.push('');
+    lines.push('| File | Subtest | Reason |');
+    lines.push('| --- | --- | --- |');
+    for (const r of results) {
+      for (const { name, reason } of r.excludedSubtests ?? []) {
+        lines.push(`| \`${r.path}\` | ${name} | ${reason} |`);
+      }
+    }
+    lines.push('');
+  }
+
+  lines.push('## Root cause of most failures: deterministic load timing, not a race');
   lines.push('');
   lines.push(
     'Most of the failures above share one message: `document.modelContext is undefined`, from the ' +
-    "test file's own first line of script. That is a real, reproducible race, independent of this " +
-    'runner: Harbor injects `document.modelContext` via a content script (`run_at: document_start`) ' +
-    'that creates a `<script src>` pointing at `page-api/injected.js` ' +
+    "test file's own first line of script. Harbor injects `document.modelContext` via a content script " +
+    '(`run_at: document_start`) that creates a `<script src>` pointing at `page-api/injected.js` ' +
     '(`extension/src/page-api/content-script.ts`, around the `script.src = chrome.runtime.getURL(...)` ' +
     'line). `script.async = false` only orders that script relative to other scripts Harbor itself ' +
-    "inserts the same way; it does not block the page's own parser, so an inline `<script>` already in " +
-    "the HTML — exactly what every one of these test files has — can run before Harbor's injected " +
-    'script has loaded and defined `document.modelContext`.',
+    "inserts the same way; it does not block the page's own parser. In Firefox, a dynamically inserted " +
+    '`<script>` like this one runs only once the parser has finished — confirmed directly with a probe ' +
+    "page carrying a 1.5-second parser-blocking script before any inline script: Harbor's own script " +
+    "was already in the DOM about 10ms after navigation started, but didn't run until the page reached " +
+    '`readyState: "interactive"`, after the slow script. A page\'s parse-time scripts — which is what ' +
+    "every one of these test files has — never see `document.modelContext`, regardless of network " +
+    'latency.',
   );
   lines.push('');
   lines.push(
-    'Reproduced twice, independent of warm-up: loading a test file as the very first page in a fresh ' +
-    'Firefox session, and navigating to a second test file after the extension had been running for ' +
-    'several seconds, both raced the same way — `document.modelContext` was `undefined` when the ' +
-    "page's own script ran, even though `document.readyState` later read `\"complete\"` and " +
-    '`document.modelContext` was present (confirmed `typeof document.modelContext === \'object\'`) a ' +
-    "moment later. This matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or " +
-    '`LanguageModel` are present immediately and always polls for them first (see `pageEval` in ' +
-    '`test-agent-invoke-lifecycle.mjs`) — so this is a pre-existing, systemic characteristic of ' +
-    "Harbor's page-API injection, not something new to document.modelContext or to HBR-180's work.",
-  );
-  lines.push('');
-  lines.push(
-    "This local server has effectively zero network latency (loopback, no TLS), which is the worst " +
-    "case for this race: a page's own resources (testharness.js, the test script) load just as fast " +
-    "as Harbor's local moz-extension:// script, so neither reliably wins. Over a real network, the " +
-    "page's own resources would typically take longer to fetch than Harbor's already-local script, " +
-    'giving Harbor more of a head start. This run cannot quantify that, so take the raw subtest counts ' +
-    'above as a lower bound, not a verdict on real-world behavior.',
+    'Reproduced on a cold first load and on two subsequent same-session navigations, all three timing ' +
+    'the same way. This is a pre-existing, systemic characteristic of Harbor\'s page-API injection, not ' +
+    "something new to document.modelContext or to HBR-180's work; it matches Harbor's own `tests/e2e` " +
+    'suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always ' +
+    "polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying " +
+    "injection timing is tracked separately, as defining page APIs before a page's own scripts run.",
   );
   lines.push('');
 
-  lines.push('## Findings independent of the race (verified directly, bypassing it)');
+  if (diagnosticResults) {
+    const d = countsFor(diagnosticResults);
+    lines.push('## Diagnostic: with load timing set aside');
+    lines.push('');
+    lines.push(
+      '**Not a measure of what a page sees today.** This pass holds every test behind one extra ' +
+      'promise_test that waits for `document.modelContext` to exist (`server.mjs`\'s `MODEL_CONTEXT_GATE`, ' +
+      'the same approach used to confirm fixes directly against this run during HBR-180\'s work), so the ' +
+      'root cause above cannot hide what these tests otherwise check. Run with ' +
+      '`npm run test:wpt-webmcp -- --gate-on-model-context`.',
+    );
+    lines.push('');
+    lines.push(`- Applicable files: ${diagnosticResults.length} (${d.passedFiles} fully passing)`);
+    lines.push(`- Subtests: ${d.passedSubtests}/${d.totalSubtests} passed`);
+    lines.push('');
+    resultsTable(lines, diagnosticResults);
+  }
+
+  lines.push('## Spec-versus-WPT: executeTool()\'s result');
   lines.push('');
   lines.push(
-    'The race above means most applicable files never reach their actual `registerTool`/`getTools`/' +
-    '`executeTool` assertions. To check that logic on its own, cases are run directly against ' +
-    "`document.modelContext` in the same build, after confirming it's present (so the race above " +
-    "doesn't apply), matching what the named WPT file asserts. These are independent of the file-level " +
-    "table above (not counted in its pass rate).",
-  );
-  lines.push('');
-  lines.push(
-    '**Fixed.** An earlier probe found divergences from the cases above: `executeTool` rejected an ' +
-    'array input and used `DataError` instead of `TypeError` for a non-object input; a whitespace-only ' +
-    '`description` was accepted instead of rejected; and a valid, trustworthy `exposedTo` origin was ' +
-    'rejected with `NotSupportedError` instead of being accepted (that last one amends an earlier, ' +
-    'now-superseded design decision that had called for rejecting any non-empty `exposedTo`). All are ' +
-    'fixed and reconfirmed by a follow-up probe that also bypasses the race; ' +
-    "idlharness's own subtest count (above) moved from 25/53 to 53/53 across the same change, " +
-    'covering the IDL-shape side of this unit separately from these cases.',
+    'The WebMCP draft\'s `executeTool()` resolves to the JSON serialization of the tool\'s result — a ' +
+    'JSON *string*, so a string result like `"Success"` serializes to `\'"Success"\'`, with the quote ' +
+    'characters included. Several of this directory\'s applicable WPT files (for example ' +
+    '`object-arguments.https.html`, `executeTool-abort.https.html`) instead assert the bare, unquoted ' +
+    'result (`assert_equals(result, "Success")`), which only holds if `executeTool()` returns the value ' +
+    'itself rather than its JSON form. Harbor follows the spec text here, not these WPT files: this is a ' +
+    'recorded spec-versus-WPT divergence, not a Harbor bug, and the affected subtests fail on that basis ' +
+    'alone even once load timing is set aside (see the diagnostic pass above, where present).',
   );
   lines.push('');
 

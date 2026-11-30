@@ -29,6 +29,9 @@ function page({ origin = 'https://tale.example' } = {}) {
   class Document {
     querySelector() { return null; }
     getElementById() { return null; }
+    get implementation() {
+      return { createHTMLDocument: () => new Document() };
+    }
   }
   const document = new Document();
   runInNewContext(script, {
@@ -36,7 +39,7 @@ function page({ origin = 'https://tale.example' } = {}) {
     console: { debug: vi.fn(), warn: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget` and `ToolCancelEvent`/
     // `ToolActivatedEvent extends Event`, evaluated when the class
     // declarations run, regardless of whether a test ever touches them.
@@ -304,14 +307,14 @@ describe('getTools', () => {
     expect(t.outputSchema).toEqual({ type: 'object', properties: { ok: {} } });
     expect(t.source).toBe(window);
     expect(t.origin).toBe('https://tale.example');
-    expect(t.annotations).toEqual({ readOnlyHint: true });
+    expect(t.annotations).toEqual({ readOnlyHint: true, untrustedContentHint: false, consequentialHint: false, debugging: false });
   });
 
   it('a tool registered with no title, outputSchema or annotations has none', async () => {
     const { mc } = page();
     await mc.registerTool(tool('plain'));
     const [t] = await mc.getTools();
-    expect(t.title).toBeUndefined();
+    expect(t.title).toBe('');
     expect(t.outputSchema).toBeNull();
     expect(t.annotations).toBeNull();
   });
@@ -497,7 +500,11 @@ describe('waitForToolsUntil', () => {
       let release;
       const held = new Promise((resolve) => { release = resolve; });
       mc.waitForToolsUntil(held);
-      await mc.registerTool(tool('a'));
+      // Not awaited: registerTool()'s own promise now settles in a later
+      // task (fake timers won't advance until asked), but the actual
+      // registration — and the sync it schedules — happens synchronously,
+      // before this call even returns.
+      mc.registerTool(tool('a'));
       await vi.advanceTimersByTimeAsync(0);
       expect(window.postMessage).not.toHaveBeenCalled();
       release();
@@ -514,7 +521,7 @@ describe('waitForToolsUntil', () => {
     try {
       const { mc, window } = page();
       mc.waitForToolsUntil(new Promise(() => {}));
-      await mc.registerTool(tool('a'));
+      mc.registerTool(tool('a'));
       await vi.advanceTimersByTimeAsync(0);
       expect(window.postMessage).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(10_000);
@@ -563,7 +570,7 @@ describe('IDL conformance (idlharness-style checks)', () => {
         console: { debug: vi.fn(), warn: vi.fn() },
         CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
         DOMException, AbortController, AbortSignal,
-        setTimeout, clearTimeout, Map, Set, Date, Math,
+        setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
         EventTarget, Event, URL, location: { origin: 'https://tale.example' },
       });
       expect(win[name].name).toBe(name);
@@ -692,5 +699,169 @@ describe('IDL conformance (idlharness-style checks)', () => {
     const { Document } = page();
     const d = Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext');
     expect(d.get.name).toBe('get modelContext');
+  });
+});
+
+describe('toolactivated (amended: fires for every execution)', () => {
+  it('fires once per executeTool() call, right after invoking execute (not after it settles)', async () => {
+    const { mc } = page();
+    const order = [];
+    mc.addEventListener('toolactivated', (e) => order.push(['toolactivated', e.toolName]));
+    let started;
+    const startedP = new Promise((r) => { started = r; });
+    await mc.registerTool(tool('a', { execute: () => { order.push(['execute started']); started(); return new Promise(() => {}); } }));
+    const [t] = await mc.getTools();
+    const call = mc.executeTool(t, {});
+    void call.catch(() => {});
+    await startedP;
+    expect(order).toEqual([['execute started'], ['toolactivated', 'a']]);
+  });
+
+  // Firing toolactivated for an agent-relayed call (runPageToolCall) is
+  // covered in injected-page-tools-relay.test.js, which already has the
+  // page_tools.call delivery harness this needs.
+
+  it('ToolActivatedEvent carries the instance that getTools() returns via events[0] instanceof ToolActivatedEvent', async () => {
+    const { mc, window } = page();
+    const events = [];
+    mc.addEventListener('toolactivated', (e) => events.push(e));
+    await mc.registerTool(tool('a', { execute: async () => 'result' }));
+    const [t] = await mc.getTools();
+    await mc.executeTool(t, {});
+    expect(events).toHaveLength(1);
+    expect(events[0]).toBeInstanceOf(window.ToolActivatedEvent);
+    expect(events[0].toolName).toBe('a');
+  });
+});
+
+describe('executeTool abort (amended order and already-aborted case)', () => {
+  it('an already-aborted signal rejects with the reason, without running execute or firing toolcancel', async () => {
+    const { mc } = page();
+    const execute = vi.fn();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    await mc.registerTool(tool('a', { execute }));
+    const [t] = await mc.getTools();
+    const controller = new AbortController();
+    const reason = 'already aborted';
+    controller.abort(reason);
+    await expect(mc.executeTool(t, {}, { signal: controller.signal })).rejects.toBe(reason);
+    expect(execute).not.toHaveBeenCalled();
+    expect(cancels).toEqual([]);
+  });
+
+  it('rejects synchronously (no extra microtask ticks) when already aborted', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a', { execute: vi.fn() }));
+    const [t] = await mc.getTools();
+    const controller = new AbortController();
+    controller.abort('already aborted');
+    let rejected = null;
+    mc.executeTool(t, {}, { signal: controller.signal }).catch((e) => { rejected = e; });
+    await Promise.resolve();
+    expect(rejected).toBe('already aborted');
+  });
+
+  it('on mid-call abort: rejects first, then aborts the callback signal with an AbortError DOMException, then fires toolcancel', async () => {
+    const { mc } = page();
+    const order = [];
+    let callbackSignal;
+    let started;
+    const startedP = new Promise((r) => { started = r; });
+    await mc.registerTool(tool('a', {
+      execute: (_input, { signal }) => new Promise(() => {
+        callbackSignal = signal;
+        signal.addEventListener('abort', () => order.push(['signal_aborted', signal.reason]));
+        started();
+      }),
+    }));
+    const [t] = await mc.getTools();
+    mc.addEventListener('toolcancel', () => order.push(['toolcancel']));
+    const controller = new AbortController();
+    const call = mc.executeTool(t, {}, { signal: controller.signal });
+    // Attached before abort(), so the rejection reaction is already queued
+    // by the time onAbort's own deferred (queueMicrotask) steps run —
+    // otherwise attaching .catch() after an already-settled promise would
+    // queue this reaction too late to show the real order.
+    const rejection = call.catch((e) => order.push(['execution_rejected', e]));
+    await startedP;
+    controller.abort('custom reason');
+    await rejection;
+    expect(order).toEqual([
+      ['execution_rejected', 'custom reason'],
+      ['signal_aborted', expect.anything()],
+      ['toolcancel'],
+    ]);
+    expect(callbackSignal.aborted).toBe(true);
+    expect(callbackSignal.reason).toBeInstanceOf(DOMException);
+    expect(callbackSignal.reason.name).toBe('AbortError');
+  });
+});
+
+describe('waitForToolsUntil (amended: one overall deadline, no-argument TypeError)', () => {
+  it('throws a TypeError when called with no argument', () => {
+    const { mc } = page();
+    expect(() => mc.waitForToolsUntil()).toThrow(/./);
+  });
+
+  it('does not throw when called with an explicit undefined (the argument was provided)', () => {
+    const { mc } = page();
+    expect(() => mc.waitForToolsUntil(undefined)).not.toThrow();
+  });
+
+  it('a later call cannot push the 10-second deadline out past the first hold', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mc, window } = page();
+      mc.waitForToolsUntil(new Promise(() => {})); // first hold: starts the one 10s deadline
+      mc.registerTool(tool('a'));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(window.postMessage).not.toHaveBeenCalled();
+      mc.waitForToolsUntil(new Promise(() => {})); // a later call must not reset the clock
+      await vi.advanceTimersByTimeAsync(4_000); // total 8s: still under the original 10s deadline
+      expect(window.postMessage).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000); // total 10s: the original deadline fires
+      expect(window.postMessage).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Document.prototype.modelContext on other documents (amended)', () => {
+  it('a document from createHTMLDocument() gets its own inert ModelContext, the same object every time', () => {
+    const { document } = page();
+    const other = document.implementation.createHTMLDocument();
+    expect(other.modelContext).toBeDefined();
+    expect(other.modelContext).toBe(other.modelContext);
+    expect(other.modelContext).not.toBe(document.modelContext);
+  });
+
+  it.each(['registerTool', 'getTools', 'executeTool'])('%s rejects with InvalidStateError on an inert ModelContext', async (method) => {
+    const { document } = page();
+    const inert = document.implementation.createHTMLDocument().modelContext;
+    const args = method === 'executeTool' ? [{}, {}] : method === 'registerTool' ? [tool('x')] : [];
+    await expect(inert[method](...args)).rejects.toMatchObject({ name: 'InvalidStateError' });
+  });
+
+  it('waitForToolsUntil throws (not rejects) InvalidStateError on an inert ModelContext', () => {
+    const { document } = page();
+    const inert = document.implementation.createHTMLDocument().modelContext;
+    expect(() => inert.waitForToolsUntil(Promise.resolve())).toThrow(expect.objectContaining({ name: 'InvalidStateError' }));
+  });
+
+  it("the top document's own modelContext still works normally", async () => {
+    const { mc } = page();
+    await expect(mc.registerTool(tool('a'))).resolves.toBeUndefined();
+  });
+});
+
+describe('executeTool DataError (amended: the narrow case this polyfill can still reach)', () => {
+  it('rejects with DataError for a boxed Number, whose JSON form is not an object', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a'));
+    const [t] = await mc.getTools();
+    // eslint-disable-next-line no-new-wrappers
+    await expect(mc.executeTool(t, new Number(1))).rejects.toMatchObject({ name: 'DataError' });
   });
 });

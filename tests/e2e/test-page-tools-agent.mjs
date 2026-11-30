@@ -154,6 +154,10 @@ try {
   await sleep(1000);
   frame = await currentFrame();
   let value = text => evaluate(frame.consoleActor, text);
+  // Without this, the console actor never emits pageError packets at all
+  // (test-getting-started.mjs's own pattern), so the pageErrors assertion
+  // at the end would pass even on a page that actually threw.
+  await remote.client.request({ to: frame.consoleActor, type: 'startListeners', listeners: ['PageError', 'ConsoleAPI'] });
 
   assert.equal(await value('document.title'), 'Page Tools — Web Agent API');
 
@@ -314,6 +318,9 @@ try {
   await sleep(1000);
   frame = await currentFrame();
   value = text => evaluate(frame.consoleActor, text);
+  // A reload is a new document, with its own console actor state — needs
+  // its own startListeners call to keep receiving pageError packets.
+  await remote.client.request({ to: frame.consoleActor, type: 'startListeners', listeners: ['PageError', 'ConsoleAPI'] });
   // The new document registers the demo's own tools again, but not
   // confirm_tools_present, which this test added only to the old document.
   const namesAfterReload = await waitForDemoTools();

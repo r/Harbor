@@ -59,7 +59,38 @@ export const APPLICABLE_FILES = [
   'webmcp/imperative/executeTool-error-window-onerror.https.html',
   'webmcp/imperative/executeTool-unregister-resolution-race.https.html',
   'webmcp/imperative/exposedTo-invalid-origins.https.html',
+  // Each has some subtests applicable to a top-frame-only polyfill and some
+  // that aren't (iframes, cross-origin, Permissions Policy) — see
+  // SUBTEST_NOT_APPLICABLE below, which names the ones that aren't.
+  'webmcp/imperative/model_context.https.html',
+  'webmcp/imperative/wait-for-tools-until.https.html',
 ];
+
+/**
+ * Per-subtest exclusions for a file that's otherwise applicable: a subtest
+ * name to a one-line reason, for the subtests within an APPLICABLE_FILES
+ * entry that still need iframes, cross-origin hosts, or Permissions Policy.
+ * RESULTS.md counts these separately from the file's own pass/fail numbers
+ * and lists them with NOT_APPLICABLE's reasons.
+ */
+export const SUBTEST_NOT_APPLICABLE = {
+  'webmcp/imperative/model_context.https.html': [
+    {
+      name: 'createHTMLDocument().modelContext rejects tool operations with InvalidStateError, with active document first',
+      reason: 'needs a working ModelContext in a same-origin iframe; Harbor injects only into the top frame',
+    },
+    {
+      name: 'createHTMLDocument().modelContext rejects tool operations with InvalidStateError, with inactive document first',
+      reason: 'needs a working ModelContext in a same-origin iframe; Harbor injects only into the top frame',
+    },
+  ],
+  'webmcp/imperative/wait-for-tools-until.https.html': [
+    {
+      name: 'waitForToolsUntil() throws NotAllowedError when the tools permissions policy is disabled',
+      reason: "needs a cross-origin iframe and Permissions Policy; Harbor injects only into the top frame",
+    },
+  ],
+};
 
 // `webmcp/idlharness.https.window.js` is a `.window.js` test: WPT's own
 // server wraps it in a generated HTML document with testharness.js and the
@@ -131,7 +162,6 @@ export const NOT_APPLICABLE = [
     'initial-about-blank-replacement-removes-tools.https.html',
     'initial-about-blank-shared-tool.https.html',
     'javascript-url-document-replacement.https.html',
-    'model_context.https.html',
     'opaque-origin-tools.https.html',
     'same-origin-iframe-registerTool-regression.https.html',
   ].map(name => ({ path: `webmcp/imperative/${name}`, reason: 'needs iframes or cross-frame exposure; Harbor injects only into the top frame' })),
@@ -141,7 +171,6 @@ export const NOT_APPLICABLE = [
   ...[
     'getTools-filtering.https.html',
     'unregister-during-executeTool.https.html',
-    'wait-for-tools-until.https.html',
   ].map(name => ({ path: `webmcp/imperative/${name}`, reason: "needs the WPT server's .sub substitution and cross-origin hosts (get_host_info()), plus iframes" })),
 
   // These files have no testharness.js and no assertions: pass/fail for

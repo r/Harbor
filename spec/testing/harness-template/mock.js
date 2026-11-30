@@ -620,9 +620,10 @@ export function installWebAgentsMock(global) {
   // extension/src/page-api/: a page registers its own tools and calls them
   // directly, with no permission prompt and no trip through Harbor.
   //
-  // Not mocked: cross-frame delivery (exposedTo, fromOrigins) and the
-  // declarative form API, because Harbor doesn't implement them either —
-  // its polyfill injects into the top frame only.
+  // Not mocked: actually reaching another frame with exposedTo/fromOrigins
+  // (both are validated, but have no effect — Harbor's polyfill injects
+  // into the top frame only, same as the real extension) and the
+  // declarative form API, which Harbor doesn't implement either.
 
   const SPEC_HINTS = ['readOnlyHint', 'untrustedContentHint', 'consequentialHint', 'debugging'];
 
@@ -697,20 +698,100 @@ export function installWebAgentsMock(global) {
     origin: 'http://localhost',
   };
 
+  const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+  const ASCII_WHITESPACE_ONLY = /^[\t\n\f\r ]*$/;
+
+  // ECMAScript object, arrays included — not a string, number, boolean,
+  // null, bigint or symbol. Used for executeTool()'s inputObject, which
+  // the spec types as `object` (any ECMAScript object), unlike
+  // isPlainObject above (used for inputSchema/outputSchema, and for
+  // annotations).
+  function isEcmaObject(value) {
+    return value !== null && (typeof value === 'object' || typeof value === 'function');
+  }
+
+  /**
+   * Runs a registered tool's execute callback the way executeTool() does:
+   * toolactivated fires right after invoking it, not once it settles; on
+   * abort, the returned promise rejects with the caller's reason first,
+   * then the callback's own signal aborts with an AbortError DOMException,
+   * then toolcancel fires — all deferred one microtask past the rejection,
+   * so the caller's own .then()/.catch() sees the rejection first.
+   */
+  function runExecuteTool(dispatch, registered, input, callerSignal) {
+    const controller = new AbortController();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn) => { if (!settled) { settled = true; fn(); } };
+      const onAbort = () => {
+        // Deferred a whole task, not just a microtask: a caller that calls
+        // abort() and only attaches its own .catch() afterwards (in a
+        // later statement) must still see that reaction queued before
+        // this step's own abort/toolcancel work — which needs the
+        // rejection itself to wait until the caller's synchronous code,
+        // including that later .catch(), has already run.
+        setTimeout(() => {
+          finish(() => reject(callerSignal.reason));
+          queueMicrotask(() => {
+            controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
+            dispatch(new ToolCancelEvent('toolcancel', { toolName: registered.name }));
+          });
+        }, 0);
+      };
+      callerSignal?.addEventListener('abort', onAbort, { once: true });
+
+      let resultPromise;
+      try {
+        resultPromise = registered.execute(input, { signal: controller.signal });
+      } catch (e) {
+        resultPromise = Promise.reject(e);
+      }
+      dispatch(new ToolActivatedEvent('toolactivated', { toolName: registered.name }));
+
+      Promise.resolve(resultPromise).then(
+        (result) => {
+          let serialized;
+          try {
+            serialized = JSON.stringify(result);
+          } catch (e) {
+            finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError')));
+            return;
+          }
+          if (serialized === undefined) {
+            finish(() => reject(new DOMException('The tool result could not be serialized', 'OperationError')));
+            return;
+          }
+          finish(() => resolve(serialized));
+        },
+        (e) => finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError'))),
+      ).finally(() => callerSignal?.removeEventListener('abort', onAbort));
+    });
+  }
+
   class ModelContext extends EventTarget {
     async registerTool(tool, options = {}) {
-      if (!tool || typeof tool.name !== 'string' || typeof tool.description !== 'string') {
-        throw new TypeError('registerTool requires a name and a description');
-      }
-      if (typeof tool.execute !== 'function') {
+      if (!tool || typeof tool.execute !== 'function') {
         throw new TypeError('registerTool requires an execute callback; there is no "handler" alias');
       }
       checkSerializable(tool.inputSchema, 'inputSchema');
       checkSerializable(tool.outputSchema, 'outputSchema');
-      if ((options.exposedTo ?? []).length > 0) {
-        // Harbor's polyfill runs in the top frame only, so there's no other
-        // frame to expose a tool to.
-        throw new DOMException('exposedTo is not supported', 'NotSupportedError');
+      if (typeof tool.name !== 'string' || !TOOL_NAME_PATTERN.test(tool.name)) {
+        throw new DOMException('registerTool: name must be 1-128 ASCII letters, digits, "_", "-" or "."', 'InvalidStateError');
+      }
+      if (typeof tool.description !== 'string' || ASCII_WHITESPACE_ONLY.test(tool.description)) {
+        throw new DOMException('registerTool: description must not be empty or all whitespace', 'InvalidStateError');
+      }
+      if (modelContextState.tools.has(tool.name)) {
+        throw new DOMException(`registerTool: a tool named "${tool.name}" is already registered`, 'InvalidStateError');
+      }
+      if (options.signal?.aborted) throw options.signal.reason;
+      // Each exposedTo entry is validated the way the spec requires, but
+      // has no effect: Harbor's polyfill runs in the top frame only, so
+      // there's no other frame to expose a tool to.
+      for (const origin of options.exposedTo ?? []) {
+        if (!isPotentiallyTrustworthyOrigin(origin)) {
+          throw new DOMException(`"${origin}" is not a potentially trustworthy origin`, 'SecurityError');
+        }
       }
       const registered = {
         name: tool.name,
@@ -734,8 +815,11 @@ export function installWebAgentsMock(global) {
     }
 
     waitForToolsUntil(promise) {
+      if (arguments.length === 0) throw new TypeError('waitForToolsUntil requires a promise');
       // The mock has no page_tools.sync flush to delay; it only tracks the
-      // promise so a test can observe that it was passed one.
+      // promise so a test can observe that it was passed one. (Harbor's own
+      // single 10-second deadline, counted from the first outstanding call,
+      // isn't simulated here — there's no flush timing to hold.)
       modelContextState.lastWaitFor = promise;
       return undefined;
     }
@@ -753,47 +837,30 @@ export function installWebAgentsMock(global) {
         .map(makeTool);
     }
 
-    async executeTool(tool, inputObject, options = {}) {
-      const registered = modelContextState.tools.get(tool?.name);
-      if (!registered) {
-        throw new DOMException(`Tool "${tool?.name}" is not registered`, 'NotFoundError');
-      }
-      const input = inputObject ?? {};
-      if (!isPlainObject(input)) {
-        throw new DOMException('inputObject must be a plain object', 'DataError');
-      }
-      const controller = new AbortController();
-      const onCallerAbort = () => controller.abort(options.signal.reason);
-      if (options.signal) {
-        if (options.signal.aborted) controller.abort(options.signal.reason);
-        else options.signal.addEventListener('abort', onCallerAbort, { once: true });
-      }
-      if (controller.signal.aborted) {
-        this.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName: registered.name }));
-        throw controller.signal.reason;
-      }
-      let result;
+    executeTool(tool, inputObject, options = {}) {
       try {
-        result = await registered.execute(input, { signal: controller.signal });
-      } catch (e) {
-        if (controller.signal.aborted) {
-          this.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName: registered.name }));
-          throw controller.signal.reason;
+        const registered = modelContextState.tools.get(tool?.name);
+        if (!registered) {
+          throw new DOMException(`Tool "${tool?.name}" is not registered`, 'NotFoundError');
         }
-        throw new DOMException(e instanceof Error ? e.message : String(e), 'OperationError');
-      } finally {
-        options.signal?.removeEventListener('abort', onCallerAbort);
-      }
-      let serialized;
-      try {
-        serialized = JSON.stringify(result);
+        if (options.signal?.aborted) {
+          // Already aborted: reject promptly with the reason; execute()
+          // never runs, and toolcancel never fires — the execution never
+          // started.
+          throw options.signal.reason;
+        }
+        let input;
+        if (inputObject === undefined) {
+          input = {};
+        } else if (isEcmaObject(inputObject)) {
+          input = inputObject; // arrays included
+        } else {
+          throw new TypeError('executeTool: inputObject must be an object');
+        }
+        return runExecuteTool((event) => this.dispatchEvent(event), registered, input, options.signal);
       } catch (e) {
-        throw new DOMException(e instanceof Error ? e.message : String(e), 'OperationError');
+        return Promise.reject(e);
       }
-      if (serialized === undefined) {
-        throw new DOMException('The tool result could not be serialized', 'OperationError');
-      }
-      return serialized;
     }
   }
 

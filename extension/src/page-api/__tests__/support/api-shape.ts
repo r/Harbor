@@ -154,6 +154,7 @@ export function loadInjectedApi(
     URL,
     setTimeout,
     clearTimeout,
+    queueMicrotask,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });

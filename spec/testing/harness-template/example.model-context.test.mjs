@@ -63,12 +63,28 @@ describe('document.modelContext in the mock', () => {
     expect(await globalThis.document.modelContext.getTools()).toEqual([]);
   });
 
-  it('rejects a non-empty exposedTo with NotSupportedError, since there is no other frame to reach', async () => {
+  it('rejects a duplicate or invalid name, or a whitespace-only description, with InvalidStateError', async () => {
+    await globalThis.document.modelContext.registerTool({ name: 'dup', description: 'd', execute: async () => {} });
+    await expect(globalThis.document.modelContext.registerTool({ name: 'dup', description: 'd', execute: async () => {} }))
+      .rejects.toMatchObject({ name: 'InvalidStateError' });
+    await expect(globalThis.document.modelContext.registerTool({ name: 'has space', description: 'd', execute: async () => {} }))
+      .rejects.toMatchObject({ name: 'InvalidStateError' });
+    await expect(globalThis.document.modelContext.registerTool({ name: 'ws', description: ' \t\n ', execute: async () => {} }))
+      .rejects.toMatchObject({ name: 'InvalidStateError' });
+  });
+
+  it('validates each exposedTo entry, but a valid one has no effect, since there is no other frame to reach', async () => {
     await expect(globalThis.document.modelContext.registerTool({
-      name: 'cross_frame',
-      description: 'Would need another frame',
+      name: 'cross_frame_invalid',
+      description: 'An invalid origin',
       execute: async () => {},
-    }, { exposedTo: ['https://example.com'] })).rejects.toMatchObject({ name: 'NotSupportedError' });
+    }, { exposedTo: ['http://insecure.example'] })).rejects.toMatchObject({ name: 'SecurityError' });
+
+    await expect(globalThis.document.modelContext.registerTool({
+      name: 'cross_frame_valid',
+      description: 'A valid, trustworthy origin',
+      execute: async () => {},
+    }, { exposedTo: ['https://example.com'] })).resolves.toBeUndefined();
   });
 
   it('executeTool() runs a registered tool and resolves to a JSON string', async () => {
@@ -97,16 +113,30 @@ describe('document.modelContext in the mock', () => {
       .rejects.toMatchObject({ name: 'NotFoundError' });
   });
 
-  it('executeTool() rejects a non-object input with DataError', async () => {
+  it('executeTool() accepts an array input (arrays are objects), and rejects a non-object with TypeError', async () => {
+    const execute = async (input) => input;
+    await globalThis.document.modelContext.registerTool({ name: 'typed_tool', description: 'Expects an object', execute });
+    const [tool] = await globalThis.document.modelContext.getTools();
+
+    await expect(globalThis.document.modelContext.executeTool(tool, [1, 2, 3])).resolves.toBe(JSON.stringify([1, 2, 3]));
+    await expect(globalThis.document.modelContext.executeTool(tool, 'not an object'))
+      .rejects.toThrow(TypeError);
+    await expect(globalThis.document.modelContext.executeTool(tool, null))
+      .rejects.toThrow(TypeError);
+  });
+
+  it('fires toolactivated for every execution, right as it starts', async () => {
     await globalThis.document.modelContext.registerTool({
-      name: 'typed_tool',
-      description: 'Expects an object',
-      execute: async () => ({}),
+      name: 'activated_tool',
+      description: 'Triggers toolactivated',
+      execute: async () => 'done',
     });
     const [tool] = await globalThis.document.modelContext.getTools();
 
-    await expect(globalThis.document.modelContext.executeTool(tool, 'not an object'))
-      .rejects.toMatchObject({ name: 'DataError' });
+    const activations = [];
+    globalThis.document.modelContext.addEventListener('toolactivated', (e) => activations.push(e.toolName));
+    await globalThis.document.modelContext.executeTool(tool, {});
+    expect(activations).toEqual(['activated_tool']);
   });
 
   it('fires toolcancel and rejects with the abort reason when the caller aborts executeTool()', async () => {
@@ -131,6 +161,21 @@ describe('document.modelContext in the mock', () => {
     await expect(call).rejects.toBe('stopped');
     expect(cancels).toEqual(['slow_tool']);
     expect(sawSignal.aborted).toBe(true);
+  });
+
+  it('title is "" when missing, and annotations is null when omitted entirely', async () => {
+    await globalThis.document.modelContext.registerTool({
+      name: 'plain_tool',
+      description: 'No title or annotations',
+      execute: async () => ({}),
+    });
+    const [tool] = await globalThis.document.modelContext.getTools();
+    expect(tool.title).toBe('');
+    expect(tool.annotations).toBeNull();
+  });
+
+  it('waitForToolsUntil() requires an argument', () => {
+    expect(() => globalThis.document.modelContext.waitForToolsUntil()).toThrow(TypeError);
   });
 
   it('keeps only the spec\'s four hints on a registered tool\'s annotations', async () => {

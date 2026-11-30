@@ -515,7 +515,7 @@ try {
 
 Pages can register JavaScript functions as "page tools" that appear alongside MCP tools. Page tools execute in the page context. The person's agent can call them too (see [Page tools and the person's agent](#page-tools-and-the-persons-agent)).
 
-**Registration API:** `document.modelContext`, as in the [WebMCP draft](https://webmachinelearning.github.io/webmcp/). There's no `navigator.modelContext`, `addTool` or `removeTool`.
+**Registration API:** `document.modelContext`, as in the [WebMCP draft](https://webmachinelearning.github.io/webmcp/). There's no `navigator.modelContext`, `addTool` or `removeTool`. It's the same object every time you read `document.modelContext`. A document other than the page's own — from `document.implementation.createHTMLDocument()`, say — gets its own, inert `modelContext`: `registerTool()`, `getTools()` and `executeTool()` reject, and `waitForToolsUntil()` throws, all with `InvalidStateError`.
 
 #### document.modelContext.registerTool(tool, options?)
 
@@ -550,13 +550,13 @@ registration.abort();
 |-------|----------|-------|
 | `name` | yes | 1–128 ASCII letters, digits, `_`, `-` or `.` |
 | `description` | yes | Must not be empty or only whitespace |
-| `title` | no | A human-readable name, passed to the agent as MCP's `title` |
+| `title` | no | A human-readable name, passed to the agent as MCP's `title`. `getTools()` reports `""` if you didn't give one |
 | `inputSchema` | no | JSON Schema for the input |
 | `outputSchema` | no | JSON Schema for the result. Passed to the agent only when its `type` is `"object"`, as MCP requires; return a matching object |
-| `annotations` | no | The spec's four tool hints: `readOnlyHint`, `untrustedContentHint`, `consequentialHint`, `debugging`. Harbor passes on only these, with the right types. They inform the person's agent; Harbor's own permission and policy checks ignore them (`debugging` in particular grants nothing) |
+| `annotations` | no | The spec's four tool hints: `readOnlyHint`, `untrustedContentHint`, `consequentialHint`, `debugging`, each converted to a boolean. If you give `annotations` at all — even `{}` — `getTools()` reports all four, defaulting any you didn't set to `false`; if you don't give it, `getTools()` reports `null`. They inform the person's agent; Harbor's own permission and policy checks ignore them (`debugging` in particular grants nothing) |
 | `execute(input, { signal })` | yes | Required; there is no `handler` alias |
 
-A `title`, `outputSchema` or `annotations` of the wrong type is left out; the tool still registers. Registering, and later unregistering, each fire a `toolchange` event on `document.modelContext`.
+A `title` or `outputSchema` of the wrong type is left out; the tool still registers. Registering, and later unregistering, each fire a `toolchange` event on `document.modelContext`. The promise settles in a later task — not within the same microtask — so aborting the signal right after the call still rejects it with the signal's reason.
 
 The promise rejects with:
 
@@ -585,15 +585,17 @@ const [tool] = await document.modelContext.getTools();
 const result = await document.modelContext.executeTool(tool, { includeMetadata: true });
 ```
 
-Rejects with `NotFoundError` if the tool isn't currently registered in this document, `DataError` if `inputObject` isn't a plain object, and `OperationError` if `execute` rejects or its result can't be serialized. Aborting `options.signal` aborts the `execute` call's own signal, rejects with the abort reason, and fires a `toolcancel` event on `document.modelContext`.
+`inputObject` can be any object, arrays included — accepts `{ anchor: 'p3' }` or `[1, 2, 3]` alike. Rejects with `NotFoundError` if the tool isn't currently registered in this document, `TypeError` if `inputObject` isn't an object (a string, number, boolean or `null`) or can't be turned into JSON (a circular structure, or a `toJSON()` that returns `undefined`), and `OperationError` if `execute` rejects or its result can't be serialized. `DataError` is reserved for the one case those checks don't already cover: an object whose JSON form, once parsed back, isn't itself an object — a boxed `new Number(1)`, say, which serializes to `"1"`.
+
+Aborting `options.signal` before `execute` even starts rejects promptly with the abort reason; no `toolcancel` fires, since the execution never started. Aborting mid-call rejects with the abort reason first, then aborts the `execute` call's own signal with an `AbortError` `DOMException` (not your raw abort reason — that's what the rejection itself carries), then fires `toolcancel`.
 
 #### document.modelContext.waitForToolsUntil(promise)
 
-While `promise` is pending (and for an implementation-defined timeout), Harbor holds off syncing the agent-facing tool list, so a page that registers several tools across a microtask or two doesn't flicker through a partial list. Returns `undefined`.
+While `promise` is pending, Harbor holds off syncing the agent-facing tool list, so a page that registers several tools across a microtask or two doesn't flicker through a partial list. There's a single 10-second deadline, counted from your *first* outstanding call — a later call while one is already pending can't push that deadline out. Omitting the argument throws `TypeError`. Returns `undefined`.
 
 #### Events on document.modelContext
 
-`ontoolchange` fires after each registration and unregistration. `ontoolcancel` (a `ToolCancelEvent` carrying `toolName`) fires when the person's agent's call to a page tool is cancelled, and on an `executeTool()` abort. `ontoolactivated` belongs to the declarative form API below, so it's defined — its constructor and handler work — but Harbor never fires it.
+`ontoolchange` fires after each registration and unregistration. `ontoolactivated` (a `ToolActivatedEvent` carrying `toolName`) fires for every tool execution — the person's agent calling a page tool, and your own `executeTool()` alike — right as it starts, not once it settles. `ontoolcancel` (a `ToolCancelEvent` carrying `toolName`) fires when the person's agent's call to a page tool is cancelled, and on an `executeTool()` abort.
 
 #### The declarative form API isn't implemented
 

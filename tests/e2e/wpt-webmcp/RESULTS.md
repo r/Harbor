@@ -2,17 +2,17 @@
 
 Generated 2026-11-30 against [web-platform-tests/wpt@db1f949d93f2](https://github.com/web-platform-tests/wpt/tree/db1f949d93f29c04ae8e7f2c89722c748943cf85/webmcp).
 
-Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this directory for what this covers and why.
+Run with `npm run test:wpt-webmcp` from `tests/e2e/`. Add `--gate-on-model-context` to also run the diagnostic pass below. See `README.md` in this directory for what this covers and why.
 
-**Known cause of most failures below:** this local server's own resources load as fast as Harbor's content-script injection, so most of a page's own script can run before `document.modelContext` exists yet. That timing race is a separate, known limit of defining page APIs before a page's own scripts run, tracked apart from this conformance run. See "Root cause of most failures" below for the detail and the reproduction.
+**Known cause of most failures below:** in Firefox, the `<script>` Harbor's content script inserts to inject `document.modelContext` (`run_at: document_start`, `async = false`) only runs after the page's own parser-blocking scripts finish parsing — it does not run earlier just because it was inserted earlier. A WPT test file's own first script runs before that point, so `document.modelContext` is reliably undefined when it does. This is deterministic in Firefox, not a race that depends on network timing (see "Root cause" below for the direct reproduction). It is a separate, known limit of defining page APIs before a page's own scripts run, tracked apart from this conformance run.
 
 ## Counts
 
-- Applicable files: 24 (1 fully passing)
-- Subtests: 53/126 passed
-- Not applicable: 62 files
+- Applicable files: 26 (1 fully passing)
+- Subtests: 55/131 passed
+- Not applicable: 60 files
 
-## Applicable files
+## Applicable files (as a page sees the API today)
 
 | File | Status | Subtests | Failing subtest messages |
 | --- | --- | --- | --- |
@@ -40,6 +40,8 @@ Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this di
 | `webmcp/imperative/executeTool-error-window-onerror.https.html` | ok | 0/6 | **Failed tool execution does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Tool execution returning circular object rejects and does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Tool execution returning a Symbol rejects and does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Tool execution returning an object with a BigInt property rejects and does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Tool execution returning an object whose toJSON() throws rejects and does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Tool execution returning an object with a throwing getter rejects and does not trigger window.onerror** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined" |
 | `webmcp/imperative/executeTool-unregister-resolution-race.https.html` | ok | 0/1 | **executeTool resolves successfully even when tool is unregistered synchronously after its promise resolves** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined" |
 | `webmcp/imperative/exposedTo-invalid-origins.https.html` | ok | 0/12 | **registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like / in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like * in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like https://example:bogus in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like https://U+d800.com in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like http://example.com in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like ftp://example.com in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like about:blank in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like about:srcdoc in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like https://example.com in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "Error: Should not have thrown for https://example.com"<br>**registerTool() throws SecurityError for invalid or non-potentially-trustworthy origins like http://localhost:3000 in exposedTo** (FAIL): promise_test: Unhandled rejection with value: object "Error: Should not have thrown for http://localhost:3000"<br>**registerTool() with abort signal reason because signal is processed before `exposedTo`** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined"<br>**Aborting a signal from a rejected registration must not unregister a later valid tool with the same name** (FAIL): promise_test: Unhandled rejection with value: object "TypeError: can't access property "registerTool", document.modelContext is undefined" |
+| `webmcp/imperative/model_context.https.html` | ok | 1/2 | **document.modelContext instanceof ModelContext** (FAIL): ModelContext is not defined<br>*2 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/wait-for-tools-until.https.html` | ok | 1/3 | **waitForToolsUntil() accepts non-promise values** (FAIL): can't access property "waitForToolsUntil", document.modelContext is undefined<br>**waitForToolsUntil() throws InvalidStateError in a document without a frame** (FAIL): assert_throws_dom: function "() => doc.modelContext.waitForToolsUntil(Promise.resolve())" threw object "TypeError: can't access property "waitForToolsUntil", doc.modelContext is undefined" that is not a DOMException InvalidStateError: property "code" is equal to undefined, expected 11<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
 
 ## Not applicable
 
@@ -94,12 +96,10 @@ Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this di
 | `webmcp/imperative/initial-about-blank-replacement-removes-tools.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/initial-about-blank-shared-tool.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/javascript-url-document-replacement.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
-| `webmcp/imperative/model_context.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/opaque-origin-tools.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/same-origin-iframe-registerTool-regression.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/getTools-filtering.https.html` | needs the WPT server's .sub substitution and cross-origin hosts (get_host_info()), plus iframes |
 | `webmcp/imperative/unregister-during-executeTool.https.html` | needs the WPT server's .sub substitution and cross-origin hosts (get_host_info()), plus iframes |
-| `webmcp/imperative/wait-for-tools-until.https.html` | needs the WPT server's .sub substitution and cross-origin hosts (get_host_info()), plus iframes |
 | `webmcp/imperative/abort-signal-after-iframe-removal-crash.https.html` | crash test: no testharness.js assertions, needs a crash-detecting runner |
 | `webmcp/imperative/cancel-reentrancy-crash.https.html` | crash test: no testharness.js assertions, needs a crash-detecting runner |
 | `webmcp/imperative/executeTool-same-document-navigation-crash.https.html` | crash test: no testharness.js assertions, needs a crash-detecting runner |
@@ -108,17 +108,59 @@ Run with `npm run test:wpt-webmcp` from `tests/e2e/`. See `README.md` in this di
 | `webmcp/imperative/permissions-policy.https.html` | needs Permissions Policy (and iframes) to disable/enable the tools feature |
 | `webmcp/imperative/non-secure.html` | needs a genuinely non-secure origin; 127.0.0.1 is a potentially-trustworthy (secure-context) origin even over plain HTTP, so this runner can't produce the insecure context the test requires |
 
-## Root cause of most failures: a page-load race, not registerTool/getTools/executeTool logic
+## Not applicable subtests (within an otherwise applicable file)
 
-Most of the failures above share one message: `document.modelContext is undefined`, from the test file's own first line of script. That is a real, reproducible race, independent of this runner: Harbor injects `document.modelContext` via a content script (`run_at: document_start`) that creates a `<script src>` pointing at `page-api/injected.js` (`extension/src/page-api/content-script.ts`, around the `script.src = chrome.runtime.getURL(...)` line). `script.async = false` only orders that script relative to other scripts Harbor itself inserts the same way; it does not block the page's own parser, so an inline `<script>` already in the HTML — exactly what every one of these test files has — can run before Harbor's injected script has loaded and defined `document.modelContext`.
+Most of a file's subtests are applicable, but these specific ones still need iframes, cross-origin hosts, or Permissions Policy, so they are excluded from the counts above and not run as part of this file's own pass/fail numbers.
 
-Reproduced twice, independent of warm-up: loading a test file as the very first page in a fresh Firefox session, and navigating to a second test file after the extension had been running for several seconds, both raced the same way — `document.modelContext` was `undefined` when the page's own script ran, even though `document.readyState` later read `"complete"` and `document.modelContext` was present (confirmed `typeof document.modelContext === 'object'`) a moment later. This matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`) — so this is a pre-existing, systemic characteristic of Harbor's page-API injection, not something new to document.modelContext or to HBR-180's work.
+| File | Subtest | Reason |
+| --- | --- | --- |
+| `webmcp/imperative/model_context.https.html` | createHTMLDocument().modelContext rejects tool operations with InvalidStateError, with active document first | needs a working ModelContext in a same-origin iframe; Harbor injects only into the top frame |
+| `webmcp/imperative/model_context.https.html` | createHTMLDocument().modelContext rejects tool operations with InvalidStateError, with inactive document first | needs a working ModelContext in a same-origin iframe; Harbor injects only into the top frame |
+| `webmcp/imperative/wait-for-tools-until.https.html` | waitForToolsUntil() throws NotAllowedError when the tools permissions policy is disabled | needs a cross-origin iframe and Permissions Policy; Harbor injects only into the top frame |
 
-This local server has effectively zero network latency (loopback, no TLS), which is the worst case for this race: a page's own resources (testharness.js, the test script) load just as fast as Harbor's local moz-extension:// script, so neither reliably wins. Over a real network, the page's own resources would typically take longer to fetch than Harbor's already-local script, giving Harbor more of a head start. This run cannot quantify that, so take the raw subtest counts above as a lower bound, not a verdict on real-world behavior.
+## Root cause of most failures: deterministic load timing, not a race
 
-## Findings independent of the race (verified directly, bypassing it)
+Most of the failures above share one message: `document.modelContext is undefined`, from the test file's own first line of script. Harbor injects `document.modelContext` via a content script (`run_at: document_start`) that creates a `<script src>` pointing at `page-api/injected.js` (`extension/src/page-api/content-script.ts`, around the `script.src = chrome.runtime.getURL(...)` line). `script.async = false` only orders that script relative to other scripts Harbor itself inserts the same way; it does not block the page's own parser. In Firefox, a dynamically inserted `<script>` like this one runs only once the parser has finished — confirmed directly with a probe page carrying a 1.5-second parser-blocking script before any inline script: Harbor's own script was already in the DOM about 10ms after navigation started, but didn't run until the page reached `readyState: "interactive"`, after the slow script. A page's parse-time scripts — which is what every one of these test files has — never see `document.modelContext`, regardless of network latency.
 
-The race above means most applicable files never reach their actual `registerTool`/`getTools`/`executeTool` assertions. To check that logic on its own, cases are run directly against `document.modelContext` in the same build, after confirming it's present (so the race above doesn't apply), matching what the named WPT file asserts. These are independent of the file-level table above (not counted in its pass rate).
+Reproduced on a cold first load and on two subsequent same-session navigations, all three timing the same way. This is a pre-existing, systemic characteristic of Harbor's page-API injection, not something new to document.modelContext or to HBR-180's work; it matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying injection timing is tracked separately, as defining page APIs before a page's own scripts run.
 
-**Fixed.** An earlier probe found divergences from the cases above: `executeTool` rejected an array input and used `DataError` instead of `TypeError` for a non-object input; a whitespace-only `description` was accepted instead of rejected; and a valid, trustworthy `exposedTo` origin was rejected with `NotSupportedError` instead of being accepted (that last one amends an earlier, now-superseded design decision that had called for rejecting any non-empty `exposedTo`). All are fixed and reconfirmed by a follow-up probe that also bypasses the race; idlharness's own subtest count (above) moved from 25/53 to 53/53 across the same change, covering the IDL-shape side of this unit separately from these cases.
+## Diagnostic: with load timing set aside
+
+**Not a measure of what a page sees today.** This pass holds every test behind one extra promise_test that waits for `document.modelContext` to exist (`server.mjs`'s `MODEL_CONTEXT_GATE`, the same approach used to confirm fixes directly against this run during HBR-180's work), so the root cause above cannot hide what these tests otherwise check. Run with `npm run test:wpt-webmcp -- --gate-on-model-context`.
+
+- Applicable files: 26 (23 fully passing)
+- Subtests: 127/131 passed
+
+| File | Status | Subtests | Failing subtest messages |
+| --- | --- | --- | --- |
+| `webmcp/idlharness.https.window.js` | ok | 53/53 | — |
+| `webmcp/tool-activated-event.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/tool-cancel-event.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/getTools.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/getTools-imperative-annotations.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/getTools-imperative-schema.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/object-arguments.https.html` | ok | 0/1 | **tool execution requires a JSON Object input argument; and Arrays are Objects** (FAIL): assert_equals: expected "Success" but got "\"Success\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_signal.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_toolchange.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_with_empty_annotation.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_with_schema.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_no_schema.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_name_validation.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_description_validation.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register_tool_invalid_json_schema.https.html` | ok | 8/8 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register-tool-title.https.html` | ok | 3/3 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/register-tool-input-schema-registers-same-name.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/duplicate_tool_registration.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/tool-re-registration-race.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/executeTool-abort.https.html` | ok | 5/7 | **executeTool() provides a non-aborted default AbortSignal when called without options** (FAIL): assert_equals: expected "success" but got "\"success\""<br>**concurrent executions of the same tool have independent AbortSignals** (FAIL): assert_equals: expected "exec2 result" but got "\"exec2 result\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/executeTool-invalid-dictionary.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/executeTool-error-window-onerror.https.html` | ok | 6/6 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/executeTool-unregister-resolution-race.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/exposedTo-invalid-origins.https.html` | ok | 11/12 | **Aborting a signal from a rejected registration must not unregister a later valid tool with the same name** (FAIL): assert_equals: Executing the cached RegisteredTool must run callback2 expected "callback2" but got "\"callback2\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/model_context.https.html` | ok | 2/2 | *3 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/wait-for-tools-until.https.html` | ok | 3/3 | *2 subtest(s) excluded — see "Not applicable subtests" below* |
+
+## Spec-versus-WPT: executeTool()'s result
+
+The WebMCP draft's `executeTool()` resolves to the JSON serialization of the tool's result — a JSON *string*, so a string result like `"Success"` serializes to `'"Success"'`, with the quote characters included. Several of this directory's applicable WPT files (for example `object-arguments.https.html`, `executeTool-abort.https.html`) instead assert the bare, unquoted result (`assert_equals(result, "Success")`), which only holds if `executeTool()` returns the value itself rather than its JSON form. Harbor follows the spec text here, not these WPT files: this is a recorded spec-versus-WPT divergence, not a Harbor bug, and the affected subtests fail on that basis alone even once load timing is set aside (see the diagnostic pass above, where present).
 
