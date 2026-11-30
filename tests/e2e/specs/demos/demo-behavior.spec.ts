@@ -13,19 +13,22 @@ async function installApi(page: Page, failure = '') {
     const text = 'First model paragraph with evidence. Second model paragraph with a citation [1].';
     Object.assign(window, {
       __demoCalls: calls,
-      ai: {
-        createTextSession: async () => {
-          calls.push({ type: 'create' });
+      LanguageModel: {
+        availability: async () => 'available',
+        create: async (options: any) => {
+          calls.push({ type: 'create', payload: options });
           return {
             prompt: async () => { throw new Error('Non-streaming model path used'); },
-            promptStreaming: async function* (prompt: string) {
+            promptStreaming: function (prompt: string) {
               calls.push({ type: 'stream', payload: prompt });
-              yield 'First model paragraph with evidence. ';
-              if (failure === 'model') throw new Error('Model unavailable');
-              yield 'Second model paragraph with a citation [1].';
-              if (failure === 'html') yield '<img src=x onerror="window.__injected=1">';
+              return (async function* () {
+                yield 'First model paragraph with evidence. ';
+                if (failure === 'model') throw new Error('Model unavailable');
+                yield 'Second model paragraph with a citation [1].';
+                if (failure === 'html') yield '<img src=x onerror="window.__injected=1">';
+              })();
             },
-            destroy: async () => { calls.push({ type: 'destroy' }); },
+            destroy: () => { calls.push({ type: 'destroy' }); },
           };
         },
       },
@@ -146,7 +149,7 @@ for (const mode of ['empty', 'timeout']) {
       let destroyed = false;
       let returned = false;
       let prompt = '';
-      Object.assign(window, { ai: { createTextSession: async () => ({
+      Object.assign(window, { LanguageModel: { create: async () => ({
         promptStreaming: (input: string) => {
           prompt = input;
           return { [Symbol.asyncIterator]: () => ({
@@ -154,7 +157,7 @@ for (const mode of ['empty', 'timeout']) {
             return: async () => { returned = true; return { done: true }; },
           }) };
         },
-        destroy: async () => { destroyed = true; },
+        destroy: () => { destroyed = true; },
       }) } });
       const { summarizeResearch } = await import(url);
       let error = '';

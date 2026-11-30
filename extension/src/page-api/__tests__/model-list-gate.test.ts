@@ -2,9 +2,10 @@
  * Router message types no page handler sends are refused as unknown.
  *
  * (This file used to also cover `window.ai.providers.*`'s `model:list`
- * grant and its `model.list` policy action. HBR-179 removed that surface
- * with no alias — see the HBR-179 contract — so this file kept only the
- * unrelated "unknown message type" coverage it carried alongside it.)
+ * grant and its `model.list` policy action. That surface was removed with
+ * no alias when `window.ai` was replaced by `LanguageModel` (the Prompt
+ * API), so this file kept only the unrelated "unknown message type"
+ * coverage it carried alongside it.)
  *
  * Drives harbor-core's dispatch directly.
  */

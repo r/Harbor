@@ -21,7 +21,8 @@ const bridge = vi.hoisted(() => ({
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: bridge.bridgeChat }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: bridge.bridgeStreamRequest,
   getBridgeConnectionState: vi.fn(() => ({ connected: true, bridgeReady: true, error: undefined })),
   checkBridgeHealth: vi.fn(async () => true),

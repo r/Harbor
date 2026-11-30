@@ -273,9 +273,9 @@
           // Unlike window.ai.createTextSession() (which just failed fast on
           // a missing grant), LanguageModel.create() itself shows Harbor's
           // real consent prompt when the origin doesn't have model:prompt
-          // yet (contract) — nobody in this unattended runner can click
-          // it, so a prompt left open for a few seconds is also treated as
-          // the expected "needs permission" case, not a failure.
+          // yet — nobody in this unattended runner can click it, so a
+          // prompt left open for a few seconds is also treated as the
+          // expected "needs permission" case, not a failure.
           const session = await Promise.race([
             window.LanguageModel.create(),
             new Promise((_, reject) => setTimeout(() => reject(new Error('Permission prompt not answered (expected here)')), 5000)),

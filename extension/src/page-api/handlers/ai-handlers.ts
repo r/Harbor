@@ -3,12 +3,11 @@
  *
  * `window.ai` used to share this same `textSessions` map and these same
  * `session.prompt`/`session.destroy` handlers for its own (non-explicit)
- * sessions; HBR-179 replaced it with `LanguageModel`
+ * sessions; it was replaced by `LanguageModel`
  * (language-model-handlers.ts), which keeps its own session state and its
  * own `languageModel.*` message types instead. Every session in this map is
  * now explicit (made by `agent.sessions.create`, session-handlers.ts), but
- * `session.prompt`/`session.promptStreaming` stay the message types for it
- * (contract).
+ * `session.prompt`/`session.promptStreaming` stay the message types for it.
  */
 
 import { harborRequest, getSessionLabelFlow, type LabelFlow } from '../harbor-core';

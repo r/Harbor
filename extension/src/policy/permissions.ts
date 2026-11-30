@@ -138,7 +138,7 @@ export async function getPermissionStatus(origin: string, tabId?: number): Promi
     // Extension 1: Core AI & MCP
     'model:prompt': 'not-granted',
     'model:tools': 'not-granted',
-      'mcp:tools.list': 'not-granted',
+    'mcp:tools.list': 'not-granted',
     'mcp:tools.call': 'not-granted',
     'mcp:servers.register': 'not-granted',
     // Extension 1: Browser (same-tab)
@@ -455,7 +455,7 @@ export async function listAllPermissions(): Promise<PermissionStatus[]> {
       // Extension 1: Core AI & MCP
       'model:prompt': 'not-granted',
       'model:tools': 'not-granted',
-          'mcp:tools.list': 'not-granted',
+      'mcp:tools.list': 'not-granted',
       'mcp:tools.call': 'not-granted',
       'mcp:servers.register': 'not-granted',
       // Extension 1: Browser (same-tab)

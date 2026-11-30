@@ -57,6 +57,8 @@ import {
   endExplicitTextSession,
   // LanguageModel utilities
   preparePrompt,
+  recordTurn,
+  failsJsonCheck,
   forgetLanguageModelSession,
   endLanguageModelSessionsForBackendSwitch,
   SAMPLING_MODE_TEMPERATURE,
@@ -216,7 +218,7 @@ async function handleLanguageModelPromptStreaming(
     sendEvent({ id: ctx.id, event: { type: 'error', error: { code: prepared.code, message: prepared.message } }, done: true });
     return;
   }
-  const { sessionId, input, generationMessages, acpInput, session } = prepared;
+  const { sessionId, input, generationMessages, acpInput, checkJson, session } = prepared;
 
   if (isAcpTextSession(sessionId)) {
     try {
@@ -224,7 +226,7 @@ async function handleLanguageModelPromptStreaming(
         sendEvent({ id: ctx.id, event: { type: 'token', token: chunk } });
       }, signal);
       if (result.ok) {
-        session.history.push(...input, { role: 'assistant', content: result.text });
+        if (!checkJson || !failsJsonCheck(result.text)) recordTurn(session, input, result.text);
         sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
       } else {
         sendEvent({ id: ctx.id, event: result.error, done: true });
@@ -253,7 +255,7 @@ async function handleLanguageModelPromptStreaming(
         fullContent += event.token;
         sendEvent({ id: ctx.id, event: { type: 'token', token: event.token } });
       } else if (event.type === 'done') {
-        session.history.push(...input, { role: 'assistant', content: fullContent });
+        if (!checkJson || !failsJsonCheck(fullContent)) recordTurn(session, input, fullContent);
         sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
         break;
       } else if (event.type === 'error') {

@@ -1,4 +1,4 @@
-// HBR-179: globalThis.LanguageModel (the Prompt API), replacing window.ai.
+// globalThis.LanguageModel (the Prompt API), replacing window.ai.
 //
 // Drives the real extension in a fresh Firefox profile, the same RDP
 // evaluate-and-poll pattern test-agent-answer-provenance.mjs uses, clicking
@@ -183,7 +183,7 @@ try {
     (async () => {
       try {
         const text = await window.__session.prompt('Say hello.');
-        window.__e2e = { done: true, type: typeof text, length: text.length };
+        window.__e2e = { done: true, type: typeof text, length: text.length, text };
       } catch (e) { window.__e2e = { done: true, error: e.message }; }
     })();
     true
@@ -192,7 +192,7 @@ try {
   assert.equal(promptState.error, undefined, 'prompt() failed: ' + promptState.error);
   assert.equal(promptState.type, 'string', 'prompt() must resolve to a string');
   assert.ok(promptState.length > 0, 'prompt() must return a non-empty reply');
-  console.log('PASS: session.prompt() returns a string reply.');
+  console.log(`PASS: session.prompt() returns a string reply: ${JSON.stringify(promptState.text)}`);
 
   // --- promptStreaming(): a ReadableStream of deltas.
   await page(`
@@ -213,9 +213,9 @@ try {
   assert.ok(streamState.length > 0, 'promptStreaming() must deliver a non-empty reply');
   console.log(`PASS: session.promptStreaming() delivered ${streamState.chunks} chunk(s).`);
 
-  // --- abort: cancelling the stream must end the page's read loop (the
-  // contract: destroy()/abort() errors the stream — a pending read()
-  // rejects, it does not just resolve done:true), and the background must
+  // --- abort: cancelling the stream must end the page's read loop —
+  // destroy()/abort() errors the stream, so a pending read() rejects; it
+  // does not just resolve done:true — and the background must
   // stop the model call (not just the page's loop).
   await page(`
     window.__e2e = null;
@@ -263,9 +263,34 @@ try {
   const destroyState = await settle(page);
   assert.equal(destroyState.error, undefined, 'destroy() failed: ' + destroyState.error);
   assert.equal(destroyState.rejected, true, 'a prompt() after destroy() must reject');
+  assert.equal(destroyState.name, 'AbortError', 'a prompt() after destroy() must reject with an AbortError, not just any error: ' + destroyState.name);
   console.log(`PASS: destroy() ends the session; a later prompt() rejects (${destroyState.name}).`);
 
   assert.deepEqual(pageErrors, [], 'no uncaught page errors: ' + JSON.stringify(pageErrors));
+
+  // --- Diagnostic only, so a reader of this test's output can tell which
+  // backend actually answered: the content tab's own page has no way to
+  // see this (Harbor never tells a page which backend it's on), so this
+  // reads it from the sidebar's own privileged storage access instead, the
+  // way test-agent-answer-provenance.mjs does. Best-effort: a failure here
+  // doesn't fail the test, since every assertion above already passed.
+  try {
+    const { addons } = await remote.client.request('listAddons');
+    const harbor = addons.find(a => a.id === 'harbor@krikorian.co');
+    const uuid = (harbor?.manifestURL || '').match(/moz-extension:\/\/([a-f0-9-]+)\//)?.[1];
+    if (uuid) {
+      const contentTab = await findTab(ORIGIN);
+      const contentFrame = await target(contentTab.actor);
+      await remote.client.request({ to: contentFrame.actor, type: 'navigateTo', url: `moz-extension://${uuid}/sidebar.html` });
+      await sleep(1000);
+      const sidebar = await pageEval(`moz-extension://${uuid}/sidebar.html`);
+      const hasAgent = await sidebar(`(async () => !!(await browser.storage.local.get('harbor_agent_backend')).harbor_agent_backend)()`);
+      console.log('INFO: answered by ' + (hasAgent ? 'an ACP agent' : "Harbor's built-in model") + '.');
+    }
+  } catch (e) {
+    console.log('INFO: could not determine which backend answered: ' + e.message);
+  }
+
   console.log('PASS: LanguageModel create/prompt/promptStreaming/abort/destroy work in Firefox.');
 } finally {
   clearTimeout(deadline);

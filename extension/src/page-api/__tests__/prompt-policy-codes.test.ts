@@ -14,8 +14,11 @@ const bridge = vi.hoisted(() => ({ chat: vi.fn(), stream: vi.fn() }));
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: bridge.chat }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(async (method: string, params?: unknown) =>
-    method === 'llm.model_locality' ? { is_local: (params as { model?: string } | undefined)?.model?.startsWith('ollama:') === true } : { default_model: 'ollama:test' }),
+  bridgeRequest: vi.fn(async (method: string, params?: unknown) => {
+    if (method === 'llm.model_locality') return { is_local: (params as { model?: string } | undefined)?.model?.startsWith('ollama:') === true };
+    if (method === 'llm.list_configured_models') return { models: [{ name: 'test', model_id: 'ollama:test' }] };
+    return { default_model: 'ollama:test' };
+  }),
   bridgeStreamRequest: bridge.stream,
   getBridgeConnectionState: vi.fn(() => ({ connected: true, bridgeReady: true, error: undefined })),
   checkBridgeHealth: vi.fn(async () => true),

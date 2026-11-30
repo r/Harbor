@@ -36,6 +36,6 @@ export async function summarizeResearch(topic, sources, { onProgress = () => {},
     // Don't await return(): an async generator may still be blocked in next().
     // Destroying the actual Harbor session stops the underlying generation.
     if (iterator?.return) void Promise.resolve(iterator.return()).catch(() => {});
-    await session.destroy();
+    session.destroy();
   }
 }

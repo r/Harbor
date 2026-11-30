@@ -473,8 +473,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
  */
 const REQUEST_TIMEOUT_MS: Record<string, number> = {
   // Consent (up to the 5-minute budget below) plus room for an ACP agent to
-  // start, same backstop ai.createTextSession used to get before HBR-179
-  // replaced it with languageModel.create.
+  // start, same backstop ai.createTextSession used to get before it was
+  // replaced by languageModel.create.
   'languageModel.create': 5 * 60 * 1000 + 2 * 60 * 1000,
   'languageModel.prompt': 10 * 60 * 1000 + 30 * 1000,
   'session.prompt': 10 * 60 * 1000 + 30 * 1000,
@@ -647,14 +647,15 @@ function createStreamIterable<T extends StreamToken>(
 // =============================================================================
 // LanguageModel Implementation (the Prompt API — replaces window.ai)
 //
-// See the HBR-179 contract for the full behaviour. Validation the WebIDL
-// defines as a synchronous TypeError/SyntaxError, or a NotSupportedError for
-// an unsupported content/expected type or a non-empty `tools`, happens here,
-// before anything is ever sent to the background: those aren't Harbor error
+// Implements https://webmachinelearning.github.io/prompt-api/. Validation
+// the WebIDL defines as a synchronous TypeError/SyntaxError, or a
+// NotSupportedError for an unsupported content/expected type or a
+// non-empty `tools`, happens here, before anything is ever sent to the
+// background: those aren't Harbor error
 // codes, so the background has nothing to map for them. Everything that
 // *does* cross to the background (consent, availability, generation) comes
 // back as one of Harbor's `ERR_*` codes, which `toLanguageModelError` turns
-// into the DOMException the contract's error-mapping table names.
+// into the DOMException named below (harborErrorToDOMException).
 // =============================================================================
 
 type LanguageModelRole = 'system' | 'user' | 'assistant';
@@ -757,28 +758,54 @@ function normalizeInput(input: LanguageModelPrompt): LanguageModelMessage[] {
 /**
  * A "system" message anywhere but index 0 is a TypeError; a `prefix: true`
  * message that isn't the last message, or isn't "assistant", is a
- * SyntaxError (contract). Checked against `existing` + `added` together, so
- * a page can't smuggle a mid-conversation "system" message past this one
- * call at a time.
+ * SyntaxError. The spec validates `prefix` only within one call's own
+ * input — never against the stored history (amendment): a session whose
+ * history already ends with a "prefix" message (recorded verbatim on a
+ * past prefill turn) must not make the *next* prompt()/append() call fail
+ * just because that old message is no longer last once the new input is
+ * added.
  */
-function validatePlacement(existing: readonly LanguageModelMessage[], added: readonly LanguageModelMessage[]): void {
-  const combined = [...existing, ...added];
-  combined.forEach((m, i) => {
+function validatePlacement(input: readonly LanguageModelMessage[], allowPrefix = true): void {
+  input.forEach((m, i) => {
     if (m.role === 'system' && i !== 0) {
       throw new TypeError('A "system" message may only be the first message in the conversation');
     }
-    if (m.prefix && (i !== combined.length - 1 || m.role !== 'assistant')) {
-      throw new DOMException('A "prefix" message must be the last message, with role "assistant"', 'SyntaxError');
+    if (m.prefix) {
+      // Allowed only on the last message of a prompt()/promptStreaming()
+      // input (amendment) — never in initialPrompts or append(), even as
+      // that input's own last (or only) message.
+      if (!allowPrefix) {
+        throw new DOMException('A "prefix" message is only allowed in prompt()/promptStreaming()', 'SyntaxError');
+      }
+      if (i !== input.length - 1 || m.role !== 'assistant') {
+        throw new DOMException('A "prefix" message must be the last message, with role "assistant"', 'SyntaxError');
+      }
     }
   });
 }
 
-/** chars/4 (contract: "an estimate ... is fine"). */
+/**
+ * Records one completed turn: `input` plus the model's `reply`. When
+ * `input`'s last message is a prefill (`prefix: true`, role "assistant"),
+ * the prefix text and the reply are stored as one assistant turn — the
+ * same message the person would have seen if they'd typed it themselves
+ * (amendment: "store prefix + reply as one assistant turn").
+ */
+function pushTurn(history: LanguageModelMessage[], input: readonly LanguageModelMessage[], reply: string): void {
+  const last = input[input.length - 1];
+  if (last?.role === 'assistant' && last.prefix) {
+    history.push(...input.slice(0, -1), { role: 'assistant', content: last.content + reply });
+  } else {
+    history.push(...input, { role: 'assistant', content: reply });
+  }
+}
+
+/** chars/4 — the spec only asks for an estimate. */
 function estimateContextUsage(history: readonly LanguageModelMessage[]): number {
   return history.reduce((total, m) => total + m.content.length, 0) / 4;
 }
 
-/** Harbor's error-code → DOMException mapping (contract). Everything else — a model/agent failure, an unrecognised code — is OperationError. */
+/** Harbor's error-code → DOMException mapping. Everything else — a model/agent failure, an unrecognised code — is OperationError. */
 function harborErrorToDOMException(code: string | undefined, message: string): DOMException {
   switch (code) {
     case 'ERR_PERMISSION_DENIED':
@@ -807,7 +834,7 @@ function toLanguageModelError(e: unknown, signal?: AbortSignal): unknown {
   return harborErrorToDOMException(typeof code === 'string' ? code : undefined, message);
 }
 
-/** Only `create()`/`clone()` may construct a session — `new LanguageModel()` itself must throw (contract). */
+/** Only `create()`/`clone()` may construct a session — `new LanguageModel()` itself must throw. */
 const LANGUAGE_MODEL_INTERNAL = Symbol('LanguageModel internal construction');
 
 class LanguageModelImpl extends EventTarget {
@@ -820,8 +847,8 @@ class LanguageModelImpl extends EventTarget {
   /**
    * Every prompt()/promptStreaming()/append()/clone() call currently in
    * flight on this session, so destroy() can abort them with the same
-   * AbortError DOMException later calls reject with (contract: "destroy()
-   * aborts work in flight"). A plain AbortController for the non-streaming
+   * AbortError DOMException later calls reject with — destroy() aborts
+   * work in flight. A plain AbortController for the non-streaming
    * calls; promptStreaming()'s own entry also ends its ReadableStream.
    */
   readonly #inFlight = new Set<{ abort: (reason?: unknown) => void }>();
@@ -846,12 +873,12 @@ class LanguageModelImpl extends EventTarget {
   static async create(options: LanguageModelCreateOptions = {}): Promise<LanguageModelImpl> {
     if (options.signal?.aborted) throw options.signal.reason;
     const initialPrompts = normalizeMessages(options.initialPrompts);
-    validatePlacement([], initialPrompts);
+    validatePlacement(initialPrompts, false);
     const unsupported = unsupportedOptionsReason(options);
     if (unsupported !== null) throw new DOMException(unsupported, 'NotSupportedError');
 
-    // Step 3 (contract — availability unavailable is NotSupportedError) is
-    // checked by the background itself, as part of the one
+    // Availability (unavailable is NotSupportedError) is checked by the
+    // background itself, as part of the one
     // languageModel.create round trip below (ERR_NOT_SUPPORTED), not as a
     // separate availability() call first: nesting that call's own timeout
     // inside this one would make create() give up early whenever the
@@ -872,7 +899,7 @@ class LanguageModelImpl extends EventTarget {
         options.signal,
       );
       const session = new LanguageModelImpl(LANGUAGE_MODEL_INTERNAL, result.sessionId, initialPrompts, result.samplingMode);
-      // Step 7 (contract): the signal aborting *after* creation destroys the session.
+      // The signal aborting *after* creation destroys the session.
       options.signal?.addEventListener('abort', () => session.destroy(), { once: true });
       return session;
     } catch (e) {
@@ -938,29 +965,35 @@ class LanguageModelImpl extends EventTarget {
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
-    validatePlacement(this.#history, messages);
+    validatePlacement(messages);
     if (options.omitResponseConstraintInput && options.responseConstraint === undefined) {
       throw new TypeError('omitResponseConstraintInput requires a responseConstraint');
     }
 
     const { signal, settle } = this.#trackedSignal(options.signal);
+    let text: string;
     try {
-      const text = await sendRequest<string>('languageModel.prompt', {
+      text = await sendRequest<string>('languageModel.prompt', {
         sessionId: this.#sessionId,
         input: messages,
         responseConstraint: options.responseConstraint,
         omitResponseConstraintInput: options.omitResponseConstraintInput,
       }, signal);
-      this.#history.push(...messages, { role: 'assistant', content: text });
-      if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-        JSON.parse(text); // throws SyntaxError (propagates as-is) when the reply isn't valid JSON (contract)
-      }
-      return text;
     } catch (e) {
-      throw toLanguageModelError(e, signal);
-    } finally {
       settle();
+      throw toLanguageModelError(e, signal);
     }
+    settle();
+    // Outside the try/catch above on purpose: a SyntaxError here must reach
+    // the page as-is, not get re-mapped to OperationError by
+    // toLanguageModelError. History only records a turn that actually
+    // passed this check — a reply that fails the responseConstraint JSON
+    // check adds nothing to history.
+    if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
+      JSON.parse(text);
+    }
+    pushTurn(this.#history, messages, text);
+    return text;
   }
 
   promptStreaming(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): ReadableStream<string> {
@@ -971,7 +1004,7 @@ class LanguageModelImpl extends EventTarget {
     try {
       if (options.signal?.aborted) throw options.signal.reason;
       messages = normalizeInput(input);
-      validatePlacement(this.#history, messages);
+      validatePlacement(messages);
       if (options.omitResponseConstraintInput && options.responseConstraint === undefined) {
         throw new TypeError('omitResponseConstraintInput requires a responseConstraint');
       }
@@ -1022,12 +1055,22 @@ class LanguageModelImpl extends EventTarget {
       async pull(controller) {
         try {
           const result = await iterator.next();
-          if (result.done || result.value.type === 'done') {
+          // `result.done` with no value is the *iterator's own* end — from
+          // `iterator.return()` (abort()/destroy()/cancel() below, or
+          // settle() already having run) — never a genuine server 'done'.
+          // Treating it as one (the bug this fixes) would both push a
+          // partial reply into history and call close() on a controller
+          // this same abort already errored.
+          if (settled || result.done) return;
+          if (result.value.type === 'done') {
             settle();
-            session.#history.push(...messages, { role: 'assistant', content: fullText });
+            // Validate before recording — a reply that fails the
+            // responseConstraint check adds nothing to history — and do it
+            // outside any catch that would re-map a SyntaxError.
             if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-              JSON.parse(fullText); // throws SyntaxError, caught below
+              JSON.parse(fullText);
             }
+            pushTurn(session.#history, messages, fullText);
             controller.close();
             return;
           }
@@ -1061,7 +1104,7 @@ class LanguageModelImpl extends EventTarget {
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
-    validatePlacement(this.#history, messages);
+    validatePlacement(messages, false);
     const { signal, settle } = this.#trackedSignal(options.signal);
     try {
       await sendRequest('languageModel.append', { sessionId: this.#sessionId, input: messages }, signal);
@@ -1095,7 +1138,7 @@ class LanguageModelImpl extends EventTarget {
     this.#destroyed = true;
     this.#destroyedReason = new DOMException('The session was destroyed', 'AbortError');
     // Aborts every prompt()/promptStreaming()/append()/clone() call still
-    // in flight with that same reason (contract) — not just future calls,
+    // in flight with that same reason — not just future calls,
     // which the #destroyed check above already rejects.
     for (const entry of this.#inFlight) entry.abort(this.#destroyedReason);
     this.#inFlight.clear();
@@ -2659,7 +2702,7 @@ function safeDefineProperty(
 
 try {
   // A native LanguageModel (a browser's own Prompt API implementation)
-  // already present means Harbor leaves it alone (contract).
+  // already present means Harbor leaves it alone.
   const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;
   const languageModelDetected = existingLanguageModel !== undefined && existingLanguageModel !== null;
 

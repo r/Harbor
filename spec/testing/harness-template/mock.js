@@ -428,7 +428,7 @@ export function installWebAgentsMock(global) {
     };
   }
 
-  // LanguageModel: the Prompt API global HBR-179 replaced window.ai with.
+  // LanguageModel: the Prompt API global that replaced window.ai.
   // Only the pieces spec/testing's harness contract calls for: static
   // availability()/create(), prompt(), promptStreaming() (a ReadableStream of
   // deltas), append(), clone(), measureContextUsage(), contextUsage,

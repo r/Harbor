@@ -24,7 +24,7 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('LanguageModel session prompt()', () => {
   it('forwards the page origin and tab on llm.chat so Harbor can gate and audit it', async () => {
-    mocks.harborRequest.mockResolvedValue({ bridgeReady: true });
+    mocks.harborRequest.mockResolvedValue({ bridgeReady: true, hasConfiguredModel: true });
     const created = await handleLanguageModelCreate({
       id: 'c1', type: 'languageModel.create', origin: ORIGIN, tabId: 3, payload: {},
     } as never);

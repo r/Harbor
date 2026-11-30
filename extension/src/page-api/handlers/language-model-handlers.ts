@@ -3,8 +3,7 @@
  *
  * Background side of `globalThis.LanguageModel` (page-api/injected.ts),
  * Harbor's implementation of the Prompt API
- * (https://webmachinelearning.github.io/prompt-api/) — see the HBR-179
- * contract for the full behaviour this follows.
+ * (https://webmachinelearning.github.io/prompt-api/).
  *
  * Input validation that the WebIDL defines as throwing a `TypeError`,
  * `SyntaxError` or `NotSupportedError` synchronously (bad message shapes,
@@ -53,7 +52,7 @@ export type LanguageModelSamplingMode =
   | 'balanced'
   | 'slightly-creative' | 'creative' | 'most-creative';
 
-/** `samplingMode` maps to a temperature on the built-in model; the ACP agent ignores it (contract). */
+/** `samplingMode` maps to a temperature on the built-in model; the ACP agent ignores it. */
 export const SAMPLING_MODE_TEMPERATURE: Record<LanguageModelSamplingMode, number> = {
   'most-predictable': 0,
   predictable: 0.3,
@@ -73,6 +72,14 @@ interface LanguageModelSessionState {
   labelFlow: LabelFlow;
   /** Set only for a session on the person's own ACP agent, so clone() can open another on the same agent. */
   agentId?: string;
+  /**
+   * append()ed messages not yet delivered to the ACP agent (amendment:
+   * "messages appended since the last turn are delivered to the agent
+   * with the next turn's input"). The built-in model doesn't need this —
+   * it's stateless, so `history` alone already carries every appended
+   * message into the next prompt's `generationMessages`.
+   */
+  pendingAcpAppend: LanguageModelMessage[];
   createdAt: number;
 }
 
@@ -103,20 +110,51 @@ function isSamplingMode(value: unknown): value is LanguageModelSamplingMode {
 }
 
 /**
+ * Defence in depth: injected.ts already rejects a non-text
+ * `expectedInputs`/`expectedOutputs` type or a non-empty `tools` before
+ * ever sending a message, but a page can call these transport types
+ * directly. Applies the same rule here (amendment): such a payload makes
+ * availability() report "unavailable" and create() fail with
+ * ERR_NOT_SUPPORTED.
+ */
+function hasUnsupportedOptions(payload: { expectedInputs?: unknown; expectedOutputs?: unknown; tools?: unknown }): boolean {
+  for (const key of ['expectedInputs', 'expectedOutputs'] as const) {
+    const list = payload[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) return true;
+    if (list.some((item) => !item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'text')) return true;
+  }
+  return Array.isArray(payload.tools) && payload.tools.length > 0;
+}
+
+/**
  * The ACP agent takes one string per turn; join a message array into one,
  * labelled by role for anything but a lone user message. Excludes any
  * "system" message: `createAcpTextSession`'s own `systemPrompt` already
  * reaches the agent once, on its first turn (buildPromptBlocks), so
  * including it here too would send it twice.
+ *
+ * A trailing prefill (`prefix: true`, role "assistant") has no ACP
+ * protocol equivalent — `session/prompt` has no "continue this text"
+ * primitive — so this asks the agent in plain language to continue from
+ * it (amendment: "tell the agent to begin its reply with the prefix
+ * text"). Best effort, same honesty bar as clone()'s own ACP path: the
+ * agent is a chat assistant taking a text instruction, not a completion
+ * engine honoring a protocol guarantee.
  */
 export function messagesToAcpInput(messages: LanguageModelMessage[]): string {
   const withoutSystem = messages.filter((m) => m.role !== 'system');
+  const last = withoutSystem[withoutSystem.length - 1];
+  if (last?.role === 'assistant' && last.prefix) {
+    const rest = withoutSystem.slice(0, -1);
+    const lead = rest.length ? `${rest.map((m) => `${m.role}: ${m.content}`).join('\n\n')}\n\n` : '';
+    return `${lead}Continue the assistant's reply. Begin exactly with this text, then keep going — don't repeat it:\n${last.content}`;
+  }
   if (withoutSystem.length === 1 && withoutSystem[0].role === 'user') return withoutSystem[0].content;
-  messages = withoutSystem;
-  return messages.map((m) => `${m.role}: ${m.content}`).join('\n\n');
+  return withoutSystem.map((m) => `${m.role}: ${m.content}`).join('\n\n');
 }
 
-/** Best-effort structured output (contract): the schema is added to the input; the reply's own JSON-ness is checked client-side. */
+/** Best-effort structured output: the schema is added to the input; the reply's own JSON-ness is checked client-side. */
 function withResponseConstraint(messages: LanguageModelMessage[], schema: unknown): LanguageModelMessage[] {
   const instruction = `Respond only with JSON matching this schema:\n${JSON.stringify(schema)}`;
   if (messages.length === 0) return [{ role: 'user', content: instruction }];
@@ -128,19 +166,33 @@ function withResponseConstraint(messages: LanguageModelMessage[], schema: unknow
 // availability()
 // =============================================================================
 
-/** Shared by the availability() handler and create()'s own step-3 check. */
+/**
+ * Shared by the availability() handler and create()'s own step-3 check.
+ * "available" requires one of (amendment): the person has selected an ACP
+ * agent, or the bridge is ready AND at least one model is configured — the
+ * bridge being merely *reachable* isn't enough, since it can be up with no
+ * model set up yet.
+ */
 async function checkAvailability(): Promise<'available' | 'unavailable'> {
+  // Bridge+model first, agent setting only as a fallback — not just
+  // because it's the common case, but because create()'s own step-3
+  // check reuses this, and reading the agent backend setting here (when
+  // the common bridge+model case already answers "available") would be
+  // an *extra* read of that setting ahead of the one create() already
+  // does right after consent (used to detect the person switching agents
+  // during consent's own wait — see the comment on that capture below).
   try {
-    const capabilities = await harborRequest<{ bridgeReady: boolean }>('system.getCapabilities');
-    // The bridge also carries agent.run/the ACP backend; without it neither
-    // backend can answer, whether or not an agent is selected.
-    return capabilities.bridgeReady ? 'available' : 'unavailable';
+    const capabilities = await harborRequest<{ bridgeReady: boolean; hasConfiguredModel: boolean }>('system.getCapabilities');
+    if (capabilities.bridgeReady && capabilities.hasConfiguredModel) return 'available';
   } catch {
-    return 'unavailable';
+    // fall through to the agent check
   }
+  return (await readAgentBackendSetting()) ? 'available' : 'unavailable';
 }
 
 export async function handleLanguageModelAvailability(ctx: RequestContext): HandlerResponse {
+  const payload = (ctx.payload || {}) as { expectedInputs?: unknown; expectedOutputs?: unknown; tools?: unknown };
+  if (hasUnsupportedOptions(payload)) return successResponse(ctx.id, 'unavailable');
   return successResponse(ctx.id, await checkAvailability());
 }
 
@@ -149,11 +201,21 @@ export async function handleLanguageModelAvailability(ctx: RequestContext): Hand
 // =============================================================================
 
 export async function handleLanguageModelCreate(ctx: RequestContext): HandlerResponse {
-  const payload = (ctx.payload || {}) as { initialPrompts?: unknown; samplingMode?: unknown };
+  const payload = (ctx.payload || {}) as {
+    initialPrompts?: unknown; samplingMode?: unknown;
+    expectedInputs?: unknown; expectedOutputs?: unknown; tools?: unknown;
+  };
   const history = readMessages(payload.initialPrompts) ?? [];
   const samplingMode = isSamplingMode(payload.samplingMode) ? payload.samplingMode : 'balanced';
 
-  // Step 3 (contract): checked server-side, not as a separate
+  // Defence in depth (amendment): same option checks as injected.ts's own
+  // client-side validation, for a page that calls this transport type
+  // directly instead of through LanguageModel.create().
+  if (hasUnsupportedOptions(payload)) {
+    return errorResponse(ctx.id, 'ERR_NOT_SUPPORTED', 'Harbor only supports text, and no tools');
+  }
+
+  // Availability is checked server-side here, not as a separate
   // languageModel.availability round trip from the page — nesting that
   // call's own (shorter) timeout inside create()'s would make create()
   // give up early whenever the background is merely slow to answer, not
@@ -162,14 +224,18 @@ export async function handleLanguageModelCreate(ctx: RequestContext): HandlerRes
     return errorResponse(ctx.id, 'ERR_NOT_SUPPORTED', 'The Prompt API is not available');
   }
 
-  // A switch of the person's agent while this runs would otherwise leave a
-  // session made for the old choice, registered after the switch's own
-  // cleanup already ran (ai-handlers.ts's handleAiCreateTextSession did the
-  // same for window.ai).
-  const backendChanged = acpBackendChangeSignal();
-
   const denial = await ensureConsent(ctx, 'model:prompt', 'the page wants to use the Prompt API');
   if (denial) return errorResponse(ctx.id, denial.code, denial.message);
+
+  // Captured *after* consent, not before: ensureConsent's own prompt can
+  // wait up to several minutes for a person to answer it, so a signal
+  // captured earlier would already be stale by the time this reads the
+  // (possibly just-switched) backend setting below — reporting "the agent
+  // was changed" for a session that was actually made for the *new* agent
+  // the whole time. A switch landing after this point still needs to abort
+  // this create(), same as it always has (ai-handlers.ts's old
+  // handleAiCreateTextSession did the same for window.ai).
+  const backendChanged = acpBackendChangeSignal();
 
   const sessionId = generateSessionId();
   const labelFlow = createLabelFlow();
@@ -202,6 +268,7 @@ export async function handleLanguageModelCreate(ctx: RequestContext): HandlerRes
     samplingMode,
     labelFlow,
     agentId: backendSetting?.agentId,
+    pendingAcpAppend: [],
     createdAt: Date.now(),
   });
 
@@ -230,14 +297,26 @@ export interface PromptRequest {
   generationMessages: LanguageModelMessage[];
   /** Just this turn, schema folded in — what the ACP agent needs: it already holds the rest of the conversation itself (createAcpTextSession's one long-lived session), so resending the stored history here would repeat it on every turn. */
   acpInput: LanguageModelMessage[];
+  /** Whether the reply must be checked as JSON before it's recorded: a reply that fails this check adds nothing to history. */
+  checkJson: boolean;
   session: LanguageModelSessionState;
+}
+
+/** True when `text` doesn't parse as JSON. */
+export function failsJsonCheck(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**
  * Resolves and permission-checks a prompt/promptStreaming call, and builds
  * the messages to actually send (the stored history plus this turn, with
  * `responseConstraint` folded in when given). Every prompt needs a live
- * `model:prompt` grant, not just the one held at create() (contract).
+ * `model:prompt` grant, not just the one held at create().
  */
 export async function preparePrompt(ctx: RequestContext): Promise<PromptRequest | { code: string; message: string }> {
   const { sessionId, input, responseConstraint, omitResponseConstraintInput } = (ctx.payload || {}) as {
@@ -258,20 +337,36 @@ export async function preparePrompt(ctx: RequestContext): Promise<PromptRequest 
   const withSchema = responseConstraint !== undefined && !omitResponseConstraintInput;
   const combined = session.history.concat(messages);
   const generationMessages = withSchema ? withResponseConstraint(combined, responseConstraint) : combined;
-  const acpInput = withSchema ? withResponseConstraint(messages, responseConstraint) : messages;
+  // The ACP agent's own session already holds everything up to the last
+  // turn it was actually sent; anything append()ed since then (amendment)
+  // still needs to go along with *this* turn's own input, in order.
+  const acpTurnInput = [...session.pendingAcpAppend, ...messages];
+  const acpInput = withSchema ? withResponseConstraint(acpTurnInput, responseConstraint) : acpTurnInput;
 
-  return { sessionId, input: messages, generationMessages, acpInput, session };
+  return { sessionId, input: messages, generationMessages, acpInput, checkJson: withSchema, session };
 }
 
-/** Records the turn in the session's stored history once it has an answer. */
-function recordTurn(session: LanguageModelSessionState, input: LanguageModelMessage[], answer: string): void {
-  session.history.push(...input, { role: 'assistant', content: answer });
+/**
+ * Records the turn in the session's stored history once it has an answer,
+ * merging a trailing prefill (`prefix: true`) with the reply into one
+ * assistant turn (amendment) — same rule as injected.ts's own `pushTurn`.
+ * Clears any append()ed messages this turn just delivered to the ACP
+ * agent, so they aren't sent again on the next one.
+ */
+export function recordTurn(session: LanguageModelSessionState, input: LanguageModelMessage[], answer: string): void {
+  const last = input[input.length - 1];
+  if (last?.role === 'assistant' && last.prefix) {
+    session.history.push(...input.slice(0, -1), { role: 'assistant', content: last.content + answer });
+  } else {
+    session.history.push(...input, { role: 'assistant', content: answer });
+  }
+  session.pendingAcpAppend = [];
 }
 
 export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerResponse {
   const prepared = await preparePrompt(ctx);
   if (!('session' in prepared)) return errorResponse(ctx.id, prepared.code, prepared.message);
-  const { sessionId, input, generationMessages, acpInput, session } = prepared;
+  const { sessionId, input, generationMessages, acpInput, checkJson, session } = prepared;
 
   if (isAcpTextSession(sessionId)) {
     const { promptAcpTextSession } = await loadAcpTextSession();
@@ -279,7 +374,11 @@ export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerRes
     if (!result.ok) {
       return errorResponse(ctx.id, result.error.error?.code ?? 'ERR_AGENT_FAILED', result.error.error?.message ?? 'Agent run failed');
     }
-    recordTurn(session, input, result.text);
+    // Validate before recording — a reply that fails the
+    // responseConstraint JSON check adds nothing to history — so Harbor's
+    // own copy stays in sync with what the page's own #history ends up
+    // holding, even though the page does its own JSON check too.
+    if (!checkJson || !failsJsonCheck(result.text)) recordTurn(session, input, result.text);
     return successResponse(ctx.id, result.text);
   }
 
@@ -290,7 +389,7 @@ export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerRes
       messages: generationMessages,
       temperature: SAMPLING_MODE_TEMPERATURE[session.samplingMode],
     }, { signal: ctx.signal, labelFlow: session.labelFlow });
-    recordTurn(session, input, result.content);
+    if (!checkJson || !failsJsonCheck(result.content)) recordTurn(session, input, result.content);
     return successResponse(ctx.id, result.content);
   } catch (e) {
     return errorResponse(ctx.id, policyRefusalCode(e) ?? 'ERR_MODEL_FAILED', e instanceof Error ? e.message : 'LLM request failed');
@@ -309,9 +408,13 @@ export async function handleLanguageModelAppend(ctx: RequestContext): HandlerRes
 
   const resolved = resolveSession(sessionId, ctx.origin);
   if (!('session' in resolved)) return errorResponse(ctx.id, resolved.code, resolved.message);
-  // No generation, so no fresh model:prompt check: append() never reaches a
-  // model or an agent (contract).
+  // No generation, so no fresh model:prompt check: append() itself never
+  // reaches a model or an agent. It still has to reach the ACP agent
+  // *eventually*: these messages are queued and sent along with the next
+  // prompt()/promptStreaming() turn's own input (amendment), since an ACP
+  // session has no way to be told about a message outside a turn.
   resolved.session.history.push(...messages);
+  resolved.session.pendingAcpAppend.push(...messages);
   return successResponse(ctx.id, null);
 }
 
@@ -338,8 +441,8 @@ export async function handleLanguageModelClone(ctx: RequestContext): HandlerResp
     // Honest best-effort: the ACP agent has no "clone this session" of its
     // own, so this opens a *new* agent session and tells it the visible
     // conversation so far as context, ahead of the real system prompt.
-    // That reproduces the conversation clone() promises ("an independent
-    // session with a copy of the history" — contract); it does not, and
+    // That reproduces what clone() promises — an independent session
+    // with a copy of the history — but it does not, and
     // can't, carry over the agent's own internal reasoning or tool-call
     // state, which Harbor never had access to in the first place.
     const systemPrompt = session.history.find((m) => m.role === 'system')?.content;
@@ -365,6 +468,7 @@ export async function handleLanguageModelClone(ctx: RequestContext): HandlerResp
     samplingMode: session.samplingMode,
     labelFlow,
     agentId: session.agentId,
+    pendingAcpAppend: [],
     createdAt: Date.now(),
   });
   return successResponse(ctx.id, { sessionId: newId, samplingMode: session.samplingMode });

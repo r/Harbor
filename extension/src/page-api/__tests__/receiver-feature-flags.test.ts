@@ -12,7 +12,8 @@ import type { FeatureFlags } from '../policy/feature-flags';
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: vi.fn() }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: vi.fn(),
   getBridgeConnectionState: vi.fn(() => ({ connected: false, bridgeReady: false, error: undefined })),
   checkBridgeHealth: vi.fn(async () => false),
@@ -178,8 +179,8 @@ describe('text sessions follow Text Generation', () => {
       const created = await (async () => {
         await setFlags({});
         await permissions.grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
-        // languageModel.create checks availability itself (contract step
-        // 3); this file's bridge mock otherwise reports not-ready for
+        // languageModel.create checks availability itself; this file's
+        // bridge mock otherwise reports not-ready for
         // every other test here, which isn't this test's concern.
         const { isNativeBridgeReady } = await import('../../llm/native-bridge');
         vi.mocked(isNativeBridgeReady).mockReturnValueOnce(true);

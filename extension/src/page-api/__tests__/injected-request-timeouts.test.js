@@ -84,9 +84,9 @@ describe('per-type request timeouts', () => {
 
     await vi.advanceTimersByTimeAsync(1_000);
     expect(state.settled).toBe(true);
-    // create() maps every failure to a DOMException (contract); a timeout
-    // isn't one of the named codes, so it's OperationError, carrying the
-    // original message.
+    // create() maps every failure to a DOMException; a timeout isn't one
+    // of the named codes, so it's OperationError, carrying the original
+    // message.
     expect(state.error).toMatchObject({ name: 'OperationError', message: 'Request timeout' });
   });
 

@@ -285,7 +285,7 @@ describe('backend selection for LanguageModel sessions', () => {
     // instead of leaking a throw into later tests.
     (harborRequest as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
       if (method === 'llm.chat') return { content: 'built-in answer' };
-      return { bridgeReady: true };
+      return { bridgeReady: true, hasConfiguredModel: true };
     });
 
     const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
