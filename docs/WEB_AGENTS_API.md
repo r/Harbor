@@ -776,6 +776,8 @@ console.log('Terminated:', terminated);
 
 Control and read from browser tabs.
 
+> **A stopgap, not part of the proposal.** These calls click, fill and navigate under the person's login, so a site can't tell the agent's actions from the person's. They exist until sites expose what agents need as page tools (`document.modelContext.registerTool()`), which arrive on their own channel. Prefer page tools, and don't build new designs on these calls. Both feature flags are off by default.
+
 #### Active Tab (browserInteraction)
 
 Interact with the current tab. **Requires:** `browserInteraction` feature flag.
