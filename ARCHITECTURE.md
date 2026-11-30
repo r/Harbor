@@ -5,7 +5,7 @@ This document describes the architecture of Harbor, a single browser extension.
 Harbor brings AI and MCP (Model Context Protocol) capabilities to web applications:
 
 - **Infrastructure** — LLM connections, MCP server hosting, and the native bridge
-- **Page API** (`extension/src/page-api/`) — Implements the **[Web Agent API](spec/)** specification, exposing `window.ai`, `window.agent` and `document.modelContext` to web pages
+- **Page API** (`extension/src/page-api/`) — Implements the **[Web Agent API](spec/)** specification, exposing `window.agent`, `document.modelContext`, and the Prompt API's `LanguageModel` (https://webmachinelearning.github.io/prompt-api/) to web pages
 
 > **Related Documentation:**
 > - [Web Agent API Spec](spec/) — The API specification Harbor's page API implements
@@ -22,7 +22,7 @@ Harbor provides:
 
 | Capability | Provided By | Description |
 |------------|-------------|-------------|
-| **Web Agent API** | Page API | `window.ai`, `window.agent` and `document.modelContext` for web pages |
+| **Web Agent API** | Page API | `LanguageModel` (the Prompt API), `window.agent` and `document.modelContext` for web pages |
 | **Permission System** | Harbor | Per-origin capability grants with user consent; Harbor's page API checks them before every page call |
 | **MCP Server Management** | Harbor | Install, run, and connect to MCP servers |
 | **In-Browser MCP Execution** | Harbor | Run MCP servers as WASM or JavaScript directly in the browser |
@@ -46,9 +46,10 @@ The system exposes AI capabilities to web pages through a layered architecture i
 When a web page loads, Harbor's content script injects a script that exposes two global JavaScript objects:
 
 ```javascript
-// window.ai — Text generation (Chrome Prompt API compatible)
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are helpful.'
+// LanguageModel — Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/).
+// create() asks the person for the model:prompt grant itself if the site doesn't have it.
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are helpful.' }]
 });
 const response = await session.prompt('Hello!');
 
@@ -71,7 +72,7 @@ These APIs are **permission-gated** — web pages must request explicit user con
 ```
 Web Page                              Harbor Extension           Bridge
    │                                       │                        │
-   │ window.ai.prompt()                    │                        │
+   │ session.prompt()                      │                        │
    ├──────────────────────────────────────►│                        │
    │    postMessage to page-api/           │                        │
    │    content-script.ts, which forwards  │ Native Messaging       │
@@ -114,10 +115,10 @@ For LLM inference and native MCP servers, Harbor uses a Rust native messaging br
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              WEB PAGE                                        │
 │                                                                              │
-│  window.ai                           window.agent                            │
-│  ├── createTextSession()             ├── requestPermissions()                │
-│  ├── languageModel.create()          ├── capabilities()                      │
-│  └── providers.list()                ├── tools.list() / tools.call()        │
+│  LanguageModel                       window.agent                            │
+│  ├── availability()                  ├── requestPermissions()                │
+│  └── create()                        ├── capabilities()                      │
+│                                      ├── tools.list() / tools.call()        │
 │                                      ├── browser.activeTab.*                 │
 │                                      ├── run({ task })                       │
 │                                      ├── sessions.create()                   │
@@ -207,7 +208,7 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              WEB PAGE                                        │
-│                        window.ai / window.agent                              │
+│                      LanguageModel / window.agent                            │
 └───────────────────────────────────────┬─────────────────────────────────────┘
                                         │ postMessage
                                         ▼
@@ -242,7 +243,7 @@ Harbor's page API uses feature flags to control which capabilities are exposed t
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `textGeneration` | Enable `window.ai` for text generation | `true` |
+| `textGeneration` | Enable `LanguageModel` for text generation | `true` |
 | `toolCalling` | Enable `agent.run()` for autonomous tasks | `true` |
 | `toolAccess` | Enable `agent.tools.list()` and `call()` | `true` |
 | `browserInteraction` | Enable click/fill/scroll on pages | `false` |
@@ -423,7 +424,7 @@ Note: In-browser tools execute entirely within the extension — no native bridg
 
 ## Injected API Architecture
 
-The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of the Web Agent API. It's injected into every web page and creates the `window.ai` and `window.agent` objects.
+The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of the Web Agent API. It's injected into every web page and creates the `LanguageModel` class and the `window.agent` object.
 
 ### How Injection Works
 
@@ -442,12 +443,11 @@ The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of 
 ┌─────────────────────────────────────────────────────────────────┐
 │                         WEB PAGE CONTEXT                         │
 │                                                                  │
-│  window.ai = {                                                   │
-│    canCreateTextSession(),                                       │
-│    createTextSession(options),                                   │
-│    languageModel: { capabilities(), create() },                  │
-│    providers: { list(), getActive() },                           │
-│    runtime: { harbor, firefox, chrome, getBest() }               │
+│  class LanguageModel extends EventTarget {                       │
+│    static availability(options),                                 │
+│    static create(options),  // asks for model:prompt itself      │
+│    prompt(), promptStreaming(), append(), measureContextUsage(), │
+│    clone(), destroy()                                            │
 │  }                                                               │
 │                                                                  │
 │  window.agent = {                                                │
@@ -475,8 +475,8 @@ window.postMessage({
   channel: 'harbor_page_api',
   request: {
     id: 'uuid-here',
-    type: 'ai.createTextSession',
-    payload: { systemPrompt: 'Be helpful', temperature: 0.7 }
+    type: 'llm.createLanguageModelSession',
+    payload: { initialPrompts: [{ role: 'system', content: 'Be helpful' }] }
   }
 }, '*');
 
@@ -554,12 +554,12 @@ function createStreamIterable(type, payload) {
 
 | Directory/File | Purpose |
 |----------------|---------|
-| **`page-api/`** | **The Web Agent API: injects and serves `window.ai`, `window.agent` and `document.modelContext`** |
-| `page-api/injected.ts` | `window.ai` / `window.agent` / `document.modelContext` creation, in the page |
+| **`page-api/`** | **The Web Agent API: injects and serves `LanguageModel`, `window.agent` and `document.modelContext`** |
+| `page-api/injected.ts` | `LanguageModel` / `window.agent` / `document.modelContext` creation, in the page |
 | `page-api/content-script.ts` | Content script bridge between the injected script and `background.ts` |
 | `page-api/background.ts` | Port listener; derives the page's origin from `port.sender`, wires streaming (`session.promptStreaming`, `agent.run`) |
 | `page-api/harbor-core.ts` | The seam: in-process call into `extension-api.ts` and `agents/background-router.ts` — the only file under `page-api/` allowed to import from outside it |
-| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `ai.*`, `agent.*`, `session.*` and tab/browser handlers |
+| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `llm.*` (including `LanguageModel`), `agent.*`, `session.*` and tab/browser handlers |
 | `page-api/policy/feature-flags.ts` | The feature flags shown in the sidebar's "Browser Agent Capabilities" panel |
 | **`handlers/`** | **Modular message handler architecture for Harbor's own background** |
 | `handlers/index.ts` | Handler registry initialization |
@@ -788,7 +788,7 @@ Permissions are scoped per-origin with capability-based grants. Harbor holds the
 
 | Scope | Description | Grants Access To |
 |-------|-------------|------------------|
-| `model:prompt` | Basic text generation | `ai.createTextSession()` |
+| `model:prompt` | Basic text generation | `LanguageModel.create()` (asked for by `create()` itself if missing) |
 | `model:tools` | AI with tool calling | `agent.run()` |
 | `mcp:tools.list` | List available tools | `agent.tools.list()` |
 | `mcp:tools.call` | Execute tools | `agent.tools.call()` |

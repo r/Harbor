@@ -2,7 +2,7 @@
 
 **Build web applications using the Web Agent API.**
 
-This guide is for developers who want to build web applications using the **[Web Agent API](../spec/)** — the JavaScript APIs (`window.ai` and `window.agent`) that enable AI agent capabilities in web pages.
+This guide is for developers who want to build web applications using the **[Web Agent API](../spec/)** — the JavaScript APIs (`LanguageModel`, the Prompt API, and `window.agent`) that enable AI agent capabilities in web pages.
 
 Harbor is an implementation of the Web Agent API. If you're looking to install Harbor as an end user, see [User Guide](USER_GUIDE.md). If you're contributing to Harbor itself, see [Contributing](../CONTRIBUTING.md).
 
@@ -16,8 +16,8 @@ Harbor is an implementation of the Web Agent API. If you're looking to install H
 | [Web Agent API Docs](./WEB_AGENTS_API.md) | Complete injected API documentation with examples |
 | **[Testing your app](./TESTING_YOUR_APP.md)** | Unit tests (mock) and E2E (Playwright + Harbor) — generate harness from `scripts/generate-test-harness.mjs` |
 | **[LLMS.txt](./LLMS.txt)** | **AI-optimized reference for Claude, Cursor, Copilot** |
-| [JS API Reference](./JS_AI_PROVIDER_API.md) | Detailed `window.ai` and `window.agent` reference |
-| [Sessions Guide](./SESSIONS_GUIDE.md) | When to use `window.ai` vs `agent.sessions` |
+| [JS API Reference](./JS_AI_PROVIDER_API.md) | Detailed `window.agent` reference |
+| [Sessions Guide](./SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
 | [Demo Code](../demo/) | Working examples you can run locally |
 | [Architecture](../ARCHITECTURE.md) | Harbor's system design |
 
@@ -42,7 +42,7 @@ All with user consent and local-first privacy.
 1. [Architecture Overview](#architecture-overview)
 2. [Getting Started](#getting-started)
 3. [Web Page APIs](#web-page-apis)
-   - [window.ai API](#windowai-api)
+   - [LanguageModel API](#languagemodel-api)
    - [window.agent API](#windowagent-api)
 4. [Permission System](#permission-system)
 5. [Bridge Protocol](#bridge-protocol)
@@ -64,7 +64,7 @@ Harbor has a hybrid architecture with two execution paths:
 ```
 ┌─────────────────────────┐   postMessage    ┌──────────────────────────┐
 │      Web Page           │ ◄───────────────► │  Content Script          │
-│  window.ai / agent      │                   │  (injected.ts)           │
+│  LanguageModel / agent  │                   │  (injected.ts)           │
 └─────────────────────────┘                   └───────────┬──────────────┘
                                                           │ chrome.runtime
                                                           ▼
@@ -100,7 +100,7 @@ Harbor has a hybrid architecture with two execution paths:
 4. **Response** → Flows back through the same chain
 
 **Native Bridge Path (LLM/Native MCP):**
-1. **Web Page** → Calls `window.ai.createTextSession().prompt()`
+1. **Web Page** → Calls `LanguageModel.create()` then `.prompt()`
 2. **Content Script** → Routes to background script
 3. **Background Script** → Sends native message to Rust bridge
 4. **Rust Bridge** → Executes via LLM provider or native MCP server
@@ -119,7 +119,7 @@ Harbor has a hybrid architecture with two execution paths:
 
 ### Development Setup
 
-Harbor is a single browser extension: core platform (MCP servers, native bridge, chat) and page API (injects `window.ai` and `window.agent` into web pages) in one.
+Harbor is a single browser extension: core platform (MCP servers, native bridge, chat) and page API (injects `LanguageModel` and `window.agent` into web pages) in one.
 
 ```bash
 # 1. Clone with submodules
@@ -184,7 +184,7 @@ if (window.agent) {
 
 ## Web Page APIs
 
-The Web Agent API exposes two global objects to web pages: `window.ai` for text generation and `window.agent` for tools and agent capabilities.
+The Web Agent API exposes two global objects to web pages: `LanguageModel` for text generation and `window.agent` for tools and agent capabilities.
 
 ### Detecting the Web Agent API
 
@@ -202,52 +202,26 @@ window.addEventListener('harbor-provider-ready', () => {
 
 ---
 
-### window.ai API
+### LanguageModel API
 
-The `window.ai` API provides Chrome Prompt API-compatible text generation.
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, rather than a Harbor-specific API. See [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for the full Web IDL and where Harbor differs from the spec.
 
-#### ai.createTextSession(options?)
+#### LanguageModel.create(options?)
 
-Create a new text generation session with conversation history.
+Create a new text generation session with conversation history. **`create()` asks the person for the `model:prompt` grant itself** if the page doesn't already have it, and rejects with `NotAllowedError` on Deny — there's no separate `requestPermissions()` step for this one scope.
 
 **Signature:**
 ```typescript
-ai.createTextSession(options?: {
-  model?: string;        // Model identifier (default: "default")
-  temperature?: number;  // Sampling temperature 0.0-2.0
-  top_p?: number;        // Nucleus sampling 0.0-1.0
-  systemPrompt?: string; // System prompt for the session
-}): Promise<TextSession>
+LanguageModel.create(options?: LanguageModelCreateOptions): Promise<LanguageModel>
 ```
 
-**Returns:**
-```typescript
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;
-  error?: ApiError;
-}
-```
+There's no `model` or `provider` option: the person picks what answers, in Harbor, not your code.
 
 **Example:**
 ```javascript
-// Request permission first
-await window.agent.requestPermissions({
-  scopes: ['model:prompt'],
-  reason: 'Enable AI text generation'
-});
-
-// Create a session
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful coding assistant.',
-  temperature: 0.7
+// create() asks for the model:prompt grant itself, if this page doesn't have it yet
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful coding assistant.' }],
 });
 
 // Simple prompt
@@ -258,15 +232,13 @@ console.log(response);
 const followUp = await session.prompt('Show me an example');
 console.log(followUp);
 
-// Streaming
-for await (const event of session.promptStreaming('Write a haiku')) {
-  if (event.type === 'token') {
-    process.stdout.write(event.token);
-  }
+// Streaming — a ReadableStream of string deltas, readable with for-await
+for await (const chunk of session.promptStreaming('Write a haiku')) {
+  process.stdout.write(chunk);
 }
 
 // Clean up
-await session.destroy();
+session.destroy();
 ```
 
 ---
@@ -1014,14 +986,11 @@ try {
 
 ## TypeScript Definitions
 
-For TypeScript projects, use these type definitions:
+For TypeScript projects, use these type definitions. `LanguageModel`'s own types come from the Prompt API spec, not from Harbor — see [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for its Web IDL.
 
 ```typescript
 declare global {
   interface Window {
-    ai: {
-      createTextSession(options?: TextSessionOptions): Promise<TextSession>;
-    };
     agent: {
       requestPermissions(options: {
         scopes: PermissionScope[];
@@ -1074,26 +1043,6 @@ interface ActiveTabReadability {
   url: string;
   title: string;
   text: string;
-}
-
-interface TextSessionOptions {
-  model?: string;
-  temperature?: number;
-  top_p?: number;
-  systemPrompt?: string;
-}
-
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;
-  error?: ApiError;
 }
 
 interface AgentRunOptions {
