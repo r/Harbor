@@ -1,6 +1,6 @@
 # Plan: Testing Support for Third-Party Developers
 
-This document outlines a plan to make it easy for developers building on top of Harbor (using `window.ai` and `window.agent`) to test their applications.
+This document outlines a plan to make it easy for developers building on top of Harbor (using `LanguageModel` and `window.agent`) to test their applications.
 
 ---
 
@@ -36,7 +36,7 @@ This document outlines a plan to make it easy for developers building on top of 
 
 ## Context
 
-**Who:** Third-party developers whose web apps depend on the Web Agent API (Harbor’s injected `window.ai` and `window.agent`). They do **not** need to clone or build Harbor; they only need the extension installed.
+**Who:** Third-party developers whose web apps depend on the Web Agent API (Harbor’s injected `LanguageModel` and `window.agent`). They do **not** need to clone or build Harbor; they only need the extension installed.
 
 **Current gap:** Harbor’s own tests (Playwright e2e + unit tests) are tailored to the monorepo. There is no official story for external devs to:
 
@@ -52,7 +52,7 @@ This document outlines a plan to make it easy for developers building on top of 
 1. **Unit/integration tests** – Third-party apps can test their logic (permission flow, session handling, tool calls, UI) without launching a browser or installing the extension.
 2. **E2E tests** – Third-party apps can run Playwright (or similar) with the Harbor extension (and optionally the native bridge) so their app is tested in a real environment.
 3. **Low friction** – Setup is documented and, where possible, provided as reusable config or a small package so copying from Harbor’s repo is optional.
-4. **Stability** – Test utilities and fixtures stay aligned with the Web Agent API surface (permissions, `window.ai`, `window.agent`, error codes).
+4. **Stability** – Test utilities and fixtures stay aligned with the Web Agent API surface (permissions, `LanguageModel`, `window.agent`, error codes).
 
 ---
 
@@ -60,7 +60,7 @@ This document outlines a plan to make it easy for developers building on top of 
 
 | # | Deliverable | Purpose |
 |---|-------------|--------|
-| 1 | **Mock / test double library** for `window.ai` and `window.agent` | Unit/integration tests in Node or jsdom without real extensions |
+| 1 | **Mock / test double library** for `LanguageModel` and `window.agent` | Unit/integration tests in Node or jsdom without real extensions |
 | 2 | **TypeScript types package** (optional but recommended) | Typed mocks and app code; single source of truth for API shape |
 | 3 | **Reusable E2E harness** (config + fixtures) | Run Playwright with Harbor extensions loaded so 3rd party specs “just work” |
 | 4 | **Documentation** | “Testing your Harbor app” guide: mocks, E2E setup, CI, examples |
@@ -69,7 +69,7 @@ This document outlines a plan to make it easy for developers building on top of 
 
 ## 1. Mock / Test Double Library
 
-**What:** A small runtime that implements the same interface as `window.ai` and `window.agent` with controllable behavior (stub responses, permission grants, errors).
+**What:** A small runtime that implements the same interface as `LanguageModel` and `window.agent` with controllable behavior (stub responses, permission grants, errors).
 
 **Where it could live:**
 
@@ -80,10 +80,11 @@ This document outlines a plan to make it easy for developers building on top of 
 
 - **`window.agent.requestPermissions({ scopes, reason })`** – Resolve with `{ granted: true/false, scopes }`; allow tests to configure “always grant” or “deny.”
 - **`window.agent.permissions.list()`** – Return configurable scopes/grants.
-- **`window.ai.createTextSession(options)`** – Return a session object with:
+- **`LanguageModel.create(options)`** – Return a session object with:
   - `prompt(text)` → Promise with configurable string or error.
-  - `promptStreaming(text)` → AsyncIterable of `{ type, token? }` (configurable chunks).
+  - `promptStreaming(text)` → a `ReadableStream` of configurable string deltas, readable with for-await.
   - `destroy()` → no-op.
+  - `create()` should itself resolve or reject the `model:prompt` grant, mirroring Harbor's own consent-at-create behavior, rather than requiring a separate `requestPermissions()` call for this one scope.
 - **`window.agent.tools.list()`** – Return configurable list of tools.
 - **`window.agent.tools.call({ tool, args })`** – Return configurable result or throw with `code` (e.g. `ERR_TOOL_NOT_FOUND`).
 - **`window.agent.run({ task, ... })`** – AsyncIterable of events: `status`, `tool_call`, `tool_result`, `token`, `final`, `error` (configurable).
@@ -97,10 +98,10 @@ import { installWebAgentsMock } from '@harbor/test-utils'; // or local copy
 
 const mock = installWebAgentsMock(globalThis);
 mock.permissions.grantAll();
-mock.ai.textSessionResponse = 'Mocked reply';
+mock.languageModel.textSessionResponse = 'Mocked reply';
 mock.agent.runOutput = 'Task done';
 
-// Now app code that uses window.ai / window.agent runs against mocks
+// Now app code that uses LanguageModel / window.agent runs against mocks
 ```
 
 **Out of scope for v1:** Full fidelity for every API (e.g. browser tabs, BYOC, multi-agent). Focus on the most common paths: permissions, text session, tools list/call, `agent.run`.
@@ -109,9 +110,9 @@ mock.agent.runOutput = 'Task done';
 
 ## 2. TypeScript Types Package (Optional)
 
-**What:** A `.d.ts` (or small TS package) that describes `window.ai` and `window.agent` so that:
+**What:** A `.d.ts` (or small TS package) that describes `LanguageModel` and `window.agent` so that:
 
-- Third-party apps can use typed `window.ai` / `window.agent` in their code.
+- Third-party apps can use typed `LanguageModel` / `window.agent` in their code.
 - The mock library can implement the same interface and stay in sync.
 
 **Where:** Could be:
@@ -181,7 +182,7 @@ mock.agent.runOutput = 'Task done';
   - **CI:** Running unit tests in CI; running E2E in CI (e.g. build extensions, install native messaging host, run Playwright); note on Firefox vs Chrome for CI.
 - **BUILDING_ON_WEB_AGENTS_API.md:** Add a short “Testing” section that links to the testing guide and mentions mocks + E2E option.
 
-**Optional:** A minimal example repo or a `demo/testing-example/` in Harbor that shows a tiny app using `window.ai`/`window.agent` with both mock-based tests and one E2E spec using the harness.
+**Optional:** A minimal example repo or a `demo/testing-example/` in Harbor that shows a tiny app using `LanguageModel`/`window.agent` with both mock-based tests and one E2E spec using the harness.
 
 ---
 
@@ -196,9 +197,9 @@ mock.agent.runOutput = 'Task done';
 
 ## Success Criteria
 
-- A developer building a site that uses only `window.agent.requestPermissions`, `window.ai.createTextSession`, and `session.prompt` can:
+- A developer building a site that uses only `window.agent.requestPermissions`, `LanguageModel.create`, and `session.prompt` can:
   - Write a unit test that mocks the API and asserts their UI/logic without a browser.
-  - Run an E2E test that loads their page in a browser with the Harbor extension and asserts that the real API is present (e.g. `expect(await page.evaluate(() => window.ai != null)).toBe(true)` and optionally a short happy path).
+  - Run an E2E test that loads their page in a browser with the Harbor extension and asserts that the real API is present (e.g. `expect(await page.evaluate(() => self.LanguageModel != null)).toBe(true)` and optionally a short happy path).
 - The steps to do both are documented in one place (“Testing your Harbor app”) and, where possible, backed by copy-paste or npm-installable artifacts.
 - **Generate → Import:** They can run one command (or have Cursor do it) to get a test harness into their project and start testing with minimal setup.
 - **Cursor at Harbor:** Pointing Cursor at this repo gives the AI clear instructions so it can suggest the generator, copy the harness, or wire mocks/E2E from Harbor’s `spec/testing/` into the user’s project.

@@ -104,12 +104,9 @@ ollama pull llama3.2</pre>
 &lt;div id="out"&gt;&lt;/div&gt;
 &lt;script&gt;
 document.getElementById("ask").onclick = async () =&gt; {
-  await window.agent.requestPermissions({
-    scopes: ["model:prompt"],
-    reason: "To answer your question",
-  });
-
-  const session = await window.ai.createTextSession();
+  // create() asks you for the model:prompt grant itself, if this page
+  // doesn't already have it.
+  const session = await LanguageModel.create();
   const reply   = await session.prompt("What is 2 + 2?");
   document.getElementById("out").textContent = reply;
 };

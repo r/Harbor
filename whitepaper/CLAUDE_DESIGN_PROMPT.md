@@ -101,7 +101,7 @@ Three code blocks should appear on the home page. Use these exact snippets — t
 
 ```js
 // 1) Use the user's model
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const reply   = await session.prompt("Summarize this page");
 ```
 
@@ -131,7 +131,7 @@ Make one diagram, in the "How it works" section. Restrained SVG line-art. No gra
 
 ```
    web page
-      │  window.ai / window.agent
+      │  LanguageModel / window.agent
       ▼
    browser (mediates)   ←— user's permissions, per origin
       │
