@@ -8,7 +8,6 @@ Basic Web Agent API demos for LLM and MCP server access.
 |------|-------------|------|
 | **Getting Started** | Interactive walkthrough of the Web Agent API basics | `getting-started/` |
 | **Page Summarizer** | Simple page summarization using `LanguageModel.create()` | `summarizer/` |
-| **Chrome Compat Demo** | Demonstrates the Prompt API's `LanguageModel` directly | `summarizer/chrome-compat.html` |
 | **Time Agent** | Simple MCP time tool demo | `time-agent/` |
 | **Bring Your Own Chatbot** | A shop page that opens your agent's chat with one `agent.chat.open()` call: no chat UI of its own | `bring-your-chatbot/` |
 

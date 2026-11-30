@@ -339,9 +339,6 @@
         <strong style="color: var(--demo-text-secondary);">Tip:</strong> <code>LanguageModel.create()</code> shows its own permission prompt for <code>model:prompt</code>, so you only need <code>requestPermissions()</code> for scopes it doesn't cover, like <code>browser:activeTab.read</code>.
       </p>
 
-      <a href="chrome-compat.html" class="link-other">
-        <span>See the download-aware version →</span>
-      </a>
     </div>
 
     <div class="demo-card">
@@ -531,6 +528,11 @@
   const contentEl = document.getElementById('demo-summary-content');
   
   try {
+    // "unavailable" means no model or agent is set up to answer.
+    if (await LanguageModel.availability() === 'unavailable') {
+      throw new Error('No model is available. Set one up in Harbor first.');
+    }
+
     // Get page text
     const text = document.body.innerText.slice(0, 15000);
 
