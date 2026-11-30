@@ -1,6 +1,6 @@
 # Testing Your Harbor / Web Agent API App
 
-This guide is for **developers building on the Web Agent API** (`window.ai` and `window.agent`). It describes how to test your app with minimal setup: unit tests with a mock, and E2E tests with the real Harbor extension.
+This guide is for **developers building on the Web Agent API** (`LanguageModel` and `window.agent`). It describes how to test your app with minimal setup: unit tests with a mock, and E2E tests with the real Harbor extension.
 
 ---
 
@@ -14,7 +14,7 @@ node scripts/generate-test-harness.mjs /path/to/your/project
 
 This creates `your-project/harbor-test/` with:
 
-- **mock.js** – drop-in mock for `window.ai` and `window.agent` (unit tests, no browser)
+- **mock.js** – drop-in mock for `LanguageModel` and `window.agent` (unit tests, no browser)
 - **Playwright** – example config and fixture that load the Harbor extension in Chromium
 - **Example tests** – one unit test (Vitest) and one E2E spec (Playwright)
 - **Types** – `web-agents-api.d.ts` for TypeScript
@@ -103,7 +103,7 @@ To have Cursor set up Option 2 in your other project for you, give it the instru
 
 ## Unit / integration tests (mock)
 
-Use the mock so your code that calls `window.ai` / `window.agent` runs in Node or jsdom without a browser or the extension.
+Use the mock so your code that calls `LanguageModel` / `window.agent` runs in Node or jsdom without a browser or the extension.
 
 ### Setup
 
@@ -115,7 +115,7 @@ import { installWebAgentsMock } from './harbor-test/mock.js';
 
 const mock = installWebAgentsMock(globalThis);
 mock.permissions.grantAll();
-mock.ai.textSessionResponse = 'Your stubbed reply';
+mock.languageModel.textSessionResponse = 'Your stubbed reply';
 mock.agent.runOutput = 'Agent output';
 // run your tests or app code…
 mock.uninstall();
@@ -130,9 +130,9 @@ mock.uninstall();
 | Scopes the site already holds | `mock.permissions.grantScopes(['model:prompt', 'mcp:tools.list'])` |
 | A session from `agent.requestCapabilities()` | Grant the scopes it needs first (`grantScopes`). As in Harbor, it doesn't prompt: an optional capability the site lacks is left out, and a required model or tool capability it lacks fails with `ERR_PERMISSION_DENIED`. Unlike Harbor, the mock doesn't narrow tools to the site's tool allowlist or fail on a denied browser grant. |
 | A policy rule or the watchdog refuses calls | `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` or `mock.policy.refuse('ERR_QUARANTINED')`; `mock.policy.reset()` lets them through again. Model, tool, session and agent calls are refused; `requestPermissions()` isn't. |
-| `session.prompt()` return value | `mock.ai.textSessionResponse = '…'` |
-| `session.promptStreaming()` string chunks | `mock.ai.textSessionStreamTokens = ['a', 'b', 'c']` |
-| Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.ai.nextError = { code: 'ERR_MODEL_FAILED', message: '…' }` |
+| `session.prompt()` return value | `mock.languageModel.textSessionResponse = '…'` |
+| `session.promptStreaming()` string chunks | `mock.languageModel.textSessionStreamTokens = ['a', 'b', 'c']` |
+| Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.languageModel.nextError = { code: 'ERR_MODEL_FAILED', message: '…' }` |
 | `agent.tools.list()` | `mock.agent.toolsList = [{ name: '…', description: '…', … }]` |
 | `agent.tools.call()` result | `mock.agent.toolCallResult = { … }` |
 | `agent.tools.call()` error | `mock.agent.toolCallError = { code: 'ERR_TOOL_NOT_FOUND', message: '…' }` |
@@ -158,7 +158,7 @@ npx vitest run harbor-test/example.test.mjs
 
 ## E2E tests (Playwright + the Harbor extension)
 
-To run E2E tests in a browser where the Harbor extension is loaded (so `window.ai` and `window.agent` are real):
+To run E2E tests in a browser where the Harbor extension is loaded (so `LanguageModel` and `window.agent` are real):
 
 ### Prerequisites
 
@@ -190,7 +190,7 @@ To run E2E tests in a browser where the Harbor extension is loaded (so `window.a
 npx playwright test
 ```
 
-If the env var is not set, the fixture still launches Chromium but without the extension; tests that assert on `window.ai` / `window.agent` will see them as undefined.
+If the env var is not set, the fixture still launches Chromium but without the extension; tests that assert on `LanguageModel` / `window.agent` will see them as undefined.
 
 ### Example spec
 
@@ -207,7 +207,7 @@ See `harbor-test/e2e/example.spec.ts` for a minimal spec that checks the page an
 
 ## TypeScript
 
-Reference the generated types so `window.ai` and `window.agent` are typed:
+Reference the generated types so `LanguageModel` and `window.agent` are typed:
 
 In `tsconfig.json`:
 

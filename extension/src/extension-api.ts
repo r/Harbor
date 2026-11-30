@@ -519,7 +519,7 @@ async function handleSessionList(payload: unknown): Promise<ExtensionApiResponse
   const { origin, status, type, activeOnly } = (payload || {}) as {
     origin?: string;
     status?: 'active' | 'suspended' | 'terminated';
-    type?: 'implicit' | 'explicit';
+    type?: 'explicit';
     activeOnly?: boolean;
   };
 

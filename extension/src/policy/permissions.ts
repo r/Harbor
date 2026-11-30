@@ -650,7 +650,7 @@ function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): v
  */
 export interface SessionPromptContext {
   name?: string;
-  type?: 'implicit' | 'explicit';
+  type?: 'explicit';
   requestedLLM?: boolean;
   requestedToolsCount?: number;
   requestedBrowser?: ('read' | 'interact' | 'screenshot')[];

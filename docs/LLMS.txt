@@ -199,7 +199,7 @@ const availability = await LanguageModel.availability();
 // 'unavailable' | 'downloadable' | 'downloading' | 'available' — needs no grant
 ```
 
-> Note: `window.ai.runtime.*` (Firefox/Chrome native AI bridging), and `window.ai.providers.*` (provider listing/selection), are **not** exposed by Harbor. The person picks their model, or their own agent, in Harbor's sidebar — there's no page-facing provider choice.
+> Note: `LanguageModel` has no `runtime.*` (native AI bridging) or `providers.*` (provider listing/selection) namespace, in the spec or in Harbor's implementation. The person picks their model, or their own agent, in Harbor's sidebar — there's no page-facing provider choice.
 
 ---
 

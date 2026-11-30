@@ -4,7 +4,7 @@ This document describes the MCP (Model Context Protocol) Execution Environment i
 
 > **See Also:**
 > - [Developer Guide](./DEVELOPER_GUIDE.md) - Comprehensive API reference
-> - [JS AI Provider API](./JS_AI_PROVIDER_API.md) - Web page APIs (`window.ai`, `window.agent`)
+> - [JS AI Provider API](./JS_AI_PROVIDER_API.md) - Web page APIs (`LanguageModel`, `window.agent`)
 > - [LLMS.txt](./LLMS.txt) - AI agent-optimized reference
 
 ## Overview

@@ -2,7 +2,7 @@
  * Harbor Page API - Per-site ACP agent concurrency cap
  *
  * Counts live ACP agent processes per site origin — a `window.agent.run`
- * while it's running, and a `window.ai` text session for its whole life,
+ * while it's running, and a `LanguageModel` session for its whole life,
  * together — and refuses a new one past the cap with `ERR_AGENT_BUSY`,
  * before `acp.open` is ever called (a maintainer decision; see
  * docs/ACP_BACKEND_DESIGN.md sections 2 and 3). A no-dependency leaf

@@ -158,7 +158,7 @@ Host methods (e.g. `browser.capturePage`, `browser.getCookies`, `http.get`) are 
 
 **Rationale:** MCP servers are Harbor's domain; host_request (open tab, capture, login) exists only to serve those servers. Relying on Web Agents for this path is architecturally awkward. Centralizing browser capture (and future login flows) in Harbor keeps the stack simple: **bridge → Harbor** only. Harbor already has the needed permissions (`tabs`, `scripting`, `cookies`, `host_permissions`).
 
-**Target flow:** Bridge → Harbor (local capture) → bridge. Harbor's background handles `host_request` itself: open tab, wait for load, run `scripting.executeScript` to read content/cookies, send `host_response`. Allowed context for MCP-initiated calls: `origin: 'harbor-extension'`. Future: `browser.loginThenCapture` can also live in Harbor. Web Agents remains for the **page-facing API** (`window.ai`, etc.); it is not in the loop for MCP host_request.
+**Target flow:** Bridge → Harbor (local capture) → bridge. Harbor's background handles `host_request` itself: open tab, wait for load, run `scripting.executeScript` to read content/cookies, send `host_response`. Allowed context for MCP-initiated calls: `origin: 'harbor-extension'`. Future: `browser.loginThenCapture` can also live in Harbor. Web Agents remains for the **page-facing API** (`LanguageModel`, etc.); it is not in the loop for MCP host_request.
 
 ### 12. Summary
 

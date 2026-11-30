@@ -112,11 +112,6 @@ describe('sidebar session handlers', () => {
     };
     expect(other.sessions).toEqual([]);
 
-    const implicitOnly = (await sidebarSend({ type: 'session.list', sessionType: 'implicit' })) as {
-      sessions: unknown[];
-    };
-    expect(implicitOnly.sessions).toEqual([]);
-
     const explicitOnly = (await sidebarSend({ type: 'session.list', sessionType: 'explicit' })) as {
       sessions: unknown[];
     };

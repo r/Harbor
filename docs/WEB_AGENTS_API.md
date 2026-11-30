@@ -744,7 +744,7 @@ const sessions = await window.agent.sessions.list();
 
 for (const s of sessions) {
   console.log(`${s.name || s.sessionId} (${s.status})`);
-  console.log(`  Type: ${s.type}`);  // 'implicit' or 'explicit'
+  console.log(`  Type: ${s.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Created: ${new Date(s.createdAt)}`);
   console.log(`  Usage: ${s.usage.promptCount} prompts, ${s.usage.toolCallCount} tool calls`);
 }

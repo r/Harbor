@@ -3,7 +3,7 @@ import { agent as buildAgentApp, AGENT_METHODS, type StopReason } from '@agentcl
 
 // Switching `harbor_agent_backend` must end work already running on the
 // *old* agent, not just change what a later call uses
-// (docs/ACP_BACKEND_DESIGN.md): an open window.ai text session is
+// (docs/ACP_BACKEND_DESIGN.md): an open LanguageModel session is
 // destroyed, and an in-flight agent.run is cancelled with
 // ERR_AGENT_FAILED / "The agent was changed.". Driven through the real
 // port and the real `storage.onChanged` listener background.ts

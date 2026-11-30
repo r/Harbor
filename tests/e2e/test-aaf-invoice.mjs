@@ -23,16 +23,19 @@ try {
   const invoice = { customer_email: 'alice@example.com', amount: 120, currency: 'EUR' };
   await page.addInitScript(({ invoice }) => {
     window.audit = { permissions: [], sessions: [], prompts: [], destroyed: 0 };
-    window.agent = {
-      async requestPermissions({ scopes }) {
-        window.audit.permissions.push(scopes);
-        return { granted: window.mode !== 'denied', scopes: { 'model:prompt': window.mode === 'denied' ? 'denied' : 'granted-always' } };
-      }
-    };
-    window.ai = {
-      async createTextSession(options) {
+    // app.js only checks `window.agent?.requestPermissions` for feature detection;
+    // LanguageModel.create() asks for its own model:prompt consent below, as Harbor does.
+    window.agent = { async requestPermissions() {} };
+    window.LanguageModel = class {
+      static async create(options) {
+        window.audit.permissions.push(['model:prompt']);
+        if (window.mode === 'denied') {
+          const error = new Error('Permission denied');
+          error.name = 'NotAllowedError';
+          throw error;
+        }
         window.audit.sessions.push(Object.keys(options));
-        window.audit.prompts.push(options.systemPrompt);
+        window.audit.prompts.push(options.initialPrompts?.find(m => m.role === 'system')?.content);
         if (window.mode === 'offline') throw new Error('Provider offline');
         return {
           async prompt() {
@@ -84,7 +87,7 @@ try {
     [invoice.customer_email, invoice.amount, invoice.currency, 'draft']);
   const audit = await page.evaluate(() => window.audit);
   assert.ok(audit.permissions.every(scopes => scopes.join() === 'model:prompt'));
-  assert.ok(audit.sessions.every(keys => keys.join() === 'systemPrompt'));
+  assert.ok(audit.sessions.every(keys => keys.join() === 'initialPrompts'));
   for (const prompt of audit.prompts) {
     assert.match(prompt, /ACTION: invoice\.create\b/);
     for (const field of ['customer_email', 'amount', 'currency', 'memo']) {

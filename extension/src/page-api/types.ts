@@ -128,9 +128,12 @@ export interface ToolResult {
 // =============================================================================
 
 /**
- * Session type - how was this session created?
+ * Session type. Only 'explicit' (from `agent.sessions.create`) is ever
+ * produced now; `LanguageModel` sessions keep their own state in
+ * page-api/handlers/language-model-handlers.ts and never go through this
+ * registry.
  */
-export type SessionType = 'implicit' | 'explicit';
+export type SessionType = 'explicit';
 
 /**
  * Session status.

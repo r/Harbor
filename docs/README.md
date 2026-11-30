@@ -51,11 +51,11 @@
 
 | Document | Description |
 |----------|-------------|
-| **[Web Agent API Reference](WEB_AGENTS_API.md)** | Complete `window.ai` and `window.agent` docs |
+| **[Web Agent API Reference](WEB_AGENTS_API.md)** | Complete `LanguageModel` and `window.agent` docs |
 | **[Building on the Web Agent API](BUILDING_ON_WEB_AGENTS_API.md)** | Portable guide for other projects — copy into your repo for examples, API summary, capabilities |
 | **[Testing your app](TESTING_YOUR_APP.md)** | Unit tests with mock, E2E with Playwright + the Harbor extension — generate harness via `scripts/generate-test-harness.mjs` |
 | **[JS API Reference](JS_AI_PROVIDER_API.md)** | Detailed API with TypeScript types |
-| [Sessions Guide](SESSIONS_GUIDE.md) | When to use `window.ai` vs `agent.sessions` |
+| [Sessions Guide](SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
 | [Working Examples](../spec/examples/) | Copy-paste ready code |
 | [Demo Source](../demo/) | Full demo implementations |
 

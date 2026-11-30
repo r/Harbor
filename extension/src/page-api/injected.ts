@@ -301,7 +301,7 @@ interface SessionUsage {
 
 interface SessionSummary {
   sessionId: string;
-  type: 'implicit' | 'explicit';
+  type: 'explicit';
   origin: string;
   status: 'active' | 'suspended' | 'terminated';
   name?: string;

@@ -1,7 +1,7 @@
 /**
  * Web Agent API Type Definitions
  *
- * Types matching the Web IDL specification for window.ai and window.agent APIs.
+ * Types matching the Web IDL specification for LanguageModel and window.agent APIs.
  * See: docs/JS_AI_PROVIDER_API.md and spec/explainer.md
  */
 

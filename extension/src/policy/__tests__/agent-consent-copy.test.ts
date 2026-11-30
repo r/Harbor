@@ -1,7 +1,7 @@
 /**
  * The consent prompt's wording switch: when an ACP agent is selected, the
  * model:prompt / model:tools scopes it covers say which calls actually go
- * to that agent — window.ai text sessions and agent.run — and which don't
+ * to that agent — LanguageModel sessions and agent.run — and which don't
  * (agent.sessions and a direct llm.chat still run on Harbor's built-in
  * model; see docs/ACP_BACKEND_DESIGN.md section 2's mapping table). With
  * no agent selected, the built-in wording (SCOPE_DESCRIPTIONS) is

@@ -21,7 +21,7 @@ URL. Their handlers can only run in the page.
 - **Surface.** The calling page's tools go to the agent work that page starts:
   `agent.run()` on either backend, and `agent.chat.open()` on the person's ACP
   agent. Page chat on Harbor's built-in model has no tools at all, so page tools
-  don't reach it. `window.ai` text sessions stay
+  don't reach it. `LanguageModel` sessions stay
   tool-less. This is a deliberate v1 cut. Harbor has no chat the person
   starts: the sidebar's Agent panel only picks and configures the agent.
   Building one is its own subsystem (UI, session lifetime, consent copy) and

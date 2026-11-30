@@ -363,7 +363,7 @@ export async function acpClose(channel: string): Promise<void> {
  * path page calls go through (`extension-api.ts`'s `gatePageCall`), so the
  * decision reaches the rule engine and the audit log exactly as a prompt to
  * Harbor's own model does. Called once per `agent.run` and once per prompt
- * on an ACP-backed `window.ai` text session, right before `session/prompt`
+ * on an ACP-backed `LanguageModel` session, right before `session/prompt`
  * — in addition to, not instead of, the `model:prompt` origin-grant check
  * both already do (`hasPermission`): that's Harbor's own consent store,
  * this is the policy engine's rule evaluation and audit trail.

@@ -78,9 +78,11 @@ export interface SessionCapabilities {
 export type SessionStatus = 'active' | 'suspended' | 'terminated';
 
 /**
- * Session type - how was this session created?
+ * Session type. Only 'explicit' (from `agent.sessions.create`) is ever
+ * produced now; `LanguageModel` sessions never go through this registry
+ * (see the comment on `AgentSession.type` below).
  */
-export type SessionType = 'implicit' | 'explicit';
+export type SessionType = 'explicit';
 
 /**
  * Agent session - tracks an active agent with its capabilities.
@@ -90,13 +92,11 @@ export interface AgentSession {
   sessionId: string;
 
   /**
-   * Type: always 'explicit' (from agent.sessions.create) now — 'implicit'
-   * was for window.ai's own sessions, which never went through this
-   * registry (HBR-179 replaced window.ai with LanguageModel, which still
-   * keeps its own session state in page-api/handlers/language-model-handlers.ts,
-   * same as window.ai did). Kept as a union, not narrowed to a literal, so
-   * a future implicit-style session type doesn't need every switch on
-   * `SessionType` rewritten.
+   * Type: always 'explicit' (from agent.sessions.create). `LanguageModel`
+   * sessions never go through this registry; they keep their own session
+   * state in page-api/handlers/language-model-handlers.ts (the Prompt API
+   * replaced `window.ai`, which shared this registry under an 'implicit'
+   * type that no longer exists).
    */
   type: SessionType;
 

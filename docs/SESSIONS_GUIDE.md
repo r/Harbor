@@ -235,7 +235,7 @@ const sessions = await agent.sessions.list();
 
 for (const summary of sessions) {
   console.log(`${summary.sessionId}: ${summary.name || 'Unnamed'}`);
-  console.log(`  Type: ${summary.type}`);  // 'implicit' or 'explicit'
+  console.log(`  Type: ${summary.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Status: ${summary.status}`);
   console.log(`  Tool calls: ${summary.usage.toolCallCount}`);
 }
@@ -253,10 +253,10 @@ if (info) {
 ### Terminating Sessions
 
 ```javascript
-// For implicit sessions
+// For LanguageModel sessions
 await session.destroy();
 
-// For explicit sessions
+// For agent.sessions sessions
 await session.terminate();
 
 // Or by ID

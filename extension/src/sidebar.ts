@@ -2608,7 +2608,7 @@ toolTesterHeader.addEventListener('click', () => {
 
 type SessionSummary = {
   sessionId: string;
-  type: 'implicit' | 'explicit';
+  type: 'explicit';
   origin: string;
   status: 'active' | 'suspended' | 'terminated';
   name?: string;
@@ -2691,9 +2691,9 @@ function renderSessions(sessions: SessionSummary[]): void {
   });
 
   sessionsList.innerHTML = sorted.map((session) => {
-    const typeClass = session.type === 'explicit' ? 'explicit' : 'implicit';
+    const typeClass = 'explicit';
     const statusClass = session.status === 'terminated' ? 'terminated' : '';
-    const displayName = session.name || (session.type === 'implicit' ? 'Anonymous session' : 'Agent session');
+    const displayName = session.name || 'Agent session';
     
     // Build capability badges
     const capBadges: string[] = [];

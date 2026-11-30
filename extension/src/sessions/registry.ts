@@ -516,7 +516,7 @@ class SessionRegistryImpl {
       totalSessions: this.sessions.size,
       activeSessions: 0,
       sessionsByOrigin: {} as Record<string, number>,
-      sessionsByType: { implicit: 0, explicit: 0 } as Record<SessionType, number>,
+      sessionsByType: { explicit: 0 } as Record<SessionType, number>,
     };
 
     for (const session of this.sessions.values()) {

@@ -15,7 +15,7 @@ export function registerSessionHandlers(): void {
     const { origin, status, sessionType, activeOnly } = message as {
       origin?: string;
       status?: 'active' | 'suspended' | 'terminated';
-      sessionType?: 'implicit' | 'explicit';
+      sessionType?: 'explicit';
       activeOnly?: boolean;
     };
     try {
