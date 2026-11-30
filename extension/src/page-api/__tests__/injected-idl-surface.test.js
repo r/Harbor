@@ -115,6 +115,39 @@ describe('LanguageModel IDL surface', () => {
     })).rejects.toMatchObject({ name: 'TypeError' });
   });
 
+  // A system message is only ever legal as initialPrompts[0] — a call
+  // that's never the start of the conversation must reject one at
+  // *any* index, including index 0 of its own input, and must never
+  // send anything: a background round trip nothing will ever answer
+  // (since Harbor's own channel has no request type for it) would
+  // otherwise hang the page forever.
+  it('prompt() rejects a "system" message at index 0 of its own input with a TypeError, and sends nothing', async () => {
+    const p = page();
+    const session = await mkSession(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    await expect(session.prompt([{ role: 'system', content: 'sys' }, { role: 'user', content: 'u' }]))
+      .rejects.toMatchObject({ name: 'TypeError' });
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('promptStreaming() rejects a "system" message at index 0 of its own input with a TypeError, and sends nothing', async () => {
+    const p = page();
+    const session = await mkSession(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const reader = session.promptStreaming([{ role: 'system', content: 'sys' }, { role: 'user', content: 'u' }]).getReader();
+    await expect(reader.read()).rejects.toMatchObject({ name: 'TypeError' });
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('append() rejects a "system" message at index 0 of its own input with a TypeError, and sends nothing', async () => {
+    const p = page();
+    const session = await mkSession(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    await expect(session.append([{ role: 'system', content: 'sys' }]))
+      .rejects.toMatchObject({ name: 'TypeError' });
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
   it('create() rejects a "prefix" message in initialPrompts with a SyntaxError — prefix is only allowed in prompt()/promptStreaming()', async () => {
     const { window } = page();
     const rejection = window.LanguageModel.create({

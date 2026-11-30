@@ -805,6 +805,19 @@ function checkJsonOrThrow(text: string): void {
 }
 
 /**
+ * What the responseConstraint JSON check validates: the *whole* response
+ * — the prefix text plus the reply — when `input`'s last message is a
+ * prefill, since that's what the model actually produced as one piece
+ * of JSON. The page still receives only `reply` (the continuation), per
+ * the spec; this is only for the check and for what's recorded in
+ * history.
+ */
+function fullContentFor(input: readonly LanguageModelMessage[], reply: string): string {
+  const last = input[input.length - 1];
+  return last?.role === 'assistant' && last.prefix ? last.content + reply : reply;
+}
+
+/**
  * Records one completed turn: `input` plus the model's `reply`. When
  * `input`'s last message is a prefill (`prefix: true`, role "assistant"),
  * the prefix text and the reply are stored as one assistant turn — the
@@ -1008,8 +1021,12 @@ class LanguageModelImpl extends EventTarget {
     // re-mapped to OperationError by toLanguageModelError. History only
     // records a turn that actually passed this check — a reply that
     // fails the responseConstraint JSON check adds nothing to history.
+    // With a prefix, the check validates the *whole* response (prefix +
+    // continuation) — what the model actually produced as one piece of
+    // JSON — even though the page itself only ever receives `text`, the
+    // continuation.
     if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-      checkJsonOrThrow(text);
+      checkJsonOrThrow(fullContentFor(messages, text));
     }
     pushTurn(this.#history, messages, text);
     return text;
@@ -1093,9 +1110,10 @@ class LanguageModelImpl extends EventTarget {
             // Validate before recording — a reply that fails the
             // responseConstraint check adds nothing to history — and do it
             // outside any catch that would re-map checkJsonOrThrow's own
-            // DOMException.
+            // DOMException. With a prefix, validates the whole response
+            // (prefix + continuation), not just the streamed continuation.
             if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-              checkJsonOrThrow(fullText);
+              checkJsonOrThrow(fullContentFor(messages, fullText));
             }
             pushTurn(session.#history, messages, fullText);
             controller.close();

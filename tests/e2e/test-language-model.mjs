@@ -364,12 +364,15 @@ try {
 
   assert.deepEqual(pageErrors, [], 'no uncaught page errors: ' + JSON.stringify(pageErrors));
 
-  // --- Diagnostic only, so a reader of this test's output can tell which
-  // backend actually answered: the content tab's own page has no way to
-  // see this (Harbor never tells a page which backend it's on), so this
-  // reads it from the sidebar's own privileged storage access instead, the
-  // way test-agent-answer-provenance.mjs does. Best-effort: a failure here
-  // doesn't fail the test, since every assertion above already passed.
+  // --- Which backend actually answered: the content tab's own page has
+  // no way to see this (Harbor never tells a page which backend it's
+  // on), so this reads it from the sidebar's own privileged storage
+  // access instead, the way test-agent-answer-provenance.mjs does.
+  // Finding this out is best-effort (wrapped below) — but with --agent,
+  // confirming the run actually used that agent, not a silent fallback
+  // to the built-in model, is a real assertion and must not be
+  // swallowed by that same try/catch.
+  let backendState = null;
   try {
     const { addons } = await remote.client.request('listAddons');
     const harbor = addons.find(a => a.id === 'harbor@krikorian.co');
@@ -394,7 +397,6 @@ try {
         true
       `);
       const backendExpires = Date.now() + 5_000;
-      let backendState = null;
       while (Date.now() < backendExpires) {
         const raw = await sidebar('JSON.stringify(window.__e2eBackend ?? null)');
         backendState = JSON.parse(raw);
@@ -404,10 +406,17 @@ try {
       if (!backendState?.done) throw new Error('timed out reading harbor_agent_backend from the sidebar');
       if (backendState.error) throw new Error(backendState.error);
       console.log('INFO: answered by ' + (backendState.hasAgent ? 'an ACP agent' : "Harbor's built-in model") + '.');
-      if (agentId) assert.equal(backendState.hasAgent, true, `ran with --agent ${agentId} but no ACP agent was selected when the test finished`);
     }
   } catch (e) {
     console.log('INFO: could not determine which backend answered: ' + e.message);
+    backendState = null;
+  }
+  // Outside the try/catch above on purpose: a run with --agent that fell
+  // back to the built-in model (or couldn't tell) must fail, not just
+  // log an INFO line nobody's required to read.
+  if (agentId) {
+    assert.equal(backendState?.done, true, `ran with --agent ${agentId} but couldn't confirm which backend answered`);
+    assert.equal(backendState.hasAgent, true, `ran with --agent ${agentId} but no ACP agent was selected when the test finished`);
   }
 
   console.log(`PASS: LanguageModel create/prompt/promptStreaming/append/abort/destroy work in Firefox${agentId ? ` (agent: ${agentId})` : ' (built-in model)'}.`);

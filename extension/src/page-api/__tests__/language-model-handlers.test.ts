@@ -212,6 +212,54 @@ describe('prefix on the built-in backend', () => {
     expect(userMsg.content).toContain('Q');
     expect(userMsg.content).toContain('Respond only with JSON matching this schema');
   });
+
+  it("adds the schema instruction as a transient message, never gluing it onto a past turn's stored reply, when this turn's own input is only a prefix", async () => {
+    const { sessionId } = (await create()).result!;
+    llm.reply = 'first reply';
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'Q1' }));
+    llm.reply = '2}';
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', {
+      sessionId,
+      input: [{ role: 'assistant', content: '{"k":', prefix: true }],
+      responseConstraint: { type: 'object' },
+    }));
+    const sent = llm.calls[1].messages;
+    // The previous turn's own stored reply, untouched.
+    expect(sent.find((m) => m.content === 'first reply')).toEqual({ role: 'assistant', content: 'first reply' });
+    const prefixMsg = sent.at(-1)!;
+    expect(prefixMsg.content).toBe('{"k":');
+    const transient = sent.at(-2)!;
+    expect(transient.role).toBe('user');
+    expect(transient.content).toContain('Respond only with JSON matching this schema');
+    // Never recorded in history.
+    const session = __lmSessionsForTests().get(sessionId)!;
+    expect(session.history.some((m) => m.content.includes('Respond only with JSON'))).toBe(false);
+  });
+
+  it('validates the whole response — prefix plus reply — on the built-in backend, not just the reply', async () => {
+    const { sessionId } = (await create()).result!;
+    llm.reply = '1}'; // invalid alone; '{"k":' + '1}' is valid together
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', {
+      sessionId,
+      input: [{ role: 'user', content: 'Q' }, { role: 'assistant', content: '{"k":', prefix: true }],
+      responseConstraint: { type: 'object' },
+    }));
+    const session = __lmSessionsForTests().get(sessionId)!;
+    expect(session.history.at(-1)).toEqual({ role: 'assistant', content: '{"k":1}' });
+  });
+
+  it('validates the whole response on an ACP session too', async () => {
+    backend.setting = { type: 'acp', agentId: 'agent-1' };
+    const { sessionId } = (await create()).result!;
+    acp.promptReplies.set(sessionId, '1}');
+    await handleLanguageModelPrompt(ctx('languageModel.prompt', {
+      sessionId,
+      input: [{ role: 'user', content: 'Q' }, { role: 'assistant', content: '{"k":', prefix: true }],
+      responseConstraint: { type: 'object' },
+    }));
+    const session = __lmSessionsForTests().get(sessionId)!;
+    expect(session.history.at(-1)).toEqual({ role: 'assistant', content: '{"k":1}' });
+  });
 });
 
 describe('a failed responseConstraint JSON check', () => {

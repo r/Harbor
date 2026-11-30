@@ -261,7 +261,7 @@ export { resolveTextSession, recordExplicitPrompt, forgetTextSession, endModelSe
 
 // LanguageModel utilities (language-model-handlers.ts)
 export { forgetLanguageModelSession, endLanguageModelSessionsForBackendSwitch };
-export { preparePrompt, recordTurn, failsJsonCheck, SAMPLING_MODE_TEMPERATURE, messagesToAcpInput, type PromptRequest, type LanguageModelMessage } from './language-model-handlers';
+export { preparePrompt, recordTurn, failsJsonCheck, fullContentFor, SAMPLING_MODE_TEMPERATURE, messagesToAcpInput, type PromptRequest, type LanguageModelMessage } from './language-model-handlers';
 
 // Tab utilities
 export {

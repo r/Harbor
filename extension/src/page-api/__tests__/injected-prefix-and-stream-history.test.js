@@ -119,6 +119,35 @@ describe('a failed responseConstraint JSON check', () => {
   });
 });
 
+describe('a responseConstraint JSON check with a prefix', () => {
+  it("validates the whole response — prefix plus continuation — not just the continuation, on prompt()", async () => {
+    const p = page();
+    const session = await mkSession(p);
+    // '{"k":' alone isn't valid JSON, and neither is '1}' alone — only
+    // the two together are. The page still gets back just the
+    // continuation, '1}'.
+    const prompting = session.prompt([{ role: 'user', content: 'Q' }, { role: 'assistant', content: '{"k":', prefix: true }], { responseConstraint: { type: 'object' } });
+    await answerPrompt(p, '1}');
+    await expect(prompting).resolves.toBe('1}');
+    expect(session.__probeHistory.at(-1)).toEqual({ role: 'assistant', content: '{"k":1}' });
+  });
+
+  it('validates the whole response on promptStreaming() too', async () => {
+    const p = page();
+    const session = await mkSession(p);
+    const iterator = session.promptStreaming([{ role: 'user', content: 'Q' }, { role: 'assistant', content: '{"k":', prefix: true }], { responseConstraint: { type: 'object' } })[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = p.lastRequest('languageModel.promptStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: '1}' } } });
+    await first;
+    const second = iterator.next();
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    await expect(second).resolves.toEqual({ value: undefined, done: true });
+    expect(session.__probeHistory.at(-1)).toEqual({ role: 'assistant', content: '{"k":1}' });
+  });
+});
+
 describe('history stays put when a stream ends early', () => {
   async function run(how) {
     const p = page();

@@ -59,6 +59,7 @@ import {
   preparePrompt,
   recordTurn,
   failsJsonCheck,
+  fullContentFor,
   forgetLanguageModelSession,
   endLanguageModelSessionsForBackendSwitch,
   SAMPLING_MODE_TEMPERATURE,
@@ -226,7 +227,7 @@ async function handleLanguageModelPromptStreaming(
         sendEvent({ id: ctx.id, event: { type: 'token', token: chunk } });
       }, signal);
       if (result.ok) {
-        if (!checkJson || !failsJsonCheck(result.text)) recordTurn(session, input, result.text);
+        if (!checkJson || !failsJsonCheck(fullContentFor(input, result.text))) recordTurn(session, input, result.text);
         sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
       } else {
         sendEvent({ id: ctx.id, event: result.error, done: true });
@@ -255,7 +256,7 @@ async function handleLanguageModelPromptStreaming(
         fullContent += event.token;
         sendEvent({ id: ctx.id, event: { type: 'token', token: event.token } });
       } else if (event.type === 'done') {
-        if (!checkJson || !failsJsonCheck(fullContent)) recordTurn(session, input, fullContent);
+        if (!checkJson || !failsJsonCheck(fullContentFor(input, fullContent))) recordTurn(session, input, fullContent);
         sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
         break;
       } else if (event.type === 'error') {

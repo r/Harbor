@@ -169,9 +169,19 @@ function withResponseConstraint(messages: LanguageModelMessage[], schema: unknow
   const last = messages[messages.length - 1];
   if (last.role === 'assistant' && last.prefix) {
     const rest = messages.slice(0, -1);
-    if (rest.length === 0) return [{ role: 'user', content: instruction }, last];
     const target = rest[rest.length - 1];
-    return [...rest.slice(0, -1), { ...target, content: `${target.content}\n\n${instruction}` }, last];
+    // Append to a genuine user message right before the prefix — that's
+    // this turn's own input. Anything else (nothing before the prefix
+    // at all, or — when `messages` is history-plus-this-turn and this
+    // turn's own input is *only* a prefix — whatever the last message
+    // in history happens to be) isn't this turn's own input to modify;
+    // add a transient user message instead. pushTurn()/recordTurn()
+    // work from the original `input`, which never included this
+    // message, so it's never recorded in history.
+    if (target?.role === 'user') {
+      return [...rest.slice(0, -1), { ...target, content: `${target.content}\n\n${instruction}` }, last];
+    }
+    return [...rest, { role: 'user', content: instruction }, last];
   }
   return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${instruction}` }];
 }
@@ -327,6 +337,18 @@ export function failsJsonCheck(text: string): boolean {
 }
 
 /**
+ * What the responseConstraint JSON check validates: the *whole* response
+ * — the prefix text plus the reply — when `input`'s last message is a
+ * prefill, since that's what the model actually produced as one piece of
+ * JSON. The page still receives only `reply` (the continuation), per the
+ * spec; this is only for the check and for what's recorded in history.
+ */
+export function fullContentFor(input: readonly LanguageModelMessage[], reply: string): string {
+  const last = input[input.length - 1];
+  return last?.role === 'assistant' && last.prefix ? last.content + reply : reply;
+}
+
+/**
  * Resolves and permission-checks a prompt/promptStreaming call, and builds
  * the messages to actually send (the stored history plus this turn, with
  * `responseConstraint` folded in when given). Every prompt needs a live
@@ -394,7 +416,7 @@ export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerRes
     // responseConstraint JSON check adds nothing to history — so Harbor's
     // own copy stays in sync with what the page's own #history ends up
     // holding, even though the page does its own JSON check too.
-    if (!checkJson || !failsJsonCheck(result.text)) recordTurn(session, input, result.text);
+    if (!checkJson || !failsJsonCheck(fullContentFor(input, result.text))) recordTurn(session, input, result.text);
     return successResponse(ctx.id, result.text);
   }
 
@@ -405,7 +427,7 @@ export async function handleLanguageModelPrompt(ctx: RequestContext): HandlerRes
       messages: generationMessages,
       temperature: SAMPLING_MODE_TEMPERATURE[session.samplingMode],
     }, { signal: ctx.signal, labelFlow: session.labelFlow });
-    if (!checkJson || !failsJsonCheck(result.content)) recordTurn(session, input, result.content);
+    if (!checkJson || !failsJsonCheck(fullContentFor(input, result.content))) recordTurn(session, input, result.content);
     return successResponse(ctx.id, result.content);
   } catch (e) {
     return errorResponse(ctx.id, policyRefusalCode(e) ?? 'ERR_MODEL_FAILED', e instanceof Error ? e.message : 'LLM request failed');
