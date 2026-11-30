@@ -152,7 +152,7 @@ await document.modelContext.registerTool({
 });
 ```
 
-`navigator.modelContext` is the same object, kept as Harbor's older name; `addTool`/`removeTool` are older aliases of `registerTool` and of aborting its signal. Both keep working.
+Abort the `signal` passed to `registerTool()`'s options to unregister a tool; there's no `navigator.modelContext`, `addTool` or `removeTool`.
 
 ### For AI/Tool Providers
 

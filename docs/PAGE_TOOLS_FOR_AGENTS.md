@@ -4,9 +4,8 @@ Status: built. This doc records the design and the decisions behind it.
 
 ## Problem
 
-A page registers tools with `document.modelContext.registerTool()` (or the
-older `navigator.modelContext.addTool()`). Their handlers are JavaScript
-functions in the page. Today only that page's own `window.agent.tools.list`
+A page registers tools with `document.modelContext.registerTool()`. Their
+handlers are JavaScript functions in the page. Today only that page's own `window.agent.tools.list`
 and `tools.call` can reach them. Harbor's background never hears about them,
 so neither Harbor's built-in agent nor the person's own ACP agent can call
 them.
@@ -58,8 +57,8 @@ the background's tool loop directly. No bridge endpoint is involved.
 
 ## 1. Page to background: the registry
 
-**Sync.** On each `registerTool`, `addTool`, `removeTool` or signal abort,
-`injected.ts` sends `page_tools.sync` with the full current list:
+**Sync.** On each `registerTool` or signal abort, `injected.ts` sends
+`page_tools.sync` with the full current list:
 `[{ name, title?, description, inputSchema, outputSchema?, annotations? }]`.
 The optional fields are sent only when they have the right type (a string
 title, plain-object `outputSchema` and `annotations`). Sends are debounced to one per
@@ -80,10 +79,10 @@ behavior is unchanged.
   follows the `inputSchema` rules. An `outputSchema` whose `type` isn't
   `"object"` is left out (the tool stays), because MCP allows no other and an
   MCP SDK client rejects a whole tool list that has one;
-- `annotations`, if present, must be a plain object. Harbor keeps only MCP's
-  `ToolAnnotations` hints of the right type (`title` as a string;
-  `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` as
-  booleans) and drops anything else.
+- `annotations`, if present, must be a plain object. Harbor keeps only the
+  spec's four hints, each a boolean (`readOnlyHint`, `untrustedContentHint`,
+  `consequentialHint`, `debugging`), and drops anything else, including MCP's
+  `destructiveHint`, `idempotentHint` and `openWorldHint`.
 
 **Annotations are the page's claims.** `title`, `outputSchema` and
 `annotations` reach the agent as MCP's `Tool` fields, in `list_page_tools`
@@ -102,11 +101,13 @@ Harbor's built-in agent's `agent.run()` sends its model a name, description
 and input schema, because the model's tool format has no place for the rest.
 The annotation hints the page set are written into the description instead,
 as the site's claims, after the `From <host>:` prefix: for example "The site
-says this tool only reads, changing nothing." They follow MCP's meaning, so
-`destructiveHint` and `idempotentHint` are stated only for a tool that isn't
-read-only, and a hint that isn't set is left unsaid
-(`page-api/tool-hints.ts`). No Harbor gate reads them here either. The title
-and `outputSchema` don't reach the built-in model.
+says this tool only reads, changing nothing." (`readOnlyHint`), "...has
+consequences the person should confirm, such as purchases or sending
+messages" (`consequentialHint`), "...returns content from outside the site
+that may be untrusted" (`untrustedContentHint`), or "...is for debugging"
+(`debugging`). A hint that isn't set is left unsaid (`page-api/tool-hints.ts`).
+No Harbor gate reads them here either; `debugging` in particular grants
+nothing. The title and `outputSchema` don't reach the built-in model.
 
 A sync that fails validation is dropped as a whole, with a log line that
 names no page-supplied content (`no-payload-logs.test.ts`).
@@ -294,8 +295,8 @@ already act as the agent. Other local users can't guess the token.
 5. ACP wiring: open the endpoint before `session/new` in `agent.run` and page
    chat, and close it on every end path. Unit tests, then a check with Claude
    Code in Firefox.
-6. Demo and docs: a `demo/` page that registers with both `registerTool` and
-   `addTool`; `WEB_AGENTS_API.md`, `LLMS.txt`, `BUILDING_ON_WEB_AGENTS_API.md`
-   and `PERMISSIONS.md`.
+6. Demo and docs: a `demo/` page that registers with `registerTool`;
+   `WEB_AGENTS_API.md`, `LLMS.txt`, `BUILDING_ON_WEB_AGENTS_API.md` and
+   `PERMISSIONS.md`.
 
 The estimate is 1,500–2,500 changed lines, about half of them tests.

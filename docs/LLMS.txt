@@ -46,7 +46,7 @@ if (caps.features.toolCalling) {
 |--------|---------|
 | `LanguageModel` | Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/) |
 | `window.agent` | Tools, browser control, sessions, multi-agent, MCP, chat |
-| `document.modelContext` (also `navigator.modelContext`) | WebMCP polyfill — page-defined tools |
+| `document.modelContext` | WebMCP polyfill — page-defined tools |
 
 `window.harbor.languageModel` and `window.harbor.agent` are unconditional aliases (used when a native `LanguageModel` is detected and Harbor's own is left undefined).
 
@@ -395,7 +395,7 @@ await document.modelContext.registerTool({
 }, { signal: controller.signal }); // controller.abort() unregisters
 ```
 
-These show up in `agent.tools.list()` as `page/add_to_cart`. `registerTool` follows the WebMCP draft: it is async, rejects a duplicate or invalid name (1–128 of `A-Z a-z 0-9 _ - .`) or an empty description with `InvalidStateError`, and rejects a non-empty `exposedTo` with `NotSupportedError`. `navigator.modelContext` is the same object; `addTool({ …, handler })`/`removeTool(name)` remain as older sync aliases.
+These show up in `agent.tools.list()` as `page/add_to_cart`. `registerTool` follows the WebMCP draft: it is async, `execute` is required (there's no `handler` alias), it rejects a duplicate or invalid name (1–128 of `A-Z a-z 0-9 _ - .`) or an empty description with `InvalidStateError`, and it rejects a non-empty `exposedTo` with `NotSupportedError`, since Harbor's polyfill runs in the top frame only and has no other frame to expose a tool to. There is no `navigator.modelContext`, `addTool` or `removeTool`; unregister by aborting the `signal` passed to `registerTool`'s options.
 
 The person's agent can call page tools during the `agent.run()` the page starts (both backends), and during its `agent.chat.open()` only on the person's ACP agent (built-in page chat has no tools). Harbor's built-in agent sees them as `page:<host>/<tool>`, and the person's ACP agent gets one MCP server named by the site's host on 127.0.0.1 for that session, carrying the page's tools and the site's registered servers' tools (`<server>__<tool>`). They need no extra permission: `mcp:tools.*` isn't needed, and a policy rule on server `page:<host>` can refuse them. They last as long as the document; a hash or `pushState` change keeps them. A failed, timed-out (60 s) or orphaned call is `ERR_TOOL_FAILED`. `maxToolCalls` counts them. `LanguageModel` sessions never get them. The person's own agent outside the browser can also call them, on pages it opened or the person shared (via `harbor-mcp`; see AGENT_REACHES_TABS.md). A page doesn't need an Ask button.
 
