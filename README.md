@@ -6,7 +6,7 @@
 
 This repository contains a browser extension plus a small native bridge that implement the **[Web Agent API](spec/)** specification:
 
-- **Harbor** — The extension. Provides LLM connections (Ollama, OpenAI, Anthropic), hosts MCP servers, manages the native bridge, and exposes `window.ai`, `window.agent`, and `document.modelContext` (W3C [WebMCP](https://webmachinelearning.github.io/webmcp/); `navigator.modelContext` is the same object, kept as Harbor's older name) to web pages.
+- **Harbor** — The extension. Provides LLM connections (Ollama, OpenAI, Anthropic), hosts MCP servers, manages the native bridge, and exposes `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` (W3C [WebMCP](https://webmachinelearning.github.io/webmcp/); `navigator.modelContext` is the same object, kept as Harbor's older name) to web pages.
 
 ---
 
@@ -29,11 +29,11 @@ This repository contains a browser extension plus a small native bridge that imp
 - **Standards** like W3C [WebMCP](https://webmachinelearning.github.io/webmcp/) (April 2026) and Chrome's [Prompt API](https://developer.chrome.com/docs/ai/built-in-apis) solve slices — page-side tools, one on-device model — but neither answers the central question: *how does an arbitrary website call the user's chosen AI, with the user's chosen tools, on whatever browser the user happens to be on?*
 - **Agent-to-company protocols** (remote MCP servers, [A2A](https://a2a-protocol.org), the [Personal Agent Protocol](https://personalagentprotocol.org)) let your agent reach a company's servers. None defines how the company's web page talks to your agent once the page is open.
 
-**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through standard APIs (`window.ai`, `window.agent`, `document.modelContext`). Permissions are per-origin and revocable. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
+**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through standard APIs (`LanguageModel`, `window.agent`, `document.modelContext`). Permissions are per-origin and revocable — `LanguageModel.create()` asks you for consent itself if a site doesn't already have it. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
 
 ```javascript
 // Any website can use AI — no API keys, no backend, no vendor lock-in
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const response = await session.prompt("Summarize this page");
 ```
 
@@ -66,7 +66,7 @@ The Web Agent API gives your web pages access to:
 
 | API | What It Does |
 |-----|--------------|
-| `window.ai.createTextSession()` | Chat with AI models |
+| `LanguageModel.create()` | Chat with AI models (asks for consent itself, if needed) |
 | `window.agent.tools.list()` | List available MCP tools |
 | `window.agent.tools.call()` | Execute tools (search, files, databases) |
 | `window.agent.run()` | Run autonomous agent tasks |
@@ -82,14 +82,8 @@ The Web Agent API gives your web pages access to:
   <div id="output"></div>
   <script>
     document.getElementById('ask').onclick = async () => {
-      // 1. Request permission
-      await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'To answer your question'
-      });
-      
-      // 2. Create session and prompt
-      const session = await window.ai.createTextSession();
+      // create() asks you for the model:prompt grant itself, if the site doesn't have it yet
+      const session = await LanguageModel.create();
       const response = await session.prompt('What is 2+2?');
       document.getElementById('output').textContent = response;
     };
@@ -106,7 +100,7 @@ The Web Agent API gives your web pages access to:
 | **[Web Agent API Reference](docs/WEB_AGENTS_API.md)** | Complete API docs with examples |
 | **[Building on the Web Agent API](docs/BUILDING_ON_WEB_AGENTS_API.md)** | Portable guide for other projects — copy into your repo for examples, API, capabilities |
 | **[Testing your app](docs/TESTING_YOUR_APP.md)** | Unit tests (mock) and E2E (Playwright + Harbor) — generate harness from `scripts/generate-test-harness.mjs` |
-| **[JS API Reference](docs/JS_AI_PROVIDER_API.md)** | Detailed `window.ai` and `window.agent` reference |
+| **[JS API Reference](docs/JS_AI_PROVIDER_API.md)** | Detailed `window.agent` reference |
 | **[LLMS.txt](docs/LLMS.txt)** | AI-optimized reference for Claude, Cursor, Copilot |
 | **[Working Examples](spec/examples/)** | Copy-paste ready code |
 | **[Demo Source Code](demo/)** | Full demo implementations |
@@ -157,14 +151,14 @@ await window.agent.requestPermissions({
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                         WEB PAGE                                 │
-│            window.ai / window.agent (injected APIs)             │
+│        LanguageModel / window.agent (injected APIs)             │
 └───────────────────────────────┬─────────────────────────────────┘
                                 │ postMessage
                                 ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                   HARBOR EXTENSION                               │
 │  • Implements Web Agent API spec  • LLM provider selection      │
-│  • Injects window.ai/agent        • In-browser WASM/JS MCP      │
+│  • Injects LanguageModel/agent    • In-browser WASM/JS MCP      │
 │  • Permission prompts             • MCP server management       │
 │                                    • Chat sidebar UI             │
 └───────────────────────────────┬─────────────────────────────────┘

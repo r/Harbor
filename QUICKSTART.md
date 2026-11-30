@@ -49,7 +49,7 @@ Harbor uses git submodules for shared libraries (like `bridge-rs/any-llm-rust`).
 
 ### 2. Build the Extension
 
-Harbor provides the models, tools and native bridge connection, and exposes `window.ai` and `window.agent` to pages.
+Harbor provides the models, tools and native bridge connection, and exposes `LanguageModel` and `window.agent` to pages.
 
 ```bash
 npm install --prefix extension
@@ -199,7 +199,7 @@ Open http://localhost:8000 in your browser.
 Harbor exposes two JavaScript APIs to web pages:
 
 ```javascript
-window.ai      // Text generation (Chrome Prompt API compatible)
+LanguageModel  // Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/)
 window.agent   // Tools, permissions, browser access, sessions
 ```
 
@@ -230,24 +230,19 @@ Create an HTML file and open it in your browser:
         return;
       }
       
-      // Request permission
-      const { granted } = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'To answer your question'
-      });
-      
-      if (!granted) {
-        output.textContent = 'Permission denied';
-        return;
-      }
-      
-      // Create session and prompt
+      // Create session and prompt. create() asks you for the model:prompt
+      // grant itself, if this page doesn't already have it, and rejects
+      // with NotAllowedError if you deny.
       output.textContent = 'Thinking...';
-      const session = await window.ai.createTextSession();
-      const response = await session.prompt(input);
-      output.textContent = response;
-      
-      session.destroy();
+      try {
+        const session = await LanguageModel.create();
+        const response = await session.prompt(input);
+        output.textContent = response;
+
+        session.destroy();
+      } catch (err) {
+        output.textContent = err.name === 'NotAllowedError' ? 'Permission denied' : err.message;
+      }
     };
   </script>
 </body>
@@ -258,9 +253,8 @@ Create an HTML file and open it in your browser:
 
 **Simple Chat:**
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 const response = await session.prompt('What is JavaScript?');
 session.destroy();

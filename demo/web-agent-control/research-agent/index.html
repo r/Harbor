@@ -255,7 +255,7 @@
           <p><strong>Scopes:</strong></p>
           <ul style="margin: var(--demo-space-2) 0 0 var(--demo-space-5); color: var(--demo-text-secondary);">
             <li><code>web:fetch</code> — Fetch pages directly (no cookies sent)</li>
-            <li><code>model:prompt</code> — Use AI for synthesis</li>
+            <li><code>model:prompt</code> — Use AI for synthesis; <code>LanguageModel.create()</code> asks for this itself</li>
           </ul>
           <p style="margin-top: var(--demo-space-3);"><strong>Feature flag:</strong> "Browser Control" must be enabled in Harbor.</p>
         </div>
@@ -352,8 +352,8 @@
         console.log('[Research] Regex found few URLs, trying AI...');
 
         try {
-          const session = await window.ai.createTextSession({
-            systemPrompt: `You extract URLs from HTML. Return ONLY a JSON array of URL strings.`
+          const session = await LanguageModel.create({
+            initialPrompts: [{ role: 'system', content: `You extract URLs from HTML. Return ONLY a JSON array of URL strings.` }]
           });
 
           // Truncate HTML
@@ -383,7 +383,7 @@ ${truncatedHtml}`;
             }).slice(0, 3);
           }
 
-          await session.destroy();
+          session.destroy();
         } catch (e) {
           console.error('[Research] AI parsing failed:', e);
         }
@@ -435,18 +435,17 @@ if (!agent) {
         },
         {
           title: 'Request permissions',
-          description: 'Ask for fetch and AI model access.',
+          description: 'Ask for fetch access. LanguageModel.create() asks for model access itself when it runs.',
           code: `const result = await agent.requestPermissions({
   scopes: [
-    'web:fetch',
-    'model:prompt'
+    'web:fetch'
   ],
   reason: 'Research agent demo'
 });`,
           run: async () => {
             const agent = getWebAgent();
             const result = await agent.requestPermissions({
-              scopes: ['web:fetch', 'model:prompt'],
+              scopes: ['web:fetch'],
               reason: 'Research agent: search the web and synthesize results'
             });
             if (!result.granted) {
@@ -579,14 +578,14 @@ for (const url of resultUrls) {
         {
           title: 'Synthesize with AI',
           description: 'Use an LLM to consolidate findings with references.',
-          code: `const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a research assistant...'
+          code: `const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a research assistant...' }]
 });
 let summary = '';
 for await (const chunk of session.promptStreaming(combinedContent)) {
   summary += chunk;
 }
-// Close the session in a finally block.`,
+// Destroy the session in a finally block.`,
           run: async () => {
             // Bound the context and stream the answer rather than sending a
             // long non-streaming request through Harbor's 30-second RPC timer.

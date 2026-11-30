@@ -10,21 +10,25 @@ export * from './types';
 
 // Import all handlers
 import {
-  handleAiCanCreateTextSession,
-  handleAiCreateTextSession,
   handleSessionPrompt,
   handleSessionDestroy,
-  handleLanguageModelCapabilities,
-  handleProvidersList,
-  handleProvidersGetActive,
-  handleProvidersListConfiguredModels,
-  handleProvidersGetConfiguredModelsMetadata,
   resolveTextSession,
   recordExplicitPrompt,
   forgetTextSession,
   endModelSessionsForBackendSwitch,
   endExplicitTextSession,
 } from './ai-handlers';
+
+import {
+  handleLanguageModelAvailability,
+  handleLanguageModelCreate,
+  handleLanguageModelPrompt,
+  handleLanguageModelAppend,
+  handleLanguageModelClone,
+  handleLanguageModelDestroy,
+  forgetLanguageModelSession,
+  endLanguageModelSessionsForBackendSwitch,
+} from './language-model-handlers';
 
 import {
   handleRequestPermissions,
@@ -117,17 +121,19 @@ import { featureRefusal, getFeatureFlags } from '../policy/feature-flags';
 
 const handlers: HandlerRegistry = new Map<string, MessageHandler>();
 
-// AI handlers
-handlers.set('ai.canCreateTextSession', handleAiCanCreateTextSession);
-handlers.set('ai.createTextSession', handleAiCreateTextSession);
-handlers.set('ai.languageModel.create', handleAiCreateTextSession); // Alias
+// Explicit sessions (agent.sessions)
 handlers.set('session.prompt', handleSessionPrompt);
 handlers.set('session.destroy', handleSessionDestroy);
-handlers.set('ai.languageModel.capabilities', handleLanguageModelCapabilities);
-handlers.set('ai.providers.list', handleProvidersList);
-handlers.set('ai.providers.getActive', handleProvidersGetActive);
-handlers.set('ai.providers.listConfiguredModels', handleProvidersListConfiguredModels);
-handlers.set('ai.providers.getConfiguredModelsMetadata', handleProvidersGetConfiguredModelsMetadata);
+
+// LanguageModel (globalThis.LanguageModel) — see language-model-handlers.ts.
+// 'languageModel.promptStreaming' is streaming and handled directly in
+// background.ts's port listener, like 'session.promptStreaming'.
+handlers.set('languageModel.availability', handleLanguageModelAvailability);
+handlers.set('languageModel.create', handleLanguageModelCreate);
+handlers.set('languageModel.prompt', handleLanguageModelPrompt);
+handlers.set('languageModel.append', handleLanguageModelAppend);
+handlers.set('languageModel.clone', handleLanguageModelClone);
+handlers.set('languageModel.destroy', handleLanguageModelDestroy);
 
 // Permission handlers
 handlers.set('agent.requestPermissions', handleRequestPermissions);
@@ -231,7 +237,7 @@ export function hasHandler(type: string): boolean {
 /**
  * List of message types that require streaming (not handled by routeMessage).
  */
-export const STREAMING_MESSAGE_TYPES = ['session.promptStreaming', 'agent.run'] as const;
+export const STREAMING_MESSAGE_TYPES = ['session.promptStreaming', 'languageModel.promptStreaming', 'agent.run'] as const;
 
 /**
  * Check if a message type is a streaming message.
@@ -252,6 +258,10 @@ export {
 
 // AI utilities
 export { resolveTextSession, recordExplicitPrompt, forgetTextSession, endModelSessionsForBackendSwitch, endExplicitTextSession };
+
+// LanguageModel utilities (language-model-handlers.ts)
+export { forgetLanguageModelSession, endLanguageModelSessionsForBackendSwitch };
+export { preparePrompt, recordTurn, failsJsonCheck, fullContentFor, SAMPLING_MODE_TEMPERATURE, messagesToAcpInput, type PromptRequest, type LanguageModelMessage } from './language-model-handlers';
 
 // Tab utilities
 export {

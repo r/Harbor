@@ -29,6 +29,9 @@ function page() {
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', ...data } }));
   const requests = (type) => posted.filter((m) => m.request?.type === type).map((m) => m.request);

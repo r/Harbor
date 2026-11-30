@@ -20,8 +20,7 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 
 | Capability | API | Permission | Feature flag | Status |
 |---|---|---|---|---|
-| Text generation | `window.ai.createTextSession()` | `model:prompt` | `textGeneration` (ON) | ✅ |
-| Multi-provider LLM | `ai.providers.list()`, `getActive()` | `model:list` | — | ✅ |
+| Text generation | `LanguageModel.create()` | `model:prompt` (asked for by `create()` itself) | `textGeneration` (ON) | ✅ |
 | MCP tool listing | `agent.tools.list()` | `mcp:tools.list` | `toolAccess` (ON) | ✅ |
 | MCP tool call | `agent.tools.call({tool, args})` | `mcp:tools.call` (+ allowlist) | `toolAccess` (ON) | ✅ |
 | Page-declared tools (W3C WebMCP) | `document.modelContext.registerTool()` | — | — | ✅ |
@@ -46,7 +45,7 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                          WEB PAGE                                │
-│  window.ai · window.agent · document.modelContext                │
+│  LanguageModel · window.agent · document.modelContext            │
 └──────────────────────────────┬──────────────────────────────────┘
                                │ postMessage (CHANNEL: harbor_page_api)
                                ▼

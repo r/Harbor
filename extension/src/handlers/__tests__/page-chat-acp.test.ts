@@ -13,7 +13,7 @@
  * Driven through the real message handlers (registerPageChatHandlers,
  * handleChatOpen, handleChatClose), the real policy engine, and a fake ACP
  * bridge whose "agent" side is a real ACP SDK AgentApp — the same pattern
- * page-api/__tests__/acp-text-session.test.ts uses for window.ai text
+ * page-api/__tests__/acp-text-session.test.ts uses for LanguageModel
  * sessions on this backend.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';

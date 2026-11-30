@@ -53,6 +53,9 @@ function loadPage(answer: Answer) {
     crypto: { randomUUID: () => `req-${++n}` },
     CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
     setTimeout, clearTimeout, queueMicrotask, console,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs — needed even though this test never touches it.
+    EventTarget,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: INJECTED_PATH });

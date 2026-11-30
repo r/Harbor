@@ -1,15 +1,14 @@
 /**
  * API-surface parity test.
  *
- * The page-facing contract (window.ai, window.agent, navigator.modelContext)
- * must not change shape when the Web Agents API's injected.ts is copied into
- * Harbor as page-api/injected.ts. The fixtures in __tests__/fixtures/ are
- * frozen from the BASE web-agents-api/src/injected.ts (see
- * generate-api-surface-fixture.mjs); this test asserts the copy produces the
- * identical shape, with all feature flags on and all off.
- *
- * It fails until extension/src/page-api/injected.ts exists and registers the
- * same surface under the renamed flags element id ('harbor-page-api-flags').
+ * The page-facing contract (window.LanguageModel, window.agent,
+ * navigator.modelContext) must not change shape by accident. The fixtures
+ * in __tests__/fixtures/ are generated from page-api/injected.ts itself
+ * (see generate-api-surface-fixture.mjs) and reviewed as the contract
+ * whenever they're regenerated — most recently when window.ai was replaced
+ * with window.LanguageModel (the Prompt API). This test asserts
+ * the live script still matches that fixture, with all feature flags on
+ * and all off.
  */
 import { describe, expect, it } from 'vitest';
 // Plain JS harness (shared with the fixture generator script): extension/

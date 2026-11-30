@@ -1,16 +1,17 @@
 /**
- * ai.createTextSession and session.prompt can legitimately take much
- * longer than the generic 30-second request timeout once they're backed
- * by an ACP agent: starting the agent process, and one turn capped at 10
- * minutes in the background (acp-connection.ts's ACP_TURN_TIMEOUT_MS).
- * injected.ts gives these two request types their own, longer timeouts,
- * and — unlike the plain 30-second case — also tells the background to
- * stop waiting, by posting the same `{channel, abort:{id}}` message a
- * broken streaming for-await loop sends, so a page that gives up doesn't
- * leave the agent starting, or a turn running, unobserved.
+ * languageModel.create and languageModel.prompt can legitimately take much
+ * longer than the generic 30-second request timeout: create() waits on
+ * Harbor's consent prompt and then, once backed by an ACP agent, on
+ * starting the agent process; a prompt turn is capped at 10 minutes in the
+ * background (acp-connection.ts's ACP_TURN_TIMEOUT_MS). injected.ts gives
+ * these two request types their own, longer timeouts, and — unlike the
+ * plain 30-second case — also tells the background to stop waiting, by
+ * posting the same `{channel, abort:{id}}` message a broken streaming
+ * for-await loop sends, so a page that gives up doesn't leave the agent
+ * starting, or a turn running, unobserved.
  *
  * Runs the real injected.ts in a VM, as injected-stream-errors.test.js
- * does, with fake timers so the 2-minute/10.5-minute waits are instant.
+ * does, with fake timers so the 7-minute/10.5-minute waits are instant.
  */
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -39,6 +40,9 @@ function page(flags) {
     // that vi.useFakeTimers() (which replaces them on `globalThis`, see
     // beforeEach below) is what the sandboxed script actually gets.
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException, AbortController,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   const lastRequestId = (type) =>
@@ -71,33 +75,36 @@ afterEach(() => {
 });
 
 describe('per-type request timeouts', () => {
-  it('gives ai.createTextSession 2 minutes, not the default 30 seconds', async () => {
+  it('gives languageModel.create 7 minutes, not the default 30 seconds', async () => {
     const { window } = page();
-    const state = track(window.ai.createTextSession());
+    const state = track(window.LanguageModel.create());
 
-    await vi.advanceTimersByTimeAsync(119_000);
+    await vi.advanceTimersByTimeAsync(7 * 60 * 1000 - 1_000);
     expect(state.settled).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(state.settled).toBe(true);
-    expect(state.error).toMatchObject({ code: 'ERR_TIMEOUT' });
+    // create() maps every failure to a DOMException; a timeout isn't one
+    // of the named codes, so it's OperationError, carrying the original
+    // message.
+    expect(state.error).toMatchObject({ name: 'OperationError', message: 'Request timeout' });
   });
 
-  it('tells the background to stop when ai.createTextSession times out', async () => {
+  it('tells the background to stop when languageModel.create times out', async () => {
     const { window, lastRequestId, abortedIds } = page();
-    const state = track(window.ai.createTextSession());
-    const id = lastRequestId('ai.createTextSession');
+    const state = track(window.LanguageModel.create());
+    const id = lastRequestId('languageModel.create');
 
-    await vi.advanceTimersByTimeAsync(121_000);
+    await vi.advanceTimersByTimeAsync(7 * 60 * 1000 + 1_000);
 
     expect(state.settled).toBe(true);
     expect(abortedIds()).toContain(id);
   });
 
-  it('gives session.prompt the 10-minute turn limit plus a margin, not the default 30 seconds', async () => {
+  it('gives languageModel.prompt the 10-minute turn limit plus a margin, not the default 30 seconds', async () => {
     const { window, deliver, lastRequestId } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const state = track(session.prompt('Hi'));
@@ -107,17 +114,17 @@ describe('per-type request timeouts', () => {
 
     await vi.advanceTimersByTimeAsync(2_000);
     expect(state.settled).toBe(true);
-    expect(state.error).toMatchObject({ code: 'ERR_TIMEOUT' });
+    expect(state.error).toMatchObject({ name: 'OperationError', message: 'Request timeout' });
   });
 
-  it("tells the background to stop when session.prompt times out, so a queued turn behind it isn't blocked", async () => {
+  it("tells the background to stop when languageModel.prompt times out, so a queued turn behind it isn't blocked", async () => {
     const { window, deliver, lastRequestId, abortedIds } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const state = track(session.prompt('Hi'));
-    const id = lastRequestId('session.prompt');
+    const id = lastRequestId('languageModel.prompt');
 
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 31_000);
 
@@ -125,9 +132,9 @@ describe('per-type request timeouts', () => {
     expect(abortedIds()).toContain(id);
   });
 
-  it('leaves an unrelated request type (ai.canCreateTextSession) on the default 30-second timeout', async () => {
+  it('leaves an unrelated request type (agent.tools.list) on the default 30-second timeout', async () => {
     const { window } = page();
-    const state = track(window.ai.canCreateTextSession());
+    const state = track(window.agent.tools.list());
 
     await vi.advanceTimersByTimeAsync(29_000);
     expect(state.settled).toBe(false);

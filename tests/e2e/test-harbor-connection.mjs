@@ -104,17 +104,17 @@ function createTestServer() {
       }).catch(() => {});
     }
     
-    // Check for Harbor's page API (window.agent/window.ai), which Harbor
+    // Check for Harbor's page API (window.agent/LanguageModel), which Harbor
     // injects itself now — there is no separate discovery object to poll for.
     async function checkHarbor() {
-      if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
+      if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
         return { version: window.agent.capabilities().apiVersion, installed: true };
       }
 
       // Poll briefly in case the content script hasn't injected yet.
       return new Promise((resolve) => {
         const pollInterval = setInterval(() => {
-          if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
+          if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
             clearInterval(pollInterval);
             resolve({ version: window.agent.capabilities().apiVersion, installed: true });
           }
@@ -128,14 +128,14 @@ function createTestServer() {
     }
 
     // Check bridge status via the ambient (no permission prompt)
-    // window.ai.canCreateTextSession(), which reflects Harbor's
+    // LanguageModel.availability(), which reflects Harbor's
     // system.getCapabilities().bridgeReady.
     async function checkBridgeStatus() {
       try {
-        const status = await window.ai.canCreateTextSession();
-        return { connected: status === 'readily' ? 'connected' : 'disconnected' };
+        const status = await LanguageModel.availability();
+        return { connected: status === 'available' ? 'connected' : 'disconnected' };
       } catch (e) {
-        return { connected: 'unknown', note: 'canCreateTextSession failed: ' + e.message };
+        return { connected: 'unknown', note: 'availability() failed: ' + e.message };
       }
     }
     

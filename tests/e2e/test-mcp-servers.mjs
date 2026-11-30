@@ -359,13 +359,13 @@ function createTestServer() {
       }).catch(() => {});
     }
     
-    // Test 1: Check for Harbor's page API (window.agent/window.ai), which
-    // Harbor injects itself now — there is no separate discovery object.
+    // Test 1: Check for Harbor's page API (window.agent/LanguageModel),
+    // which Harbor injects itself now — there is no separate discovery object.
     async function checkHarbor() {
       log('harbor', 'Checking for Harbor\'s page API...');
 
-      if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
-        log('harbor', 'Found window.agent and window.ai');
+      if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
+        log('harbor', 'Found window.agent and LanguageModel');
         setTestStatus('harbor', 'pass');
         return true;
       }
@@ -373,7 +373,7 @@ function createTestServer() {
       // Poll briefly in case the content script hasn't injected yet.
       return new Promise((resolve) => {
         const poll = setInterval(() => {
-          if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
+          if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
             clearInterval(poll);
             log('harbor', 'Found via polling');
             setTestStatus('harbor', 'pass');
@@ -389,7 +389,7 @@ function createTestServer() {
       });
     }
 
-    // Test 2: Check native bridge connection. window.ai.canCreateTextSession()
+    // Test 2: Check native bridge connection. LanguageModel.availability()
     // is ambient (no permission prompt) and reflects Harbor's
     // system.getCapabilities().bridgeReady.
     async function checkBridge() {
@@ -403,12 +403,12 @@ function createTestServer() {
           attempts++;
           let status;
           try {
-            status = await window.ai.canCreateTextSession();
+            status = await LanguageModel.availability();
           } catch (e) {
-            status = 'no';
+            status = 'unavailable';
           }
 
-          if (status === 'readily') {
+          if (status === 'available') {
             clearInterval(poll);
             log('bridge', 'Native bridge connected (after ' + attempts + ' attempts)');
             setTestStatus('bridge', 'pass');
@@ -418,7 +418,7 @@ function createTestServer() {
 
           if (attempts >= maxAttempts) {
             clearInterval(poll);
-            log('bridge', 'canCreateTextSession: ' + status);
+            log('bridge', 'availability(): ' + status);
             log('bridge', 'Bridge not connected (optional in test environment)');
             log('bridge', 'Native messaging requires separate installation');
             setTestStatus('bridge', 'skip');
@@ -436,7 +436,7 @@ function createTestServer() {
         // If bridge is connected, servers sync their tools there
         let bridgeReady;
         try {
-          bridgeReady = (await window.ai.canCreateTextSession()) === 'readily';
+          bridgeReady = (await LanguageModel.availability()) === 'available';
         } catch (e) {
           bridgeReady = false;
         }

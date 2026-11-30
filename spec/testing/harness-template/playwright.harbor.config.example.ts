@@ -8,7 +8,7 @@
  * 4. Run: npx playwright test
  *
  * The extension is loaded via the harbor fixture (launchPersistentContext + Chromium).
- * Without the env var set, tests still run but window.ai/agent won't be present.
+ * Without the env var set, tests still run but LanguageModel/agent won't be present.
  */
 
 import { defineConfig } from '@playwright/test';

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`window.ai` is replaced by the Prompt API's `LanguageModel`.** Pages call `LanguageModel.availability()` and `LanguageModel.create()` (https://webmachinelearning.github.io/prompt-api/) instead of `window.ai.canCreateTextSession()` / `createTextSession()` / `languageModel.capabilities()` / `languageModel.create()`. `create()` asks you for the `model:prompt` grant itself if the site doesn't already have it, and rejects with `NotAllowedError` on Deny; `availability()` needs no grant. The `providers.*` calls and the `model:list` permission scope are removed, along with the `{ provider, model }` session option — you pick your model or agent in Harbor, not the page.
+
 ### Added
 
 - **See what your agent did for a site.** When a site prompts your own agent (`window.ai`, `agent.sessions` or `agent.run`), the agent may use its own tools, and the site decides what, if anything, to show you. Harbor now keeps its own record of every such turn: the site, the API, the prompt, the agent's tool calls and whether the turn was answered, failed, cancelled or timed out. The sidebar's **Activity** section lists them above Harbor's own decisions. A turn that used tools and ended without the site getting its answer, for example because the page was closed mid-turn, puts a count on Harbor's toolbar button. Opening the Activity section clears it, and the sidebar opens it by itself when there's such a turn. On Firefox, the toolbar popup says so and links to the sidebar. The newest 200 turns are kept.

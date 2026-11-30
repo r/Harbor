@@ -78,9 +78,11 @@ export interface SessionCapabilities {
 export type SessionStatus = 'active' | 'suspended' | 'terminated';
 
 /**
- * Session type - how was this session created?
+ * Session type. Only 'explicit' (from `agent.sessions.create`) is ever
+ * produced now; `LanguageModel` sessions never go through this registry
+ * (see the comment on `AgentSession.type` below).
  */
-export type SessionType = 'implicit' | 'explicit';
+export type SessionType = 'explicit';
 
 /**
  * Agent session - tracks an active agent with its capabilities.
@@ -89,7 +91,13 @@ export interface AgentSession {
   /** Unique session identifier */
   sessionId: string;
 
-  /** Type: implicit (from ai.createTextSession) or explicit (from agent.sessions.create) */
+  /**
+   * Type: always 'explicit' (from agent.sessions.create). `LanguageModel`
+   * sessions never go through this registry; they keep their own session
+   * state in page-api/handlers/language-model-handlers.ts (the Prompt API
+   * replaced `window.ai`, which shared this registry under an 'implicit'
+   * type that no longer exists).
+   */
   type: SessionType;
 
   /** Origin that created this session */
@@ -276,27 +284,6 @@ export const CAPABILITY_TO_SCOPES: Record<string, PermissionScope[]> = {
   'browser.interact': ['browser:activeTab.interact'],
   'browser.screenshot': ['browser:activeTab.screenshot'],
 };
-
-/**
- * Default capabilities for implicit sessions (from ai.createTextSession).
- */
-export function getDefaultImplicitCapabilities(): SessionCapabilities {
-  return {
-    llm: {
-      allowed: true,
-      // provider/model inherited from user's default
-    },
-    tools: {
-      allowed: false,
-      allowedTools: [],
-    },
-    browser: {
-      readActiveTab: false,
-      interact: false,
-      screenshot: false,
-    },
-  };
-}
 
 /**
  * Default capabilities for explicit sessions with specific requests.

@@ -44,9 +44,9 @@
     <h1>Web Agent API.</h1>
     <p class="deck">
       A small surface for browsers to broker AI capabilities to web pages —
-      <code>window.ai</code> for text generation, <code>window.agent</code> for tool use,
+      <code>LanguageModel</code> (the Prompt API) for text generation, <code>window.agent</code> for tool use,
       <code>document.modelContext</code> (W3C&nbsp;WebMCP) for page-declared tools.
-      Compatible with the Chrome Prompt API. Designed to be implementable natively.
+      Designed to be implementable natively.
     </p>
     <p>Harbor implements the Web Agent API: the API your agent and a site's page talk through.</p>
     <div class="meta">
@@ -59,7 +59,7 @@
     <ul>
       <li>Give developers a stable browser API for AI without choosing the model, holding the keys, or running the inference.</li>
       <li>Let users keep their model, credentials, and context — and decide, per origin, what each website can use.</li>
-      <li>Be compatible with Chrome's Prompt API and W3C WebMCP. Polyfillable today, native tomorrow.</li>
+      <li>Implement the Prompt API's <code>LanguageModel</code> and W3C WebMCP. Polyfillable today, native tomorrow.</li>
       <li>Make the threat surface small by construction: pages get verbs, not the DOM.</li>
     </ul>
 
@@ -73,21 +73,24 @@
 
     <h2 id="surface">API surface</h2>
 
-    <h3 id="window-ai"><code>window.ai</code> — text generation</h3>
+    <h3 id="language-model"><code>LanguageModel</code> — text generation</h3>
     <p>
       A page asks the browser for a session against the user's chosen model.
-      The page never sees an API key.
+      The page never sees an API key. <code>create()</code> asks the person
+      for consent itself, the first time a page uses it.
     </p>
-    <pre class="ex-code" style="white-space: pre">const session = await window.ai.createTextSession({
-  systemPrompt: "Be concise.",
+    <pre class="ex-code" style="white-space: pre">const session = await LanguageModel.create({
+  initialPrompts: [{ role: "system", content: "Be concise." }],
 });
 
 const article = document.querySelector("article").innerText;
 const reply = await session.prompt(`Summarize this article: ${article}`);</pre>
     <p>
-      Surface-compatible with the Chrome Prompt API
-      (<code>window.LanguageModel.create()</code>) where it exists; falls through to
-      the user's configured provider where it doesn't.
+      This is the <a href="https://webmachinelearning.github.io/prompt-api/">Prompt API</a>'s own
+      <code>LanguageModel</code> — the same code runs unmodified against a
+      browser that ships it natively. Harbor only defines the global when
+      one doesn't already exist, and answers with whatever model or agent
+      the person has chosen.
     </p>
 
     <h3 id="window-agent"><code>window.agent</code> — tools and autonomous runs</h3>

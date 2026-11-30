@@ -32,6 +32,5 @@ export type {
 
 export {
   CAPABILITY_TO_SCOPES,
-  getDefaultImplicitCapabilities,
   buildCapabilitiesFromRequest,
 } from './types';

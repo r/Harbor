@@ -1,8 +1,8 @@
 /**
  * Harbor Page API - Shared ACP connection pieces
  *
- * Everything acp-backend.ts (agent.run) and acp-text-session.ts (window.ai
- * text sessions on the ACP backend) both need to talk to the user's own
+ * Everything acp-backend.ts (agent.run) and acp-text-session.ts (LanguageModel
+ * sessions on the ACP backend) both need to talk to the user's own
  * agent over the Agent Client Protocol: opening the bridge channel, wrapping
  * it as the SDK's `Stream`, `initialize` and the protocol-version check,
  * `session/new`, the path scrubber, the provenance/prompt builder, the
@@ -291,10 +291,10 @@ export function buildPromptBlocks(
  * read it instead of (or alongside) the labelled text block above, which
  * stays for agents that don't look at `_meta`.
  *
- * `source` defaults to `'website'` (`agent.run`, and a `window.ai` text
+ * `source` defaults to `'website'` (`agent.run`, and a `LanguageModel`
  * session). A page chat opened with `agent.chat.open` passes `'page-chat'`
  * instead, so a Harbor-aware agent — or Harbor's own audit log — can tell
- * the bring-your-chatbot surface apart from a page's own `window.ai`
+ * the bring-your-chatbot surface apart from a page's own `LanguageModel`
  * session on the same origin.
  */
 export function provenanceMeta(
@@ -451,7 +451,7 @@ function mcpServersForAgent(
  *
  * `siteMcpServers` is Harbor's endpoint for what the site offers
  * (`openPageToolEndpointForAcp`), or empty for a caller with no tools to
- * offer, e.g. acp-text-session.ts's `window.ai` sessions, which stay
+ * offer, e.g. acp-text-session.ts's `LanguageModel` sessions, which stay
  * tool-less.
  */
 export async function initializeAcpSession(

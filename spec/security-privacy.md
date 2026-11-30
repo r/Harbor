@@ -46,9 +46,8 @@ Each permission scope grants the minimum access needed:
 
 | Scope | Access Level | Justification |
 |-------|-------------|---------------|
-| `model:prompt` | Text generation only | No tool execution, no browser access |
+| `model:prompt` | Text generation only | No tool execution, no browser access. Asked for by `LanguageModel.create()` itself |
 | `model:tools` | AI decides tool usage | User controls which tools via `mcp:tools.call` |
-| `model:list` | Read-only metadata | No execution capability |
 | `mcp:tools.list` | Read-only metadata | Discovery without execution |
 | `mcp:tools.call` | Execute specific tools | Subject to allowlist |
 | `browser:activeTab.read` | Read current tab | No modification, no other tabs |
@@ -270,7 +269,7 @@ Users control both of these through:
 
 ### Against Prompt Injection
 
-A page that calls the Web Agent API directs the agent on purpose. It writes the task, and it can set the system prompt (`systemPrompt` on `agent.run()` and `ai.createTextSession()`). Page text reaching the model isn't a flaw in the API; it is the API. Injection becomes an attack when text from the page, or from a tool result, gets the agent to act against the user.
+A page that calls the Web Agent API directs the agent on purpose. It writes the task, and it can set the system prompt (`systemPrompt` on `agent.run()`, a `"system"` message in `LanguageModel.create()`'s `initialPrompts`). Page text reaching the model isn't a flaw in the API; it is the API. Injection becomes an attack when text from the page, or from a tool result, gets the agent to act against the user.
 
 This spec assumes the model will sometimes be tricked. The defense is scope, not filtering: whatever text the model was given, a page's session can only reach what the user granted that origin.
 

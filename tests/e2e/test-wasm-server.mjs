@@ -443,13 +443,13 @@ async function runIntegrationTests(bridgePath) {
     async function checkHarbor() {
       log('harbor', '>>> Starting Harbor check');
 
-      // Harbor serves window.agent/window.ai itself now; there is no
+      // Harbor serves window.agent/LanguageModel itself now; there is no
       // separate discovery object to poll for.
       for (let i = 0; i < 25; i++) { // 5 seconds max
         await new Promise(r => setTimeout(r, 200));
 
-        if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
-          log('harbor', '>>> SUCCESS: window.agent and window.ai are present');
+        if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
+          log('harbor', '>>> SUCCESS: window.agent and LanguageModel are present');
           setStatus('harbor', 'pass');
           return true;
         }
@@ -473,21 +473,21 @@ async function runIntegrationTests(bridgePath) {
 
         const check = setInterval(async () => {
           attempts++;
-          // window.ai.canCreateTextSession() is ambient (no permission
+          // LanguageModel.availability() is ambient (no permission
           // prompt) and reflects Harbor's system.getCapabilities().bridgeReady.
           let status;
           try {
-            status = await window.ai.canCreateTextSession();
+            status = await LanguageModel.availability();
           } catch (e) {
-            status = 'no';
+            status = 'unavailable';
           }
 
           // Log status periodically
           if (attempts % 5 === 0) {
-            log('bridge', 'Attempt ' + attempts + ': canCreateTextSession=' + status);
+            log('bridge', 'Attempt ' + attempts + ': availability=' + status);
           }
 
-          if (status === 'readily') {
+          if (status === 'available') {
             clearInterval(check);
             log('bridge', 'Connected! Native bridge is ready.');
             setStatus('bridge', 'pass');
@@ -497,7 +497,7 @@ async function runIntegrationTests(bridgePath) {
 
           if (attempts >= maxAttempts) {
             clearInterval(check);
-            log('bridge', 'Final status: canCreateTextSession=' + (status || 'undefined'));
+            log('bridge', 'Final status: availability=' + (status || 'undefined'));
             log('bridge', 'Bridge not connected after ' + (attempts * 0.5) + ' seconds');
             log('bridge', '');
             log('bridge', 'Possible causes:');

@@ -117,34 +117,28 @@
           setTimeout(resolve, 3000);
         });
       }
-      if (typeof window.agent === 'undefined') {
+      if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
         statusEl.textContent = '❌ Web Agent API not available';
         return;
       }
-      
-      // Request permission
-      const result = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'This demo needs AI to chat with you.'
-      });
-      
-      if (!result.granted) {
-        statusEl.textContent = '❌ Permission denied';
-        return;
-      }
-      
-      // Create session
+
+      // Create session. LanguageModel.create() shows its own permission
+      // prompt for model:prompt.
       try {
-        session = await window.ai.createTextSession({
-          systemPrompt: 'You are a friendly assistant. Be concise but helpful.'
+        session = await LanguageModel.create({
+          initialPrompts: [{ role: 'system', content: 'You are a friendly assistant. Be concise but helpful.' }]
         });
-        
+
         statusEl.className = 'status available';
         statusEl.textContent = '✓ Web Agent API connected';
         inputEl.disabled = false;
         sendBtn.disabled = false;
         inputEl.focus();
       } catch (err) {
+        if (err?.name === 'NotAllowedError') {
+          statusEl.textContent = '❌ Permission denied';
+          return;
+        }
         statusEl.textContent = '❌ Error: ' + err.message;
       }
     }

@@ -12,7 +12,7 @@ If you're just looking for the API reference, read [`WEB_AGENTS_API.md`](./WEB_A
 
 | If you're building… | Start with | Then read |
 |---|---|---|
-| An AI feature inside a single web app | `WEB_AGENTS_API.md` § *window.ai* and § *Tools* | `BUILDING_ON_WEB_AGENTS_API.md` |
+| An AI feature inside a single web app | `WEB_AGENTS_API.md` § *LanguageModel* and § *Tools* | `BUILDING_ON_WEB_AGENTS_API.md` |
 | A site-specific assistant ("BYOC") | `WEB_AGENTS_API.md` § *MCP* and § *Chat* | `demo/web-agents/bring-your-chatbot/` |
 | An autonomous agent that uses tools | `WEB_AGENTS_API.md` § *Autonomous Agent* and § *Sessions* | `demo/web-agents/getting-started/` |
 | A multi-agent workflow (page-bound, today) | `WEB_AGENTS_API.md` § *Multi-Agent* | `demo/multi-web-agent/research-writer/` |
@@ -25,7 +25,7 @@ If you're just looking for the API reference, read [`WEB_AGENTS_API.md`](./WEB_A
 
 ## What Harbor gives you, in five lines
 
-1. A **page-facing API** that brokers AI to any website: `window.ai`, `window.agent`, `document.modelContext`. The page never sees your keys.
+1. A **page-facing API** that brokers AI to any website: `LanguageModel`, `window.agent`, `document.modelContext`. The page never sees your keys.
 2. A **layered permission system** (see [`PERMISSIONS.md`](./PERMISSIONS.md)) — typed actions, declarative policy rules, information-flow labels, watchdog containment, and an audit log every decision lands in. Per-origin grants and per-tool allowlists still exist; they're now Tier 8 of the engine ladder.
 3. A **broker** (the Harbor extension + Rust bridge) that holds your provider configs, hosts MCP servers, and routes calls.
 4. **Cross-origin agent communication** via a registry, with orchestration primitives (pipeline, parallel, route).
@@ -149,8 +149,8 @@ await window.agent.browser.tab.waitForLoad(tab.id);
 const { html } = await window.agent.browser.tab.getHtml(tab.id, 'main');
 
 // Plan with the user's model
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You drive web flights search. Output a list of {ref, action, value} steps.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You drive web flights search. Output a list of {ref, action, value} steps.' }],
 });
 const plan = await session.prompt(`HTML:\n${html}\n\nTask: PDX → SFO Friday after 5pm`);
 
@@ -275,7 +275,7 @@ A documented, stable **local socket / WebSocket / HTTP** surface so non-extensio
 import { harbor } from '@harbor/client';
 
 await harbor.pair();   // one-time UI handshake in the Harbor sidebar
-const session = await harbor.ai.createTextSession();
+const session = await harbor.LanguageModel.create();
 const out = await session.prompt('Hello');
 ```
 

@@ -138,7 +138,6 @@ export async function getPermissionStatus(origin: string, tabId?: number): Promi
     // Extension 1: Core AI & MCP
     'model:prompt': 'not-granted',
     'model:tools': 'not-granted',
-    'model:list': 'not-granted',
     'mcp:tools.list': 'not-granted',
     'mcp:tools.call': 'not-granted',
     'mcp:servers.register': 'not-granted',
@@ -456,7 +455,6 @@ export async function listAllPermissions(): Promise<PermissionStatus[]> {
       // Extension 1: Core AI & MCP
       'model:prompt': 'not-granted',
       'model:tools': 'not-granted',
-      'model:list': 'not-granted',
       'mcp:tools.list': 'not-granted',
       'mcp:tools.call': 'not-granted',
       'mcp:servers.register': 'not-granted',
@@ -652,7 +650,7 @@ function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): v
  */
 export interface SessionPromptContext {
   name?: string;
-  type?: 'implicit' | 'explicit';
+  type?: 'explicit';
   requestedLLM?: boolean;
   requestedToolsCount?: number;
   requestedBrowser?: ('read' | 'interact' | 'screenshot')[];
@@ -1039,11 +1037,6 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
     title: 'Use AI with tool calling',
     description: 'Run autonomous agent tasks where AI can decide to call tools.',
     risk: 'medium',
-  },
-  'model:list': {
-    title: 'List AI providers',
-    description: 'See which AI providers and models are available.',
-    risk: 'low',
   },
   'mcp:tools.list': {
     title: 'List available tools',

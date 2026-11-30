@@ -1055,10 +1055,11 @@ async function runPipeline(topic) {
     console.log('[Pipeline] Requesting permissions...');
     addStatus('orchestrator', 'Requesting permissions...');
     
+    // model:prompt isn't requested here: summarizeResearch() calls
+    // LanguageModel.create(), which shows its own permission prompt.
     const permResult = await agent.requestPermissions({
       scopes: [
         'web:fetch',
-        'model:prompt',
         // Multi-agent permissions
         'agents:register',
         'agents:invoke',

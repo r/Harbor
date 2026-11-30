@@ -111,11 +111,10 @@ Keep these apart in every piece of copy. Don't promote something to a higher gro
 - **A site's own MCP server.** A page can point to its MCP server with a `<link rel="mcp-server">` or `rel="mcp"` tag (`agent.mcp.discover()`) or register it (`agent.mcp.register()`). After the person allows it, the server's tools reach the person's agent alongside the page's tools.
 - **Provenance.** Harbor tells the person's agent that a prompt or tool came from a site, and which one. The draft ACP proposal for carrying this is `docs/rfds/provenance.md`.
 - **Per-origin consent.** Harbor shows a consent prompt, keeps per-site grants and an audit log, and gives the person a record of what their agent did for each site.
-- **Model access through `window.ai`.** This is an older shape of the Prompt API, which Chrome has since dropped.
+- **The Prompt API's `LanguageModel`.** Code written for Chrome's Prompt API runs on Harbor unchanged, on Harbor's built-in model or the person's own agent. Pages don't list or pick models; the person picks in Harbor. `LanguageModel.create()` asks the person for consent the first time a site uses it. It's text only for now, with no `tools` option. It replaces Harbor's older `window.ai`, a shape of the Prompt API that Chrome has since dropped.
 
 **In progress:**
 
-- **Replacing `window.ai` with the Prompt API's `LanguageModel` itself.** Code written for Chrome's Prompt API will then run on Harbor unchanged, on Harbor's built-in model or the person's own agent. Pages will no longer list or pick models; the person picks in Harbor. `LanguageModel.create()` asks the person for consent the first time a site uses it. The first version is text only, with no `tools` option.
 - **Aligning `document.modelContext` with the current WebMCP draft.** This removes Harbor's older `navigator.modelContext`, `addTool` and `removeTool`, and runs the applicable WebMCP Web Platform Tests.
 
 **Demonstrated in related prototypes, outside Harbor:**
@@ -258,7 +257,7 @@ Remote MCP servers, A2A (Agent2Agent), the Personal Agent Protocol, UCP (Univers
 
 The standards cover a lot. These are the gaps Harbor works on:
 
-1. **Implementations where the person picks the backend.** The Prompt API leaves the model to the implementation. In the implementations we know of, the browser vendor picks it or, in the polyfill, the website developer does. Harbor's is in progress.
+1. **Implementations where the person picks the backend.** The Prompt API leaves the model to the implementation. In the implementations we know of, the browser vendor picks it or, in the polyfill, the website developer does. Harbor's lets the person pick.
 2. **Evidence about portability.** It's an open question whether the same prompts give acceptable results across models, and where they don't. That needs independent implementations and published results, not argument.
 3. **Permissioned access to the person's own agent**, not just a model session: context, memory and tools, behind explicit scopes, provenance and revocation. No standard covers this yet. It's Harbor's experimental track.
 4. **One consent model across the three capabilities.** A site asking for inference, an agent calling a site's tools, and a site asking for the person's agent should go through one permission boundary per origin, as `geolocation` and `camera` do.
@@ -286,7 +285,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 |---|---|---|---|---|
 | Who picks the model | The browser vendor | Chrome (Gemini Nano) | Left to the implementation | **The person: local, hosted, open-weight or their own agent** (for model calls, once `LanguageModel` lands) |
 | Who pays for inference | Mixed (the vendor often subsidizes) | No fee; runs on the person's device | Left to the implementation | **The person: local or hosted** |
-| Can a website use the model? | Through the vendor's product, on the vendor's terms | Yes, in Chrome | Yes, through `LanguageModel` | **Yes, in Firefox and Chrome** (moving from `window.ai` to `LanguageModel` is in progress) |
+| Can a website use the model? | Through the vendor's product, on the vendor's terms | Yes, in Chrome | Yes, through `LanguageModel` | **Yes, in Firefox and Chrome, through `LanguageModel`** |
 | Page-declared tools (WebMCP) | Some, increasingly | Origin trial (Chrome 149) | `document.modelContext` | **Implemented. Your own agent can call them, in or outside the browser.** |
 | Can a site use the person's own agent? | No, only the vendor's | No | Not in scope | **Experimental (`window.agent`), over ACP** |
 | Consent before inference | Vendor-specific | Chrome's choice | Left to the implementation | **Asks per origin; grants are revocable** |
@@ -308,7 +307,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 
 | Layer | Standard | Harbor's stance |
 |---|---|---|
-| Page calls a model | **Prompt API** (`LanguageModel`), W3C Web Machine Learning CG | Implement the spec itself, with the person's choice of backend. Replacing `window.ai` is in progress. Contribute conformance and portability evidence. |
+| Page calls a model | **Prompt API** (`LanguageModel`), W3C Web Machine Learning CG | Implement the spec itself, with the person's choice of backend. Contribute conformance and portability evidence. |
 | Page declares tools | **WebMCP** (`document.modelContext`), W3C Web Machine Learning CG | Implemented, and reachable by the person's own agent. Aligning with the current draft and its tests. |
 | Agent finds a site's tools | MCP, with server discovery still being proposed | Reads MCP server link tags today. Will follow whichever discovery proposal settles. |
 | Agent reaches a company | Remote MCP, A2A, the Personal Agent Protocol, UCP, Web Bot Auth | Complementary. Harbor doesn't implement them. They're how the person's agent reaches companies directly. |
@@ -320,7 +319,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 
 > Websites that want AI features face a bad choice today. They can ask people for API keys, run their own AI backend, or embed someone else's. The web is working on a better answer. The Prompt API gives pages a standard way to ask for a language model, and WebMCP gives agents a standard way to call a page's tools. Agents in ChatGPT and elsewhere already call WebMCP tools, though Mozilla and WebKit have real reservations about both drafts. The open question is who chooses the intelligence behind those interfaces: the browser vendor, the website, or the person.
 >
-> Harbor's answer is the person. It's a browser extension for Firefox and Chrome that implements WebMCP and is moving to the Prompt API, and runs them on whatever the person brings: a local model, a hosted one, an open-weight model or the agent they already use. Websites write to the standard and never handle credentials. Harbor also experiments, openly, with the layer the standards don't cover yet: letting a site work with the person's own agent, under explicit permissions. It's a working experiment meant to inform the standards, not a product competing with them.
+> Harbor's answer is the person. It's a browser extension for Firefox and Chrome that implements WebMCP and the Prompt API, and runs them on whatever the person brings: a local model, a hosted one, an open-weight model or the agent they already use. Websites write to the standard and never handle credentials. Harbor also experiments, openly, with the layer the standards don't cover yet: letting a site work with the person's own agent, under explicit permissions. It's a working experiment meant to inform the standards, not a product competing with them.
 
 ---
 
@@ -328,7 +327,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 
 ### For developers building web apps
 
-- Write to the standard. `await LanguageModel.create()` is the same code for Chrome's model and for whatever the person has chosen in Harbor. No keys, no backend, no billing per user. (Harbor's move from `window.ai` to `LanguageModel` is in progress.)
+- Write to the standard. `await LanguageModel.create()` is the same code for Chrome's model and for whatever the person has chosen in Harbor. No keys, no backend, no billing per user.
 - State what your app needs. Don't pick the model. Feature-detect with `availability()`, and let the person's user agent decide how to meet the request.
 - Expose your site's functionality with `document.modelContext.registerTool()`. The same tools work in ChatGPT's built-in browser, in Chrome's and Edge's trials, and through Harbor with the person's own agent.
 - Point agents to your MCP server with a link tag, and they can find your remote tools without the person setting anything up.
@@ -343,7 +342,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 
 ### For browser vendors and standards people
 
-- Harbor implements the drafts and doesn't compete with them. It's an independent WebMCP implementation, with a Prompt API implementation in progress, where the person chooses the backend.
+- Harbor implements the drafts and doesn't compete with them. It's an independent implementation of WebMCP and the Prompt API, where the person chooses the backend.
 - We want to help with interoperability: conformance runs, the same apps tested against many models with unchanged prompts, and published results on where portability holds and where it breaks. That evidence bears on the concerns the Chromium API owners, Mozilla and WebKit have raised.
 - Some of Mozilla's and WebKit's concerns can be tested: prompts tuned to one model, upgrade regressions, consent, cost and vendor terms. An implementation with many backends and a consent prompt is one way to test them. Results may support the concerns.
 - The experimental Agent API is offered as input, not as a finished proposal. Feedback that changes it is the point.

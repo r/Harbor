@@ -1,14 +1,17 @@
 /**
  * Harbor Page API - ACP-backed text session registry
  *
- * Just the "is this window.ai sessionId backed by an ACP agent?" lookup,
+ * Just the "is this sessionId (a `LanguageModel` session, or an
+ * `agent.sessions` explicit session) backed by an ACP agent?" lookup,
  * with no dependency on the ACP connection machinery itself
  * (acp-text-session.ts, which pulls in the ACP SDK and
  * agent-question.ts's module-level listener registration). ai-handlers.ts
- * checks `isAcpTextSession` on every `session.prompt`/`session.destroy` —
- * including for every session on the built-in backend — so that check has
- * to stay cheap and side-effect-free; the heavier module is only loaded
- * (dynamically) once a sessionId actually is one of these.
+ * and language-model-handlers.ts check `isAcpTextSession` on every
+ * `session.prompt`/`session.destroy` or `languageModel.prompt`/
+ * `languageModel.destroy` — including for every session on the built-in
+ * backend — so that check has to stay cheap and side-effect-free; the
+ * heavier module is only loaded (dynamically) once a sessionId actually is
+ * one of these.
  *
  * Also tracks sessions whose agent is still starting (`createAcpTextSession`
  * hasn't resolved yet): a tab closing, or its port disconnecting, while

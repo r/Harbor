@@ -282,7 +282,7 @@ describe('agent.run receiving boundary', () => {
   });
 });
 
-describe('window.ai session promptStreaming()', () => {
+describe('agent.sessions session promptStreaming()', () => {
   it('forwards the page origin and tab on llm.chatStream', async () => {
     mocks.resolveTextSession.mockResolvedValue({ session: {
       sessionId: 's1', origin: 'https://example.test', options: {}, history: [], createdAt: 0,

@@ -3,7 +3,7 @@ import { agent as buildAgentApp, AGENT_METHODS, type StopReason } from '@agentcl
 
 // Switching `harbor_agent_backend` must end work already running on the
 // *old* agent, not just change what a later call uses
-// (docs/ACP_BACKEND_DESIGN.md): an open window.ai text session is
+// (docs/ACP_BACKEND_DESIGN.md): an open LanguageModel session is
 // destroyed, and an in-flight agent.run is cancelled with
 // ERR_AGENT_FAILED / "The agent was changed.". Driven through the real
 // port and the real `storage.onChanged` listener background.ts
@@ -54,6 +54,12 @@ vi.mock('../policy/feature-flags', async (importOriginal) => ({
 }));
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
 vi.mock('../handlers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../handlers')>();
@@ -103,6 +109,9 @@ beforeEach(async () => {
   const { DEFAULT_FLAGS } = await import('../policy/feature-flag-set');
   mocks.getFeatureFlags.mockResolvedValue({ ...DEFAULT_FLAGS, toolCalling: true });
   mocks.hasPermission.mockResolvedValue(true);
+  // languageModel.create's own availability check; the
+  // per-test overrides below replace this for the methods they care about.
+  mocks.harborRequest.mockImplementation(async () => ({ bridgeReady: true }));
   mocks.bridge.current = createFakeAcpBridge();
   storage = makeStorageWithOnChanged();
   await storage.local.set({ harbor_agent_backend: { type: 'acp', agentId: AGENT_ID } });
@@ -194,16 +203,16 @@ describe('an in-flight agent.run on the ACP backend, when the backend switches m
 
 });
 
-describe('an open window.ai text session on the ACP backend, when the backend switches', () => {
+describe('an open LanguageModel session on the ACP backend, when the backend switches', () => {
   async function createSession(): Promise<string> {
     const id = 'create-1';
-    await receive({ id, type: 'ai.createTextSession', payload: {} });
+    await receive({ id, type: 'languageModel.create', payload: {} });
     const response = eventsFor(id)[0];
-    return response!.result as string;
+    return (response!.result as { sessionId: string }).sessionId;
   }
   async function promptSession(sessionId: string, input: string) {
     const id = `prompt-${Math.random()}`;
-    await receive({ id, type: 'session.prompt', payload: { sessionId, input } });
+    await receive({ id, type: 'languageModel.prompt', payload: { sessionId, input } });
     return eventsFor(id)[0];
   }
 

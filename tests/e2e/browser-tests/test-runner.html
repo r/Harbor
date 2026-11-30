@@ -189,7 +189,7 @@
     async function waitForAPIs(timeout = 10000) {
       const start = Date.now();
       while (Date.now() - start < timeout) {
-        if (typeof window.ai !== 'undefined' && typeof window.agent !== 'undefined') {
+        if (typeof window.LanguageModel !== 'undefined' && typeof window.agent !== 'undefined') {
           return true;
         }
         await new Promise(r => setTimeout(r, 100));
@@ -210,35 +210,30 @@
       
       if (!hasAPIs) {
         await test('Setup', 'Extension APIs available', async () => {
-          throw new Error('window.ai and window.agent not found. Are the extensions installed?');
+          throw new Error('window.LanguageModel and window.agent not found. Are the extensions installed?');
         });
         await renderSummary();
         return;
       }
-      
+
       updateProgress('Running tests...');
-      
+
       // ---- Extension Detection ----
-      await test('Extension Detection', 'window.ai is defined', async () => {
-        assert(typeof window.ai !== 'undefined', 'window.ai should be defined');
+      await test('Extension Detection', 'window.LanguageModel is defined', async () => {
+        assert(typeof window.LanguageModel !== 'undefined', 'window.LanguageModel should be defined');
       });
-      
+
       await test('Extension Detection', 'window.agent is defined', async () => {
         assert(typeof window.agent !== 'undefined', 'window.agent should be defined');
       });
-      
-      await test('Extension Detection', 'window.ai has createTextSession', async () => {
-        assert(typeof window.ai.createTextSession === 'function', 
-          'window.ai.createTextSession should be a function');
+
+      await test('Extension Detection', 'LanguageModel has availability and create', async () => {
+        assert(typeof window.LanguageModel.availability === 'function',
+          'LanguageModel.availability should be a function');
+        assert(typeof window.LanguageModel.create === 'function',
+          'LanguageModel.create should be a function');
       });
-      
-      await test('Extension Detection', 'window.ai has providers', async () => {
-        assert(typeof window.ai.providers === 'object', 
-          'window.ai.providers should be an object');
-        assert(typeof window.ai.providers.list === 'function',
-          'window.ai.providers.list should be a function');
-      });
-      
+
       await test('Extension Detection', 'window.agent has tools', async () => {
         assert(typeof window.agent.tools === 'object',
           'window.agent.tools should be an object');
@@ -254,22 +249,6 @@
       await test('Extension Detection', 'window.agent has requestPermissions', async () => {
         assert(typeof window.agent.requestPermissions === 'function',
           'window.agent.requestPermissions should be a function');
-      });
-      
-      // ---- Provider API ----
-      await test('Provider API', 'can list providers (may need permission)', async () => {
-        try {
-          const providers = await window.ai.providers.list();
-          assert(Array.isArray(providers), 'providers.list() should return an array');
-          log(`Found ${providers.length} providers: ${providers.map(p => p.name || p.id).join(', ')}`);
-        } catch (err) {
-          // Permission denied is expected if not granted in test environment
-          if (err.message && (err.message.includes('ermission') || err.message.includes('denied'))) {
-            log('Permission required for providers.list() - this is expected without user grant');
-          } else {
-            throw err;
-          }
-        }
       });
       
       // ---- Tools API ----
@@ -288,22 +267,33 @@
         }
       });
       
-      // ---- Session API ----
-      await test('Session API', 'can create text session (may need permission)', async () => {
+      // ---- LanguageModel session ----
+      await test('LanguageModel session', 'can create a session (may need permission)', async () => {
         try {
-          const session = await window.ai.createTextSession();
-          assert(session !== null, 'createTextSession should return a session');
-          assert(typeof session.prompt === 'function', 'session should have prompt method');
-          assert(typeof session.destroy === 'function', 'session should have destroy method');
-          await session.destroy();
-          log('Text session created and destroyed successfully');
+          // Unlike window.ai.createTextSession() (which just failed fast on
+          // a missing grant), LanguageModel.create() itself shows Harbor's
+          // real consent prompt when the origin doesn't have model:prompt
+          // yet — nobody in this unattended runner can click it, so a
+          // prompt left open for a few seconds is also treated as the
+          // expected "needs permission" case, not a failure.
+          const session = await Promise.race([
+            window.LanguageModel.create(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Permission prompt not answered (expected here)')), 5000)),
+          ]);
+          assert(session !== null, 'LanguageModel.create() should return a session');
+          assert(typeof session.prompt === 'function', 'session should have a prompt method');
+          assert(typeof session.promptStreaming === 'function', 'session should have a promptStreaming method');
+          assert(typeof session.destroy === 'function', 'session should have a destroy method');
+          session.destroy();
+          log('LanguageModel session created and destroyed successfully');
         } catch (err) {
-          // Permission denied or no LLM configured is expected in test environment
+          // Permission denied/pending or no LLM configured is expected in test environment
           if (err.message && (
-            err.message.includes('ermission') || 
+            err.message.includes('ermission') ||
             err.message.includes('denied') ||
-            err.message.includes('No model') || 
-            err.message.includes('provider')
+            err.message.includes('No model') ||
+            err.message.includes('provider') ||
+            err.message.includes('not answered')
           )) {
             log('Permission required or no LLM configured - this is expected in test environment');
           } else {
@@ -455,9 +445,9 @@
         assert(caps.apiVersion === '1.4.0', `Expected apiVersion 1.4.0, got ${caps.apiVersion}`);
       });
 
-      await test('Page API Contract', "window.ai.canCreateTextSession() returns 'readily'", async () => {
-        const availability = await window.ai.canCreateTextSession();
-        assert(availability === 'readily', `Expected 'readily', got '${availability}'`);
+      await test('Page API Contract', "LanguageModel.availability() returns 'available'", async () => {
+        const availability = await window.LanguageModel.availability();
+        assert(availability === 'available', `Expected 'available', got '${availability}'`);
       });
 
       await test('Page API Contract', 'window.__harbor is not defined', async () => {

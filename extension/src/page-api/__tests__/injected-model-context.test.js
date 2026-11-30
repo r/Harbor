@@ -25,6 +25,9 @@ function page() {
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException,
   });
   return { window, navigator, document, mc: navigator.modelContext };
 }

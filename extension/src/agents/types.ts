@@ -1,7 +1,7 @@
 /**
  * Web Agent API Type Definitions
  *
- * Types matching the Web IDL specification for window.ai and window.agent APIs.
+ * Types matching the Web IDL specification for LanguageModel and window.agent APIs.
  * See: docs/JS_AI_PROVIDER_API.md and spec/explainer.md
  */
 
@@ -28,7 +28,6 @@ export type PermissionScope =
   // Extension 1: Core AI & MCP
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'
@@ -465,12 +464,6 @@ export interface AgentCapabilitiesReport {
 // =============================================================================
 
 export type MessageType =
-  // AI methods
-  | 'ai.canCreateTextSession'
-  | 'ai.createTextSession'
-  | 'ai.languageModel.capabilities'
-  | 'ai.languageModel.create'
-  | 'ai.providers.list'
   // Session methods
   | 'session.prompt'
   | 'session.promptStreaming'

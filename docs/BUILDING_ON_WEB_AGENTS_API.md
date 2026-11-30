@@ -2,7 +2,7 @@
 
 **Use this document in another project** when you want to build on the Web Agent API. Copy it into your repo (e.g. `docs/` or `.cursor/`) and point your AI assistant at it so it has clear examples, API surface, and capabilities.
 
-The Web Agent API is provided by **Harbor**: a single browser extension that injects `window.ai`, `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper.pdf).
+The Web Agent API is provided by **Harbor**: a single browser extension that injects `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper/whitepaper.pdf).
 
 **The core idea: you choose everything.** Choose the LLM (Ollama, llamafile, OpenAI, Anthropic — whatever the user has configured). Choose the MCP servers (Brave Search, GitHub, filesystem, or your own). Choose the integration style (manual tool calls, autonomous agents, or page-registered tools). The API gives you building blocks, not opinions.
 
@@ -12,7 +12,7 @@ The Web Agent API is provided by **Harbor**: a single browser extension that inj
 
 ## Prerequisites (end users)
 
-- **Harbor Extension** — provides LLM backends, MCP servers, native bridge, and injects `window.ai` and `window.agent` into pages.
+- **Harbor Extension** — provides LLM backends, MCP servers, native bridge, and injects `LanguageModel` and `window.agent` into pages.
 
 Must be installed (e.g. load unpacked from Harbor’s `extension/dist-firefox/`). Your project is just a normal web app that assumes these globals exist.
 
@@ -22,7 +22,7 @@ Must be installed (e.g. load unpacked from Harbor’s `extension/dist-firefox/`)
 
 | Capability | APIs | You choose... |
 |------------|------|---------------|
-| **Text generation** | `window.ai.createTextSession()`, `session.prompt()`, `session.promptStreaming()` | The LLM provider and model, or use the user's default |
+| **Text generation** | `LanguageModel.create()`, `session.prompt()`, `session.promptStreaming()` | Nothing — the user picks the model or agent that answers, in Harbor |
 | **List/call MCP tools** | `agent.tools.list()`, `agent.tools.call()` | Which MCP servers and tools to integrate (search, files, your own) |
 | **Page tools** | `document.modelContext.registerTool()` | What JS functions your page exposes as tools to the AI |
 | **Autonomous agent** | `agent.run({ task })` | Whether the LLM drives tool calls, or you call tools manually |
@@ -49,26 +49,23 @@ All of the above are gated by **permissions** (user must grant per origin) and s
   <script>
     document.getElementById('ask').onclick = async () => {
       const out = document.getElementById('out');
-      if (!window.ai || !window.agent) {
+      if (!self.LanguageModel || !window.agent) {
         out.textContent = 'Web Agent API not available. Install the Harbor extension.';
         return;
       }
 
-      const { granted } = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'To answer your question'
-      });
-      if (!granted) {
-        out.textContent = 'Permission denied';
-        return;
-      }
-
-      const session = await window.ai.createTextSession();
+      // create() asks for the model:prompt grant itself, if this page
+      // doesn't already have it, and rejects with NotAllowedError on Deny.
       try {
-        const response = await session.prompt('What is 2 + 2?');
-        out.textContent = response;
-      } finally {
-        session.destroy();
+        const session = await LanguageModel.create();
+        try {
+          const response = await session.prompt('What is 2 + 2?');
+          out.textContent = response;
+        } finally {
+          session.destroy();
+        }
+      } catch (err) {
+        out.textContent = err.name === 'NotAllowedError' ? 'Permission denied' : err.message;
       }
     };
   </script>
@@ -82,7 +79,7 @@ All of the above are gated by **permissions** (user must grant per origin) and s
 
 ```javascript
 // Check availability
-if (!window.ai || !window.agent) {
+if (!self.LanguageModel || !window.agent) {
   console.log('Web Agents API not available');
   return;
 }
@@ -172,35 +169,30 @@ if (!result.granted) {
 
 ---
 
-## window.ai — text generation
+## LanguageModel — text generation
+
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel`. There's no provider or model option: the person picks what answers, in Harbor, not your code.
 
 ```javascript
-// Create session (optionally with provider/model/systemPrompt/temperature)
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7,
-  provider: 'ollama',
-  model: 'llama3.2'
+// create() asks for the model:prompt grant itself, if your page doesn't have it yet
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 
 // Single prompt (conversation context kept)
 const reply = await session.prompt('Hello!');
 const followUp = await session.prompt('Tell me more.');
 
-// Streaming
-for await (const event of session.promptStreaming('Write a short poem')) {
-  if (event.type === 'token') process.stdout.write(event.token);
-  if (event.type === 'done') break;
-  if (event.type === 'error') throw new Error(event.error?.message);
+// Streaming — a ReadableStream of string deltas, readable with for-await
+for await (const chunk of session.promptStreaming('Write a short poem')) {
+  process.stdout.write(chunk);
 }
 
 // Always destroy when done
 session.destroy();
 ```
 
-**Availability:** `const availability = await window.ai.canCreateTextSession();` — `'readily' | 'after-download' | 'no'`  
-**Providers:** `const providers = await window.ai.providers.list();`  
-**Active:** `const { provider, model } = await window.ai.providers.getActive();`
+**Availability:** `const availability = await LanguageModel.availability();` — `'unavailable' | 'downloadable' | 'downloading' | 'available'`. Needs no grant.
 
 ---
 
@@ -359,12 +351,10 @@ let session = null;
 
 async function ensureSession() {
   if (!session) {
-    const { granted } = await window.agent.requestPermissions({
-      scopes: ['model:prompt'],
-      reason: 'Chat'
+    // create() asks for the model:prompt grant itself, if this page doesn't have it yet
+    session = await LanguageModel.create({
+      initialPrompts: [{ role: 'system', content: 'You are helpful.' }],
     });
-    if (!granted) throw new Error('Permission denied');
-    session = await window.ai.createTextSession({ systemPrompt: 'You are helpful.' });
   }
   return session;
 }
@@ -375,11 +365,9 @@ async function sendMessage(userText, onToken) {
     return await s.prompt(userText);
   }
   let full = '';
-  for await (const e of s.promptStreaming(userText)) {
-    if (e.type === 'token') {
-      full += e.token;
-      onToken(e.token);
-    }
+  for await (const chunk of s.promptStreaming(userText)) {
+    full += chunk;
+    onToken(chunk);
   }
   return full;
 }
@@ -400,8 +388,8 @@ async function summarizeCurrentPage() {
   if (!granted) throw new Error('Permission denied');
 
   const { title, text } = await window.agent.browser.activeTab.readability();
-  const session = await window.ai.createTextSession({
-    systemPrompt: 'Summarize in 2–3 sentences.'
+  const session = await LanguageModel.create({
+    initialPrompts: [{ role: 'system', content: 'Summarize in 2–3 sentences.' }],
   });
   try {
     return await session.prompt(text.slice(0, 10000));
@@ -476,7 +464,7 @@ try {
 
 | Flag | Default | Enables |
 |------|---------|--------|
-| `textGeneration` | On | `window.ai.*` |
+| `textGeneration` | On | `LanguageModel` |
 | `toolAccess` | On | `agent.tools.list()`, `agent.tools.call()` |
 | `toolCalling` | On | `agent.run()` |
 | `browserInteraction` | Off | `agent.browser.activeTab.*` (click, fill, scroll, screenshot) |

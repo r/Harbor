@@ -24,7 +24,7 @@ Harbor ships as ONE browser extension (`extension/`):
 - Native bridge communication
 - OAuth flows
 - The page-facing API (`extension/src/page-api/`), providing:
-  - `window.ai` - AI/LLM access for web pages
+  - `LanguageModel` (the Prompt API) - AI/LLM access for web pages
   - `window.agent` - Agent tools and browser control
 
 That one extension must be installed for full functionality.

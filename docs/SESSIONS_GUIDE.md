@@ -1,6 +1,6 @@
 # Sessions Guide
 
-**Choosing Between `window.ai.createTextSession()` and `agent.sessions.create()`**
+**Choosing Between `LanguageModel.create()` and `agent.sessions.create()`**
 
 Harbor provides two ways to create AI sessions, each designed for different use cases. This guide helps you choose the right one.
 
@@ -11,8 +11,8 @@ Harbor provides two ways to create AI sessions, each designed for different use 
 ```
 Do you need tools, browser access, or explicit limits?
 │
-├── NO  → Use window.ai.createTextSession()
-│         (Simple, Chrome-compatible, LLM-only)
+├── NO  → Use LanguageModel.create()
+│         (Simple, Prompt API, LLM-only)
 │
 └── YES → Use agent.sessions.create()
           (Full capabilities, tool allowlisting, budgets)
@@ -22,10 +22,10 @@ Do you need tools, browser access, or explicit limits?
 
 ## Summary Table
 
-| Feature | `window.ai.createTextSession()` | `agent.sessions.create()` |
+| Feature | `LanguageModel.create()` | `agent.sessions.create()` |
 |---------|--------------------------------|---------------------------|
 | **Purpose** | Simple text generation | Full agent capabilities |
-| **Chrome Prompt API Compatible** | Yes | No |
+| **Implements the Prompt API** | Yes | No |
 | **LLM Access** | Yes | Yes |
 | **Tool Calling** | No | Yes (allowlisted) |
 | **Browser Access** | No | Yes (read, interact, screenshot) |
@@ -36,50 +36,48 @@ Do you need tools, browser access, or explicit limits?
 
 ---
 
-## Implicit Sessions (`window.ai`)
+## Implicit Sessions (`LanguageModel`)
 
 ### When to Use
 
 - Building a simple chatbot or text completion feature
 - You only need LLM prompting (no tools)
-- You want Chrome Prompt API compatibility
+- You want standard Prompt API behavior
 - You want the simplest possible API
 
 ### API
 
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7,
-  model: 'llama3.2:3b',      // Optional: specific model
-  provider: 'ollama'          // Optional: specific provider
+// create() asks for model:prompt itself if you don't already have it
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 
 // Simple prompt
 const response = await session.prompt('Hello!');
 
-// Streaming
-for await (const event of session.promptStreaming('Write a story')) {
-  if (event.type === 'token') {
-    console.log(event.token);
-  }
+// Streaming — a ReadableStream of string deltas, readable with for-await
+for await (const chunk of session.promptStreaming('Write a story')) {
+  console.log(chunk);
 }
 
 // Clean up
-await session.destroy();
+session.destroy();
 ```
+
+There's no `model` or `provider` option: the person picks what answers, in Harbor.
 
 ### Capabilities
 
 Implicit sessions have **default capabilities**:
-- **LLM**: Allowed (whichever provider is active or specified)
+- **LLM**: Allowed (whichever the person has selected in Harbor)
 - **Tools**: Not allowed
 - **Browser**: Not allowed
 - **Limits**: None (no tool call budget)
 
 ### Permission
 
-Requires the `model:prompt` permission. If not already granted, Harbor will auto-request it when you call `createTextSession()`.
+Requires the `model:prompt` permission. If not already granted, `LanguageModel.create()` asks for it itself, and rejects with `NotAllowedError` on Deny.
 
 ---
 
@@ -161,12 +159,12 @@ Each session also keeps its own internal information-flow labels. Output from a 
 
 ### Example 1: Simple Chatbot
 
-**Use `window.ai.createTextSession()`** — You only need text generation.
+**Use `LanguageModel.create()`** — You only need text generation.
 
 ```javascript
 // Simple and sufficient
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a friendly chatbot.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a friendly chatbot.' }],
 });
 
 const response = await session.prompt(userMessage);
@@ -212,14 +210,14 @@ const session = await agent.sessions.create({
 // Now you can read the active tab within this session's context
 ```
 
-### Example 4: Chrome-Compatible App
+### Example 4: Prompt API–compatible app
 
-**Use `window.ai.createTextSession()`** — You want code that works with Chrome's built-in AI too.
+**Use `LanguageModel.create()`** — You want code that works with a browser's native Prompt API too.
 
 ```javascript
-// This code works with both Harbor and Chrome's Prompt API
-const session = await window.ai.languageModel.create({
-  systemPrompt: 'Be concise.'
+// This code works with both Harbor and a browser that ships LanguageModel natively
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'Be concise.' }],
 });
 
 const response = await session.prompt('Explain quantum computing');
@@ -237,7 +235,7 @@ const sessions = await agent.sessions.list();
 
 for (const summary of sessions) {
   console.log(`${summary.sessionId}: ${summary.name || 'Unnamed'}`);
-  console.log(`  Type: ${summary.type}`);  // 'implicit' or 'explicit'
+  console.log(`  Type: ${summary.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Status: ${summary.status}`);
   console.log(`  Tool calls: ${summary.usage.toolCallCount}`);
 }
@@ -255,10 +253,10 @@ if (info) {
 ### Terminating Sessions
 
 ```javascript
-// For implicit sessions
+// For LanguageModel sessions
 await session.destroy();
 
-// For explicit sessions
+// For agent.sessions sessions
 await session.terminate();
 
 // Or by ID
@@ -269,7 +267,7 @@ await agent.sessions.terminate(sessionId);
 
 ## Best Practices
 
-1. **Start Simple**: Use `window.ai.createTextSession()` unless you need explicit capabilities.
+1. **Start Simple**: Use `LanguageModel.create()` unless you need explicit capabilities.
 
 2. **Request Minimum Capabilities**: Only request the tools and browser access you actually need.
 

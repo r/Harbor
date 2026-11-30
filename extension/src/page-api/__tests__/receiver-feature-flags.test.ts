@@ -12,7 +12,8 @@ import type { FeatureFlags } from '../policy/feature-flags';
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: vi.fn() }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: vi.fn(),
   getBridgeConnectionState: vi.fn(() => ({ connected: false, bridgeReady: false, error: undefined })),
   checkBridgeHealth: vi.fn(async () => false),
@@ -114,12 +115,13 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
-  ['textGeneration', 'ai.canCreateTextSession'],
-  ['textGeneration', 'ai.createTextSession', {}],
-  ['textGeneration', 'ai.languageModel.create', {}],
-  ['textGeneration', 'ai.languageModel.capabilities'],
-  ['textGeneration', 'ai.providers.list'],
-  ['textGeneration', 'ai.providers.getActive'],
+  ['textGeneration', 'languageModel.availability'],
+  ['textGeneration', 'languageModel.create', {}],
+  ['textGeneration', 'languageModel.prompt', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.promptStreaming', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.append', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.clone', { sessionId: 'x' }],
+  ['textGeneration', 'languageModel.destroy', { sessionId: 'x' }],
   ['toolAccess', 'agent.tools.list'],
   ['toolAccess', 'agent.tools.call', { tool: 'time/now', args: {} }],
   // An explicit session's callTool sends the same message with a sessionId,
@@ -171,17 +173,22 @@ describe('a disabled feature is refused at the receiver', () => {
 });
 
 describe('text sessions follow Text Generation', () => {
-  it.each(['session.prompt', 'session.promptStreaming'])(
-    'refuses %s on a window.ai session made before Text Generation was turned off',
+  it.each(['languageModel.prompt', 'languageModel.promptStreaming'])(
+    'refuses %s on a LanguageModel session made before Text Generation was turned off',
     async (type) => {
       const created = await (async () => {
         await setFlags({});
         await permissions.grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
-        return send('ai.createTextSession', {}) as Promise<Reply & { result?: string }>;
+        // languageModel.create checks availability itself; this file's
+        // bridge mock otherwise reports not-ready for
+        // every other test here, which isn't this test's concern.
+        const { isNativeBridgeReady } = await import('../../llm/native-bridge');
+        vi.mocked(isNativeBridgeReady).mockReturnValueOnce(true);
+        return send('languageModel.create', {}) as Promise<Reply & { result?: { sessionId: string } }>;
       })();
       expect(created.ok).toBe(true);
       await setFlags({ textGeneration: false });
-      expect(errorCode(await send(type, { sessionId: created.result, input: 'hi' }))).toBe('ERR_FEATURE_DISABLED');
+      expect(errorCode(await send(type, { sessionId: created.result?.sessionId, input: 'hi' }))).toBe('ERR_FEATURE_DISABLED');
     },
   );
 

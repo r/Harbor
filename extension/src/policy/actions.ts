@@ -118,16 +118,6 @@ export const TYPED_ACTIONS = {
   // ---------------------------------------------------------------------------
   // model.* — the LLM surface
   // ---------------------------------------------------------------------------
-  'model.list': {
-    title: 'List configured providers',
-    description: 'See which AI providers and models are available on this device.',
-    effect: 'metadata',
-    locality: 'local',
-    reversible: null,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'until_user_revokes',
-  },
   'model.prompt.local': {
     title: 'Prompt a local model',
     description: 'Run a prompt against a model running on this device. No network egress.',

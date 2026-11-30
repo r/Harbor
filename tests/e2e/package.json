@@ -32,6 +32,8 @@
     "test:tale": "node test-tale-fyi.mjs",
     "test:tale:keep-open": "node test-tale-fyi.mjs --keep-open",
     "test:wasm": "node test-wasm-server.mjs",
+    "test:language-model": "node test-language-model.mjs",
+    "test:language-model:keep-open": "node test-language-model.mjs --keep-open",
     "test:all": "npm run test:bridge && npm run test:harbor && npm run test:wasm && npm run test:mcp && npm run test:browser",
     "test:markdown": "node test-chat-markdown-sanitize.mjs"
   },

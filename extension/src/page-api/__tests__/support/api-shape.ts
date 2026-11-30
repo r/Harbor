@@ -1,8 +1,8 @@
 /// <reference types="node" />
 /**
  * Harness for snapshotting the shape of the page-facing API that `injected.ts`
- * (base: web-agents-api/src/injected.ts; copy: extension/src/page-api/injected.ts)
- * registers on `window.ai`, `window.agent` and `navigator.modelContext`.
+ * registers on `window.LanguageModel`, `window.agent` and
+ * `navigator.modelContext`.
  *
  * `injected.ts` is a standalone script with no imports, written to run as a
  * plain (non-module) content-script injection. We transform it to a plain
@@ -37,7 +37,18 @@ export type Shape = string | { [key: string]: Shape };
 export function shapeOf(value: unknown, seen: Set<unknown> = new Set()): Shape {
   if (value === null) return 'null';
   const t = typeof value;
-  if (t === 'function') return 'function';
+  if (t === 'function') {
+    // A plain function (most of the API) stays 'function'. A class like
+    // LanguageModel has its own static methods as own properties (just
+    // non-enumerable, per spec) — capture those too, or static members a
+    // change adds or removes would be invisible to this fixture.
+    const own = Object.getOwnPropertyNames(value as object)
+      .filter((k) => !['length', 'name', 'prototype', 'arguments', 'caller'].includes(k));
+    if (own.length === 0) return 'function';
+    const out: { [key: string]: Shape } = {};
+    for (const key of own.sort()) out[key] = shapeOf((value as Record<string, unknown>)[key], seen);
+    return out;
+  }
   if (t !== 'object') return t; // string, number, boolean, undefined, symbol, bigint
   if (Array.isArray(value)) {
     return { __array: value.length > 0 ? shapeOf(value[0], seen) : 'empty' };
@@ -53,14 +64,14 @@ export function shapeOf(value: unknown, seen: Set<unknown> = new Set()): Shape {
 }
 
 export interface ApiShape {
-  ai: Shape;
+  languageModel: Shape;
   agent: Shape;
   modelContext: Shape;
 }
 
-/** What `injected.ts` registered on window.ai / window.agent / navigator.modelContext. */
+/** What `injected.ts` registered on window.LanguageModel / window.agent / navigator.modelContext. */
 export interface InjectedApi {
-  ai: unknown;
+  languageModel: unknown;
   agent: unknown;
   modelContext: unknown;
 }
@@ -68,7 +79,8 @@ export interface InjectedApi {
 /**
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
  * sandbox with `flags` injected at `flagsElementId`, and return the live
- * objects it registered on window.ai / window.agent / navigator.modelContext.
+ * objects it registered on window.LanguageModel / window.agent /
+ * navigator.modelContext.
  */
 export function loadInjectedApi(
   filePath: string,
@@ -110,11 +122,17 @@ export function loadInjectedApi(
     },
     localStorage: undefined,
     console,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget,
+    DOMException,
+    ReadableStream,
+    AbortController,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });
 
-  return { ai: win.ai, agent: win.agent, modelContext: nav.modelContext };
+  return { languageModel: win.LanguageModel, agent: win.agent, modelContext: nav.modelContext };
 }
 
 /** The shape of what `loadInjectedApi` returns: keys and kinds, not data. */
@@ -125,7 +143,7 @@ export function loadInjectedApiShape(
 ): ApiShape {
   const api = loadInjectedApi(filePath, flags, flagsElementId);
   return {
-    ai: shapeOf(api.ai),
+    languageModel: shapeOf(api.languageModel),
     agent: shapeOf(api.agent),
     modelContext: shapeOf(api.modelContext),
   };

@@ -264,8 +264,6 @@ function denialFor(decision: PolicyDecision): ActionDenial {
  */
 function primaryLegacyScope(action: TypedAction): PermissionScope | null {
   switch (action) {
-    case 'model.list':
-      return 'model:list';
     case 'model.prompt.local':
     case 'model.prompt.remote.firstParty':
     case 'model.prompt.remote.thirdParty':

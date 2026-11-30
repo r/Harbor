@@ -1,14 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agent as buildAgentApp, AGENT_METHODS, CLIENT_METHODS, type AgentApp, type StopReason } from '@agentclientprotocol/sdk';
 
-// window.ai text sessions (ai.createTextSession / ai.languageModel.create,
-// session.prompt / session.promptStreaming, session.destroy) run on the
-// user's own ACP agent when `harbor_agent_backend` names one, instead of
-// Harbor's built-in llm.chat — see docs/ACP_BACKEND_DESIGN.md section 2 and
-// the window.ai mapping in that section. These drive ai-handlers.ts's handlers directly for
-// create/prompt/destroy (as session-prompt-origin.test.ts and
-// explicit-session-streaming.test.ts already do for this file), and the
-// real background.ts port listener for session.promptStreaming, a tab
+// LanguageModel sessions (languageModel.create, languageModel.prompt /
+// languageModel.promptStreaming, languageModel.destroy) run on the user's
+// own ACP agent when `harbor_agent_backend` names one, instead of Harbor's
+// built-in llm.chat — see docs/ACP_BACKEND_DESIGN.md section 2. These drive
+// language-model-handlers.ts's handlers directly for create/prompt/destroy
+// (as session-prompt-origin.test.ts does for this file), and the real
+// background.ts port listener for languageModel.promptStreaming, a tab
 // closing, and destroy racing a streaming prompt — the same pattern
 // acp-backend-selection.test.ts and agent-run-abort.test.ts use for
 // agent.run's cancellation paths — against a fake bridge whose "agent" side
@@ -60,6 +59,12 @@ vi.mock('../harbor-core', async () => {
 });
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../policy/feature-flags')>()),
@@ -74,7 +79,7 @@ vi.mock('../agent-question', async (importOriginal) => ({
 }));
 // background.ts's own barrel import, used for the real-port-listener tests
 // below (promptStreaming, tab close, destroy racing a stream, and the
-// mutation-coverage tests that drive ai.createTextSession/session.prompt/
+// mutation-coverage tests that drive languageModel.create/languageModel.prompt/
 // session.destroy through the real `routeMessage`, not the handlers
 // directly). `routeMessage` itself is the real one — it's the thing these
 // tests are routing through — spread from the actual module so a bug in
@@ -152,7 +157,7 @@ function sendsMessageChunk(text: string) {
   };
 }
 
-let ai: typeof import('../handlers/ai-handlers');
+let lm: typeof import('../handlers/language-model-handlers');
 let onConnectListener: (port: unknown) => void;
 let onTabRemovedListener: (tabId: number) => Promise<void>;
 let nextTabId = 100;
@@ -165,7 +170,7 @@ let nextTabId = 100;
  * `vi.mock('../handlers', ...)` factory (which calls `vi.importActual` to
  * get the real ai-handlers.ts) re-resolve to a *different* module instance
  * than this file's own `ai` import, so a session created directly through
- * `ai.handleAiCreateTextSession` would be invisible to the real port
+ * `lm.handleLanguageModelCreate` would be invisible to the real port
  * listener's `resolveTextSession` — same bug class as the "test a new
  * page-call message type through harbor-core's dispatch, not the router
  * directly" pitfall in docs/agent-workflow.md, one layer further down.
@@ -190,7 +195,7 @@ function connectPort(origin = ORIGIN, tabId = nextTabId++): {
 }
 
 /**
- * Drives `ai.createTextSession`/`session.prompt`/`session.destroy` through
+ * Drives `languageModel.create`/`languageModel.prompt`/`languageModel.destroy` through
  * the real port — `routeMessage`, not the handlers directly — for the
  * mutation-coverage and lifecycle tests the maintainer's bounce asked for.
  */
@@ -203,7 +208,7 @@ async function createViaPort(
   payload: Record<string, unknown> = {},
 ) {
   const id = crypto.randomUUID();
-  await port.receive({ id, type: 'ai.createTextSession', payload });
+  await port.receive({ id, type: 'languageModel.create', payload });
   return responseFor(port.postMessage, id)!;
 }
 
@@ -213,7 +218,7 @@ async function promptViaPort(
   input: string,
 ) {
   const id = crypto.randomUUID();
-  await port.receive({ id, type: 'session.prompt', payload: { sessionId, input } });
+  await port.receive({ id, type: 'languageModel.prompt', payload: { sessionId, input } });
   return responseFor(port.postMessage, id)!;
 }
 
@@ -222,7 +227,7 @@ async function destroyViaPort(
   sessionId: string,
 ) {
   const id = crypto.randomUUID();
-  await port.receive({ id, type: 'session.destroy', payload: { sessionId } });
+  await port.receive({ id, type: 'languageModel.destroy', payload: { sessionId } });
   return responseFor(port.postMessage, id)!;
 }
 
@@ -237,7 +242,7 @@ beforeAll(async () => {
   });
   const { initializePageApi } = await import('../background');
   initializePageApi();
-  ai = await import('../handlers/ai-handlers');
+  lm = await import('../handlers/language-model-handlers');
   onConnectListener = onConnect.addListener.mock.calls[0][0] as typeof onConnectListener;
   onTabRemovedListener = onTabRemoved.addListener.mock.calls[0][0] as typeof onTabRemovedListener;
 });
@@ -269,17 +274,23 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-describe('backend selection for window.ai text sessions', () => {
+describe('backend selection for LanguageModel sessions', () => {
   it('uses the built-in backend when no setting is stored', async () => {
     const { harborRequest } = await import('../harbor-core');
+    // Narrower than the module's own default (below) only for the one
+    // method this test cares about; `mockImplementation` (not `Once`)
+    // otherwise persists past this test, since `beforeEach`'s
+    // `clearAllMocks()` clears call history, not implementations — so
+    // this still answers like the default for every other method,
+    // instead of leaking a throw into later tests.
     (harborRequest as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
       if (method === 'llm.chat') return { content: 'built-in answer' };
-      throw new Error(`unexpected ${method}`);
+      return { bridgeReady: true, hasConfiguredModel: true };
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     expect(res).toMatchObject({ ok: true, result: 'built-in answer' });
   });
 
@@ -287,10 +298,10 @@ describe('backend selection for window.ai text sessions', () => {
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: sendsMessageChunk('hello from the agent') });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
     expect(created.ok).toBe(true);
-    const sessionId = (created as { result: string }).result;
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     expect(res).toMatchObject({ ok: true, result: 'hello from the agent' });
   });
 });
@@ -306,11 +317,11 @@ describe('create, then a multi-turn prompt reusing the same ACP session', () => 
       },
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', { systemPrompt: 'Be terse.' }));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', { initialPrompts: [{ role: 'system', content: 'Be terse.' }] }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'first' }));
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'second' }));
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'first' }));
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'second' }));
 
     expect(prompts).toHaveLength(2);
     expect(prompts[0].blocks.map((b) => b.text)).toEqual([
@@ -334,11 +345,11 @@ describe('create, then a multi-turn prompt reusing the same ACP session', () => 
       onPrompt: async () => ({ stopReason: 'end_turn' }),
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'a' }));
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'b' }));
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'c' }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'a' }));
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'b' }));
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'c' }));
 
     expect(sessionNewCalls).toBe(1);
   });
@@ -352,9 +363,9 @@ describe('scrubbing', () => {
       onPrompt: sendsMessageChunk('see /Users/sam/.harbor/acp/workspaces/example.test/x.txt'),
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     expect(res).toMatchObject({ ok: true, result: 'see ./x.txt' });
   });
 });
@@ -367,29 +378,29 @@ describe('model:prompt revoked between prompts', () => {
       onPrompt: async () => { promptCalls++; return { stopReason: 'end_turn' }; },
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
-    await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'first' }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'first' }));
     expect(promptCalls).toBe(1);
 
     mocks.hasPermission.mockResolvedValue(false);
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'second' }));
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'second' }));
     expect(res).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(promptCalls).toBe(1);
   });
 });
 
-describe('temperature and topK are ignored silently', () => {
+describe('unknown create options are ignored silently', () => {
   it('still creates and prompts the ACP session when the page sends them', async () => {
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: sendsMessageChunk('ok') });
 
-    const created = await ai.handleAiCreateTextSession(
-      ctx('ai.createTextSession', { temperature: 0.9, topK: 10 }),
+    const created = await lm.handleLanguageModelCreate(
+      ctx('languageModel.create', { temperature: 0.9, topK: 10 }),
     );
     expect(created.ok).toBe(true);
-    const sessionId = (created as { result: string }).result;
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     expect(res).toMatchObject({ ok: true, result: 'ok' });
   });
 });
@@ -406,13 +417,13 @@ describe('concurrent prompts on one ACP session', () => {
       },
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
-    const first = ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'one' }));
+    const first = lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'one' }));
     // Give the first call a chance to reach the agent before starting the second.
     await vi.waitFor(() => expect(order).toEqual(['start:one']));
-    const second = ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'two' }));
+    const second = lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'two' }));
 
     // The second prompt must not have reached the agent while the first is
     // still pending — it's queued, not sent concurrently.
@@ -447,9 +458,9 @@ describe('a permission question relayed through the agent-question dialog', () =
       },
     });
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     expect(res).toMatchObject({ ok: true });
     expect(mocks.askAgentQuestion).toHaveBeenCalledWith(
       expect.objectContaining({ origin: ORIGIN, agentName: AGENT_ID, toolCall: expect.objectContaining({ title: 'Read a file' }) }),
@@ -472,10 +483,10 @@ describe('a turn that never ends is cancelled after the per-turn timeout', () =>
       .onRequest(AGENT_METHODS.session_prompt, () => new Promise(() => { /* never resolves */ }));
     fakeBridge.registerAgent(AGENT_ID, app, {});
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
-    const promptPromise = ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }));
+    const promptPromise = lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }));
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1000);
     const res = await promptPromise;
 
@@ -484,7 +495,7 @@ describe('a turn that never ends is cancelled after the per-turn timeout', () =>
   });
 });
 
-describe('session.promptStreaming on the ACP backend, through the real background port', () => {
+describe('languageModel.promptStreaming on the ACP backend, through the real background port', () => {
   function eventsFor(postMessage: ReturnType<typeof vi.fn>, id: string) {
     return postMessage.mock.calls.map(([m]) => m).filter((m) => m.id === id);
   }
@@ -508,10 +519,10 @@ describe('session.promptStreaming on the ACP backend, through the real backgroun
     });
     const { receive, postMessage, tabId } = connectPort();
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}, { tabId }));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}, { tabId }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
-    await receive({ id: 'st-1', type: 'session.promptStreaming', payload: { sessionId, input: 'hi' } });
+    await receive({ id: 'st-1', type: 'languageModel.promptStreaming', payload: { sessionId, input: 'hi' } });
 
     const events = eventsFor(postMessage, 'st-1');
     expect(events.map((e) => e.event)).toEqual([
@@ -520,7 +531,7 @@ describe('session.promptStreaming on the ACP backend, through the real backgroun
       { type: 'done' },
     ]);
 
-    await ai.handleSessionDestroy(ctx('session.destroy', { sessionId }, { tabId }));
+    await lm.handleLanguageModelDestroy(ctx('languageModel.destroy', { sessionId }, { tabId }));
   });
 
   it('cancels a running turn, kills the agent process, and the page sees ERR_ABORTED when destroy() races a streaming prompt', async () => {
@@ -540,13 +551,13 @@ describe('session.promptStreaming on the ACP backend, through the real backgroun
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const { receive, postMessage, tabId } = connectPort();
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}, { tabId }));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}, { tabId }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
-    const streamPromise = receive({ id: 'st-2', type: 'session.promptStreaming', payload: { sessionId, input: 'hi' } });
+    const streamPromise = receive({ id: 'st-2', type: 'languageModel.promptStreaming', payload: { sessionId, input: 'hi' } });
     await vi.waitFor(() => expect(resolvePrompt).not.toBeNull());
 
-    await ai.handleSessionDestroy(ctx('session.destroy', { sessionId }, { tabId }));
+    await lm.handleLanguageModelDestroy(ctx('languageModel.destroy', { sessionId }, { tabId }));
     await streamPromise;
 
     expect(sessionCancelled).toBe(true);
@@ -561,13 +572,13 @@ describe('session.promptStreaming on the ACP backend, through the real backgroun
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const { tabId } = connectPort();
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}, { tabId }));
-    const sessionId = (created as { result: string }).result;
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}, { tabId }));
+    const sessionId = (created as { result: { sessionId: string } }).result.sessionId;
 
     await onTabRemovedListener(tabId);
 
     // The session is gone: a prompt against it now fails closed.
-    const res = await ai.handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'hi' }, { tabId }));
+    const res = await lm.handleLanguageModelPrompt(ctx('languageModel.prompt', { sessionId, input: 'hi' }, { tabId }));
     expect(res).toMatchObject({ ok: false, error: { code: 'ERR_SESSION_NOT_FOUND' } });
   });
 });
@@ -674,7 +685,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     const { isAcpTextSession } = await import('../acp-text-session-registry');
     expect(result.ok).toBe(false);
     expect(result.error).toMatchObject({ code: 'ERR_ABORTED' });
-    if (result.ok) expect(isAcpTextSession(result.result as string)).toBe(false);
+    if (result.ok) expect(isAcpTextSession((result.result as { sessionId: string }).sessionId)).toBe(false);
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -685,7 +696,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     const port = connectPort();
 
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
     const { isAcpTextSession } = await import('../acp-text-session-registry');
     expect(isAcpTextSession(sessionId)).toBe(true);
 
@@ -701,7 +712,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     const b = registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const closeSpy = vi.spyOn(b, 'acpClose');
     const port = connectPort();
-    const sessionId = (await createViaPort(port)).result as string;
+    const sessionId = ((await createViaPort(port)).result as { sessionId: string }).sessionId;
 
     // The content script says the page is going into the cache, then closes its port.
     await port.receive({ type: 'page_hidden', token: 'page-a' });
@@ -723,7 +734,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     const b = registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const closeSpy = vi.spyOn(b, 'acpClose');
     const port = connectPort();
-    const sessionId = (await createViaPort(port)).result as string;
+    const sessionId = ((await createViaPort(port)).result as { sessionId: string }).sessionId;
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -744,10 +755,10 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const a = connectPort();
-    const aSession = (await createViaPort(a)).result as string;
+    const aSession = ((await createViaPort(a)).result as { sessionId: string }).sessionId;
     // B is the tab's next page; its port connected before A's closed.
     const b = connectPort(ORIGIN, a.tabId);
-    const bSession = (await createViaPort(b)).result as string;
+    const bSession = ((await createViaPort(b)).result as { sessionId: string }).sessionId;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await a.receive({ type: 'page_hidden', token: 'page-a' });
@@ -769,7 +780,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await a.receive({ type: 'page_hidden', token: 'page-a' });
     a.disconnect();
     const b = connectPort(ORIGIN, a.tabId);
-    const bSession = (await createViaPort(b)).result as string;
+    const bSession = ((await createViaPort(b)).result as { sessionId: string }).sessionId;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await b.receive({ type: 'page_hidden', token: 'page-b' });
@@ -789,7 +800,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const a = connectPort();
-    const aSession = (await createViaPort(a)).result as string;
+    const aSession = ((await createViaPort(a)).result as { sessionId: string }).sessionId;
     await a.receive({ type: 'page_hidden', token: 'page-a' });
     a.disconnect();
     const b = connectPort(ORIGIN, a.tabId);
@@ -803,7 +814,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const a = connectPort();
-    const aSession = (await createViaPort(a)).result as string;
+    const aSession = ((await createViaPort(a)).result as { sessionId: string }).sessionId;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       await a.receive({ type: 'page_hidden', token: 'page-a' });
@@ -822,8 +833,8 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const a = connectPort();
-    const aSession = (await createViaPort(a)).result as string;
-    const second = (await createViaPort(a)).result as string;
+    const aSession = ((await createViaPort(a)).result as { sessionId: string }).sessionId;
+    const second = ((await createViaPort(a)).result as { sessionId: string }).sessionId;
     await a.receive({ type: 'page_hidden', token: 'page-a' });
     a.disconnect();
     const b = connectPort(ORIGIN, a.tabId);
@@ -858,7 +869,7 @@ describe('a tab (or its port) going away while a session is still opening', () =
     await setAcpBackend(AGENT_ID);
     registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
     const port = connectPort();
-    const sessionId = (await createViaPort(port)).result as string;
+    const sessionId = ((await createViaPort(port)).result as { sessionId: string }).sessionId;
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -897,9 +908,9 @@ describe('a page breaking out of promptStreaming (the abort message)', () => {
     const port = connectPort();
 
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
-    const streamPromise = port.receive({ id: 'abort-st', type: 'session.promptStreaming', payload: { sessionId, input: 'hi' } });
+    const streamPromise = port.receive({ id: 'abort-st', type: 'languageModel.promptStreaming', payload: { sessionId, input: 'hi' } });
     await vi.waitFor(() => expect(resolvePrompt).not.toBeNull());
     await port.receive({ type: 'abort', id: 'abort-st' });
     await streamPromise;
@@ -936,7 +947,7 @@ describe('mid-turn model:prompt revoke, on a tool call during a text-session tur
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const port = connectPort();
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     const result = await promptViaPort(port, sessionId, 'hi');
 
@@ -969,7 +980,7 @@ describe('mid-turn model:prompt revoke, on a tool call during a text-session tur
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const port = connectPort();
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     const result = await promptViaPort(port, sessionId, 'hi');
 
@@ -997,7 +1008,7 @@ describe('the model.prompt.agent policy gate, before session/prompt', () => {
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const port = connectPort();
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     mocks.checkAgentPromptAction.mockResolvedValue({ code: 'ERR_PERMISSION_DENIED', message: 'Permission denied' });
     const result = await promptViaPort(port, sessionId, 'hi');
@@ -1021,7 +1032,7 @@ describe('the model.prompt.agent policy gate, before session/prompt', () => {
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const port = connectPort();
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     const first = await promptViaPort(port, sessionId, 'one');
     expect(first).toMatchObject({ ok: true });
@@ -1052,7 +1063,7 @@ describe('the explicit-backend grant check, before session/prompt (defence in de
     fakeBridge.registerAgent(AGENT_ID, app, {});
     const port = connectPort();
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     mocks.isModelPromptGrantedForAgent.mockResolvedValue(false);
     const result = await promptViaPort(port, sessionId, 'hi');
@@ -1073,7 +1084,7 @@ describe('mutation coverage: destroy() actually kills the agent process', () => 
     const port = connectPort();
 
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
     expect(closeSpy).not.toHaveBeenCalled();
 
     const destroyed = await destroyViaPort(port, sessionId);
@@ -1120,9 +1131,9 @@ describe('mutation coverage: the streaming chunk is actually scrubbed', () => {
     const port = connectPort();
 
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
-    await port.receive({ id: 'scrub-st', type: 'session.promptStreaming', payload: { sessionId, input: 'hi' } });
+    await port.receive({ id: 'scrub-st', type: 'languageModel.promptStreaming', payload: { sessionId, input: 'hi' } });
 
     const tokenEvents = port.postMessage.mock.calls.map(([m]) => m).filter((m) => m.id === 'scrub-st' && m.event?.type === 'token');
     expect(tokenEvents).toHaveLength(1);
@@ -1131,7 +1142,7 @@ describe('mutation coverage: the streaming chunk is actually scrubbed', () => {
   });
 });
 
-describe('a page-side abort during ai.createTextSession, through the real port', () => {
+describe('a page-side abort during languageModel.create, through the real port', () => {
   it('ends the open with ERR_ABORTED, closes the agent process, and frees the per-site slot', async () => {
     await setAcpBackend(AGENT_ID);
     const fakeBridge = createFakeAcpBridge();
@@ -1145,7 +1156,7 @@ describe('a page-side abort during ai.createTextSession, through the real port',
     const port = connectPort();
 
     const id = 'create-1';
-    const createPromise = port.receive({ id, type: 'ai.createTextSession', payload: {} });
+    const createPromise = port.receive({ id, type: 'languageModel.create', payload: {} });
     await vi.waitFor(() => expect(fakeBridge.openCalls).toHaveLength(1));
 
     await port.receive({ type: 'abort', id });
@@ -1157,7 +1168,7 @@ describe('a page-side abort during ai.createTextSession, through the real port',
   });
 });
 
-describe('a page-side abort during a non-streaming session.prompt, through the real port', () => {
+describe('a page-side abort during a non-streaming languageModel.prompt, through the real port', () => {
   it('cancels that turn (session/cancel) with ERR_ABORTED, and a prompt already queued behind it then runs', async () => {
     await setAcpBackend(AGENT_ID);
     const fakeBridge = createFakeAcpBridge();
@@ -1181,10 +1192,10 @@ describe('a page-side abort during a non-streaming session.prompt, through the r
     const port = connectPort();
 
     const created = await createViaPort(port);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     const firstId = 'prompt-1';
-    const firstPromise = port.receive({ id: firstId, type: 'session.prompt', payload: { sessionId, input: 'a' } });
+    const firstPromise = port.receive({ id: firstId, type: 'languageModel.prompt', payload: { sessionId, input: 'a' } });
     await vi.waitFor(() => expect(resolveFirstPrompt).not.toBeNull());
 
     // Queued behind the first turn — must not run until it ends.

@@ -11,7 +11,6 @@
 export type PermissionScope =
   | 'model:prompt'              // Text generation
   | 'model:tools'               // Autonomous agent (model picks and calls tools)
-  | 'model:list'                // List providers/models
   | 'mcp:tools.list'            // List available tools
   | 'mcp:tools.call'            // Execute tools
   | 'mcp:servers.register'      // Register a website-provided MCP server (BYOC)
@@ -129,9 +128,12 @@ export interface ToolResult {
 // =============================================================================
 
 /**
- * Session type - how was this session created?
+ * Session type. Only 'explicit' (from `agent.sessions.create`) is ever
+ * produced now; `LanguageModel` sessions keep their own state in
+ * page-api/handlers/language-model-handlers.ts and never go through this
+ * registry.
  */
-export type SessionType = 'implicit' | 'explicit';
+export type SessionType = 'explicit';
 
 /**
  * Session status.
@@ -362,6 +364,8 @@ export const ErrorCodes = {
    */
   AGENT_BUSY: 'ERR_AGENT_BUSY',
   NOT_IMPLEMENTED: 'ERR_NOT_IMPLEMENTED',
+  /** LanguageModel.create()/availability(): neither backend can answer — maps to NotSupportedError. */
+  NOT_SUPPORTED: 'ERR_NOT_SUPPORTED',
 
   // The policy engine's refusals (see POLICY_REFUSAL_CODES and
   // docs/PERMISSIONS.md).

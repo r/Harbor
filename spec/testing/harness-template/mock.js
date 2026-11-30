@@ -1,12 +1,13 @@
 /**
- * Mock implementation of the Web Agent API (window.ai and window.agent)
- * for unit/integration tests. Install on globalThis or window so your app
- * code sees the same API without a real browser or extensions.
+ * Mock implementation of the Web Agent API (the Prompt API's LanguageModel
+ * and window.agent) for unit/integration tests. Install on globalThis or
+ * window so your app code sees the same API without a real browser or
+ * extensions.
  *
  * Usage:
  *   const mock = installWebAgentsMock(globalThis);
  *   mock.permissions.grantAll();   // the user allows what the page requests
- *   mock.ai.textSessionResponse = 'Mocked reply';
+ *   mock.languageModel.textSessionResponse = 'Mocked reply';
  *   // run your tests...
  *   mock.uninstall();
  */
@@ -31,6 +32,8 @@ export function installWebAgentsMock(global) {
     textSessionResponse: 'Mocked response',
     textSessionStreamTokens: ['Mocked ', 'streamed ', 'response'],
     textSessionError: null,
+    // LanguageModel.availability(): 'available', 'downloadable', 'downloading' or 'unavailable'.
+    languageModelAvailability: 'available',
     toolsList: [
       { name: 'mock-server/echo', description: 'Echo tool for tests', inputSchema: {}, serverId: 'mock-server' },
     ],
@@ -45,7 +48,7 @@ export function installWebAgentsMock(global) {
 
   // The scopes Harbor knows (extension/src/page-api/injected.ts).
   const ALL_SCOPES = [
-    'model:prompt', 'model:tools', 'model:list', 'mcp:tools.list', 'mcp:tools.call', 'mcp:servers.register',
+    'model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call', 'mcp:servers.register',
     'browser:activeTab.read', 'browser:activeTab.interact', 'browser:activeTab.screenshot',
     'browser:tabs.read', 'browser:tabs.create', 'browser:navigate', 'web:fetch', 'chat:open',
     'agents:register', 'agents:discover', 'agents:invoke', 'agents:message',
@@ -425,17 +428,199 @@ export function installWebAgentsMock(global) {
     };
   }
 
-  const ai = {
-    createTextSession: async (options) => createTextSession(options),
-  };
+  // LanguageModel: the Prompt API global that replaced window.ai.
+  // Only the pieces spec/testing's harness contract calls for: static
+  // availability()/create(), prompt(), promptStreaming() (a ReadableStream of
+  // deltas), append(), clone(), measureContextUsage(), contextUsage,
+  // contextWindow and destroy(). Not mocked: samplingMode, oncontextoverflow,
+  // responseConstraint and tools.
 
-  const original = { ai: global.ai, agent: global.agent };
-  global.ai = ai;
+  function domException(name, message) {
+    return new DOMException(message, name);
+  }
+
+  // A non-"text" expected input/output type, or a non-empty tools list,
+  // makes the model unavailable for those options (the real API never
+  // supports them).
+  function hasUnsupportedCoreOptions(options = {}) {
+    const nonText = (list) => (list || []).some((entry) => entry?.type && entry.type !== 'text');
+    return nonText(options.expectedInputs) || nonText(options.expectedOutputs) || (options.tools || []).length > 0;
+  }
+
+  function normalizeMessages(input) {
+    return typeof input === 'string' ? [{ role: 'user', content: input }] : [...(input || [])];
+  }
+
+  function validateMessages(messages) {
+    messages.forEach((message, index) => {
+      if (message.role === 'system' && index !== 0) {
+        throw new TypeError('A "system" message must be the first message.');
+      }
+      if (message.prefix) {
+        if (message.role !== 'assistant') throw domException('SyntaxError', 'A "prefix" message must have role "assistant".');
+        if (index !== messages.length - 1) throw domException('SyntaxError', 'A "prefix" message must be the last message.');
+      }
+    });
+  }
+
+  function checkLanguageModelPolicy() {
+    if (state.policyRefusal) {
+      throw domException('NotAllowedError', state.policyRefusal === 'ERR_QUARANTINED'
+        ? 'This site is quarantined.'
+        : 'Blocked by policy.');
+    }
+  }
+
+  function languageModelErrorToThrow() {
+    if (!state.textSessionError) return null;
+    return domException('OperationError', state.textSessionError.message || 'Model failed');
+  }
+
+  // Internal marker so `new LanguageModel()` can reject direct construction
+  // (per the spec) while create()/clone() still build instances.
+  const internalConstruct = Symbol('languageModel.internalConstruct');
+
+  class LanguageModel extends EventTarget {
+    #history = [];
+    #chars = 0;
+    #destroyedReason = null;
+
+    constructor(marker) {
+      super();
+      if (marker !== internalConstruct) {
+        throw new TypeError('Illegal constructor');
+      }
+    }
+
+    static async availability(options = {}) {
+      if (hasUnsupportedCoreOptions(options)) return 'unavailable';
+      return state.languageModelAvailability;
+    }
+
+    static async create(options = {}) {
+      if (options.signal?.aborted) {
+        throw options.signal.reason ?? domException('AbortError', 'The operation was aborted.');
+      }
+      const initialPrompts = options.initialPrompts || [];
+      validateMessages(initialPrompts);
+      if (hasUnsupportedCoreOptions(options)) {
+        throw domException('NotSupportedError', 'Only "text" input/output and no tools are supported.');
+      }
+      if (await LanguageModel.availability(options) === 'unavailable') {
+        throw domException('NotSupportedError', 'The model is not available.');
+      }
+      // A policy refusal (quarantine, a blocking rule) is checked on
+      // generation calls, like Harbor's own text-session backend; it
+      // doesn't block creating the session itself.
+      // Like Harbor: create() shows its own permission prompt for
+      // model:prompt instead of requiring requestPermissions() first.
+      if (!state.granted.has('model:prompt')) {
+        if (userAllows('model:prompt')) {
+          state.granted.add('model:prompt');
+        } else {
+          throw domException('NotAllowedError', 'Permission "model:prompt" was denied.');
+        }
+      }
+      if (typeof options.monitor === 'function') {
+        options.monitor(new EventTarget());
+      }
+      const session = new LanguageModel(internalConstruct);
+      session.#history = initialPrompts.map((m) => ({ ...m }));
+      session.#chars = initialPrompts.reduce((sum, m) => sum + String(m.content ?? '').length, 0);
+      if (options.signal) {
+        options.signal.addEventListener('abort', () => session.destroy(), { once: true });
+      }
+      return session;
+    }
+
+    #checkUsable() {
+      checkLanguageModelPolicy();
+      if (this.#destroyedReason) throw this.#destroyedReason;
+    }
+
+    #append(messages) {
+      validateMessages(messages);
+      this.#history.push(...messages.map((m) => ({ ...m })));
+      this.#chars += messages.reduce((sum, m) => sum + String(m.content ?? '').length, 0);
+    }
+
+    async prompt(input, options = {}) {
+      this.#checkUsable();
+      if (options.signal?.aborted) throw options.signal.reason ?? domException('AbortError', 'The operation was aborted.');
+      const error = languageModelErrorToThrow();
+      this.#append(normalizeMessages(input));
+      if (error) throw error;
+      this.#append([{ role: 'assistant', content: state.textSessionResponse }]);
+      return state.textSessionResponse;
+    }
+
+    promptStreaming(input, options = {}) {
+      this.#checkUsable();
+      this.#append(normalizeMessages(input));
+      const error = languageModelErrorToThrow();
+      const tokens = state.textSessionStreamTokens || [state.textSessionResponse];
+      const append = (text) => this.#append([{ role: 'assistant', content: text }]);
+      return new ReadableStream({
+        start(controller) {
+          if (error) {
+            controller.error(error);
+            return;
+          }
+          let full = '';
+          for (const token of tokens) {
+            if (!token) continue;
+            controller.enqueue(token);
+            full += token;
+          }
+          append(full);
+          controller.close();
+        },
+      });
+    }
+
+    async append(input, options = {}) {
+      this.#checkUsable();
+      if (options.signal?.aborted) throw options.signal.reason ?? domException('AbortError', 'The operation was aborted.');
+      this.#append(normalizeMessages(input));
+    }
+
+    async measureContextUsage(input, options = {}) {
+      this.#checkUsable();
+      const extra = normalizeMessages(input).reduce((sum, m) => sum + String(m.content ?? '').length, 0);
+      return (this.#chars + extra) / 4;
+    }
+
+    get contextUsage() {
+      return this.#chars / 4;
+    }
+
+    get contextWindow() {
+      // Infinity: like Harbor, the mock's backend doesn't have a known window.
+      return Infinity;
+    }
+
+    async clone(options = {}) {
+      this.#checkUsable();
+      if (options.signal?.aborted) throw options.signal.reason ?? domException('AbortError', 'The operation was aborted.');
+      const copy = new LanguageModel(internalConstruct);
+      copy.#history = this.#history.map((m) => ({ ...m }));
+      copy.#chars = this.#chars;
+      return copy;
+    }
+
+    destroy() {
+      if (this.#destroyedReason) return;
+      this.#destroyedReason = domException('AbortError', 'The session was destroyed.');
+    }
+  }
+
+  const original = { LanguageModel: global.LanguageModel, agent: global.agent };
+  global.LanguageModel = LanguageModel;
   global.agent = agent;
 
   const control = {
     uninstall() {
-      global.ai = original.ai;
+      global.LanguageModel = original.LanguageModel;
       global.agent = original.agent;
     },
     permissions: {
@@ -497,13 +682,17 @@ export function installWebAgentsMock(global) {
         return message;
       },
     },
-    ai: {
+    languageModel: {
+      // Also drives agent.requestCapabilities()'s session, which shares the
+      // same backend in Harbor.
       get textSessionResponse() { return state.textSessionResponse; },
       set textSessionResponse(v) { state.textSessionResponse = v; },
       get textSessionStreamTokens() { return state.textSessionStreamTokens; },
       set textSessionStreamTokens(v) { state.textSessionStreamTokens = v; },
       get nextError() { return state.textSessionError; },
       set nextError(v) { state.textSessionError = v; },
+      get availability() { return state.languageModelAvailability; },
+      set availability(v) { state.languageModelAvailability = v; },
     },
     agent: {
       get toolsList() { return state.toolsList; },

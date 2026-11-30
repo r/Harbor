@@ -1,8 +1,7 @@
 /**
  * Session Registry
  *
- * Central registry for all agent sessions. Tracks both implicit sessions
- * (from ai.createTextSession) and explicit sessions (from agent.sessions.create).
+ * Central registry for agent sessions (from agent.sessions.create).
  *
  * Sessions are ephemeral - stored in memory and cleared on extension restart.
  * This is intentional: agents should re-request capabilities on restart.
@@ -19,10 +18,9 @@ import type {
   CreateSessionOptions,
   CreateSessionResult,
   ListSessionsOptions,
-  SessionOptions,
   SessionUsage,
 } from './types';
-import { getDefaultImplicitCapabilities, buildCapabilitiesFromRequest } from './types';
+import { buildCapabilitiesFromRequest } from './types';
 import type { ConversationMessage } from '../agents/types';
 import { LabelFlow } from '../policy/label-flow';
 
@@ -49,44 +47,6 @@ class SessionRegistryImpl {
   // ===========================================================================
   // Session Creation
   // ===========================================================================
-
-  /**
-   * Create an implicit session (from ai.createTextSession).
-   * These have default capabilities (LLM only, no tools/browser).
-   */
-  createImplicitSession(
-    origin: string,
-    options: SessionOptions = {},
-    tabId?: number,
-  ): AgentSession {
-    const sessionId = crypto.randomUUID();
-    const now = Date.now();
-
-    const capabilities = getDefaultImplicitCapabilities();
-
-    const session: AgentSession = {
-      sessionId,
-      type: 'implicit',
-      origin,
-      tabId,
-      status: 'active',
-      createdAt: now,
-      lastActiveAt: now,
-      capabilities,
-      history: [],
-      options,
-      usage: {
-        promptCount: 0,
-        toolCallCount: 0,
-      },
-    };
-
-    this.sessions.set(sessionId, session);
-    this.emit({ type: 'session_created', session: this.toSummary(session) });
-
-    console.log('[SessionRegistry] Created implicit session:', sessionId, 'for', origin);
-    return session;
-  }
 
   /**
    * Create an explicit session (from agent.sessions.create).
@@ -372,41 +332,36 @@ class SessionRegistryImpl {
       return null;
     }
 
-    if (session.type === 'implicit') {
-      const newSession = this.createImplicitSession(origin, session.options, session.tabId);
-      return newSession.sessionId;
-    } else {
-      const result = this.createExplicitSession(
-        origin,
-        {
-          name: session.name ? `${session.name} (copy)` : undefined,
-          reason: session.reason,
-          capabilities: {
-            llm: session.capabilities.llm.allowed
-              ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
-              : undefined,
-            tools: session.capabilities.tools.allowedTools,
-            browser: [
-              ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
-              ...(session.capabilities.browser.interact ? ['interact' as const] : []),
-              ...(session.capabilities.browser.screenshot ? ['screenshot' as const] : []),
-            ],
-          },
-          limits: session.capabilities.limits
-            ? {
-                maxToolCalls: session.capabilities.limits.maxToolCalls,
-                ttlMinutes: session.capabilities.limits.expiresAt
-                  ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
-                  : undefined,
-              }
+    const result = this.createExplicitSession(
+      origin,
+      {
+        name: session.name ? `${session.name} (copy)` : undefined,
+        reason: session.reason,
+        capabilities: {
+          llm: session.capabilities.llm.allowed
+            ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
             : undefined,
-          options: session.options,
+          tools: session.capabilities.tools.allowedTools,
+          browser: [
+            ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
+            ...(session.capabilities.browser.interact ? ['interact' as const] : []),
+            ...(session.capabilities.browser.screenshot ? ['screenshot' as const] : []),
+          ],
         },
-        session.capabilities.tools.allowedTools,
-        session.tabId,
-      );
-      return result.sessionId || null;
-    }
+        limits: session.capabilities.limits
+          ? {
+              maxToolCalls: session.capabilities.limits.maxToolCalls,
+              ttlMinutes: session.capabilities.limits.expiresAt
+                ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
+                : undefined,
+            }
+          : undefined,
+        options: session.options,
+      },
+      session.capabilities.tools.allowedTools,
+      session.tabId,
+    );
+    return result.sessionId || null;
   }
 
   // ===========================================================================
@@ -561,7 +516,7 @@ class SessionRegistryImpl {
       totalSessions: this.sessions.size,
       activeSessions: 0,
       sessionsByOrigin: {} as Record<string, number>,
-      sessionsByType: { implicit: 0, explicit: 0 } as Record<SessionType, number>,
+      sessionsByType: { explicit: 0 } as Record<SessionType, number>,
     };
 
     for (const session of this.sessions.values()) {

@@ -2,7 +2,7 @@
  * The calling page's own tools reaching the person's ACP agent: agent.run and
  * a page chat open a bridge-hosted MCP endpoint for the tab and pass it to
  * `session/new` as `page:<host>`, then close it when they end. A
- * `window.ai` text session stays tool-less. Runs against the real ACP SDK
+ * `LanguageModel` session stays tool-less. Runs against the real ACP SDK
  * (fake bridge), the real policy engine and the real page-tool registry; only
  * the bridge's `page_tools.open`/`close` RPCs are faked.
  */
@@ -162,7 +162,7 @@ describe('ACP text sessions', () => {
     expect(mocks.rpcRequest).toHaveBeenCalledWith('page_tools.close', { endpointId: 'pt-1-xyz' });
   });
 
-  it('a window.ai text session stays tool-less', async () => {
+  it('a LanguageModel session stays tool-less', async () => {
     const port = connectPort();
     await syncTools(port);
     let sessionNew: unknown;

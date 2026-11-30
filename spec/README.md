@@ -66,14 +66,13 @@ The Web Agent API proposes that **AI should work the same way**:
 
 ```javascript
 // Website requests AI capability — developer chooses the integration style
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const response = await session.prompt("Summarize this article");
 ```
 
 The developer **chooses** what to build:
 - Which tools to integrate (search, files, your own custom tools)
 - How much autonomy the AI gets (manual tool calls vs. autonomous `agent.run()`)
-- Which provider/model to request (or defer to the user's default)
 - What page tools to expose via `document.modelContext`
 
 The developer doesn't need to manage:
@@ -114,19 +113,13 @@ The user experience looks like:
 
 ### For Developers
 
-You write against two standard JavaScript APIs. **You** choose the model. **You** choose the tools. The API gives you the building blocks; every integration decision is yours.
+You write against two standard JavaScript APIs. **You** choose the tools and the integration style; the **user** chooses the model or agent that answers. The API gives you the building blocks; every integration decision that's yours to make is yours.
 
-**`window.ai`** — Text generation. Choose a provider, or let the user's default handle it.
+**`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/). There's no provider or model option: the user picks what answers, in their browser, not your code.
 ```javascript
-// Use the user's default model
-const session = await window.ai.createTextSession({
-  systemPrompt: "You are a helpful assistant."
-});
-
-// Or pick a specific provider/model
-const session = await window.ai.createTextSession({
-  provider: "ollama",
-  model: "llama3"
+// create() asks the user for the model:prompt grant itself, if your site doesn't have it yet
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: "system", content: "You are a helpful assistant." }],
 });
 ```
 
@@ -185,9 +178,8 @@ Developers select which tools their app uses. Users control which tools they all
 
 ### 1. Developer Choice
 
-Developers are not locked into any model, provider, or tool ecosystem:
+Developers are not locked into any tool ecosystem. Which model or agent answers is the user's choice, made in their browser, not the page's:
 
-- **Choose your LLM** — Ollama, llamafile, OpenAI, Anthropic, or any provider the user has configured. Specify one explicitly or use the default.
 - **Choose your MCP servers** — Brave Search, GitHub, filesystem, databases, or build your own. Pick the tools that fit your application.
 - **Choose your integration style** — Call tools manually with `agent.tools.call()`, let the LLM drive with `agent.run()`, or register page tools via `document.modelContext`. Mix and match.
 - **Choose your scope** — Request only the permissions your app needs. Nothing more.
@@ -212,14 +204,14 @@ Permissions are scoped per-origin. `example.com` permissions don't affect `other
 
 Users can run entirely local AI (Ollama, llamafile) — data never leaves their machine.
 
-### 5. Chrome Prompt API Compatible
+### 5. Implements the Prompt API
 
-The `window.ai` surface is designed to work with Chrome's built-in AI:
+Text generation isn't a Harbor-specific surface that merely resembles the [Prompt API](https://webmachinelearning.github.io/prompt-api/) — `LanguageModel` **is** the Prompt API, as Harbor implements it:
 
 ```javascript
-// Same code works with Chrome AI or Web Agent API implementations
-const session = await window.ai.languageModel.create({
-  systemPrompt: "Be helpful."
+// Same code works against Harbor and against any browser that ships LanguageModel natively
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: "system", content: "Be helpful." }],
 });
 ```
 
@@ -234,7 +226,7 @@ Any MCP server can be connected. The ecosystem is open — not gated by an app s
 ### AI-Enhanced Web Apps
 ```javascript
 // Writing assistant
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const improved = await session.prompt(`Improve: ${selectedText}`);
 ```
 
@@ -292,9 +284,9 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 ### Chrome Built-in AI / Prompt API
 
 Chrome is building AI capabilities directly into the browser. The Web Agent API:
-- Uses a compatible `window.ai` surface
+- Implements the Prompt API's `LanguageModel` directly for text generation
 - Extends it with tools and agent capabilities via `window.agent`
-- Works as a polyfill until native support exists
+- Works as a polyfill until native support exists everywhere
 
 ### Model Context Protocol (MCP)
 
@@ -313,11 +305,10 @@ Protocols such as [A2A](https://a2a-protocol.org) and the [Personal Agent Protoc
 
 ### Why not just use the Chrome Prompt API?
 
-Chrome's Prompt API is great for basic text generation. The Web Agent API extends it with:
+Chrome's Prompt API is great for basic text generation. The Web Agent API implements it (`LanguageModel`) and extends it with:
 - Tool calling via MCP
 - Autonomous agent tasks
-- User control over AI providers
-- Works in Firefox and other browsers
+- Works in Firefox and other browsers, not just Chrome
 
 ### Why not just call AI APIs directly from JavaScript?
 

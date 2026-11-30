@@ -28,6 +28,9 @@ function page() {
     document: { querySelector: () => null, getElementById: () => null },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException, ReadableStream, AbortController,
   });
   /** Deliver a message from Harbor's side of the channel. */
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
@@ -50,19 +53,19 @@ async function settled(promise) {
 }
 
 describe('a stream refused while the page awaits the next token', () => {
-  it('rejects session.promptStreaming with the permission error', async () => {
+  it('rejects languageModel.promptStreaming with the permission error', async () => {
     const { window, deliver, lastRequestId } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
     const next = iterator.next();
-    deliver({ streamEvent: { id: lastRequestId('session.promptStreaming'), event: denied, done: true } });
+    deliver({ streamEvent: { id: lastRequestId('languageModel.promptStreaming'), event: denied, done: true } });
 
     const outcome = await settled(next);
     expect(outcome).not.toBe('pending');
-    expect(outcome.error).toMatchObject({ code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' });
+    expect(outcome.error).toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' });
   });
 
   it('ends agent.run with an error event carrying the permission error', async () => {
@@ -82,17 +85,67 @@ describe('a stream refused while the page awaits the next token', () => {
 
   it('still delivers tokens that arrive while the page waits', async () => {
     const { window, deliver, lastRequestId } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
     const next = iterator.next();
-    const id = lastRequestId('session.promptStreaming');
+    const id = lastRequestId('languageModel.promptStreaming');
     deliver({ streamEvent: { id, event: { type: 'token', token: 'Hel' } } });
     expect(await next).toEqual({ done: false, value: 'Hel' });
     deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
     expect(await iterator.next()).toEqual({ done: true, value: undefined });
+  });
+});
+
+describe("destroy() aborts a LanguageModel session's own work in flight", () => {
+  async function createdSession() {
+    const { window, deliver, lastRequestId } = page();
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
+    const session = await creating;
+    return { window, deliver, lastRequestId, session };
+  }
+
+  it('rejects a pending prompt() with an AbortError, the same reason a later call gets', async () => {
+    const { session } = await createdSession();
+
+    const pending = session.prompt('Hi'); // never answered — only destroy() settles it
+    session.destroy();
+
+    const outcome = await settled(pending);
+    expect(outcome).not.toBe('pending');
+    expect(outcome.error).toBeInstanceOf(DOMException);
+    expect(outcome.error.name).toBe('AbortError');
+
+    const later = await settled(session.prompt('Hi again'));
+    expect(later.error).toBe(outcome.error); // destroy()'s reason, not a fresh one
+  });
+
+  it('errors a pending promptStreaming() with the same AbortError, ending the read loop', async () => {
+    const { session } = await createdSession();
+
+    const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator](); // never answered
+    const next = iterator.next();
+    session.destroy();
+
+    const outcome = await settled(next);
+    expect(outcome).not.toBe('pending');
+    expect(outcome.error).toBeInstanceOf(DOMException);
+    expect(outcome.error.name).toBe('AbortError');
+  });
+
+  it("tells the background to stop a prompt() it's aborting, not just the page's own promise", async () => {
+    const { session, window, lastRequestId } = await createdSession();
+
+    const pending = session.prompt('Hi');
+    const id = lastRequestId('languageModel.prompt');
+    session.destroy();
+    await settled(pending);
+
+    const aborted = window.postMessage.mock.calls.map(([m]) => m.abort).filter(Boolean).map((a) => a.id);
+    expect(aborted).toContain(id);
   });
 });
 

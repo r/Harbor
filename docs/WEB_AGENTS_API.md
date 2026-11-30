@@ -4,7 +4,7 @@
 
 The Harbor extension injects two global objects into every web page:
 
-- **`window.ai`** — Text generation (Chrome Prompt API compatible)
+- **`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
 - **`window.agent`** — Tools, browser access, sessions, and multi-agent communication
 
 These APIs are gated by feature flags configured in Harbor's sidebar.
@@ -18,7 +18,7 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 1. [Quick Start](#quick-start)
 2. [Feature Flags](#feature-flags)
 3. [Detecting the API](#detecting-the-api)
-4. [window.ai API](#windowai-api)
+4. [LanguageModel API](#languagemodel-api)
 5. [window.agent API](#windowagent-api)
    - [Permissions](#permissions)
    - [Tools](#tools)
@@ -49,29 +49,24 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
       const output = document.getElementById('output');
       
       // 1. Check if API is available
-      if (!window.ai || !window.agent) {
+      if (!self.LanguageModel || !window.agent) {
         output.textContent = 'Web Agents API not available';
         return;
       }
       
-      // 2. Request permission
-      const { granted } = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'To answer your question'
-      });
-      
-      if (!granted) {
-        output.textContent = 'Permission denied';
-        return;
+      // 2. Create session and prompt. create() asks you for the
+      //    model:prompt grant itself, if this page doesn't already have
+      //    it, and rejects with NotAllowedError on Deny.
+      try {
+        const session = await LanguageModel.create();
+        const response = await session.prompt('What is 2 + 2?');
+        output.textContent = response;
+
+        // 3. Clean up
+        session.destroy();
+      } catch (err) {
+        output.textContent = err.name === 'NotAllowedError' ? 'Permission denied' : err.message;
       }
-      
-      // 3. Create session and prompt
-      const session = await window.ai.createTextSession();
-      const response = await session.prompt('What is 2 + 2?');
-      output.textContent = response;
-      
-      // 4. Clean up
-      session.destroy();
     };
   </script>
 </body>
@@ -86,7 +81,7 @@ The extension exposes different APIs based on feature flags. Users control these
 
 | Flag | Default | APIs Enabled |
 |------|---------|--------------|
-| `textGeneration` | ✅ On | `window.ai.*` |
+| `textGeneration` | ✅ On | `LanguageModel` |
 | `toolAccess` | ✅ On | `agent.tools.list()`, `agent.tools.call()` |
 | `toolCalling` | ✅ On | `agent.run()` |
 | `browserInteraction` | ❌ Off | `agent.browser.activeTab.*` (click, fill, scroll); `activeTab.readability()` also works under `browserControl` |
@@ -95,7 +90,7 @@ The extension exposes different APIs based on feature flags. Users control these
 
 Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction, browser control and multi-agent features remain off by default.
 
-When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED`. Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `window.ai` session are refused once `textGeneration` is off. A session's `callTool()` follows `toolAccess`.
+When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. A session's `callTool()` follows `toolAccess`.
 
 ---
 
@@ -105,7 +100,7 @@ When a feature is disabled, calling its APIs throws an error with code `ERR_FEAT
 
 ```javascript
 // Basic check
-if (window.ai && window.agent) {
+if (self.LanguageModel && window.agent) {
   console.log('Web Agents API is available');
 }
 
@@ -124,7 +119,7 @@ window.addEventListener('agent-ready', (event) => {
   const { features } = event.detail;
   
   if (features.textGeneration) {
-    // Can use window.ai
+    // Can use LanguageModel
   }
   
   if (features.toolCalling) {
@@ -139,33 +134,30 @@ window.addEventListener('agent-ready', (event) => {
 
 ---
 
-## window.ai API
+## LanguageModel API
 
-Text generation using local AI models. Compatible with the Chrome Prompt API.
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, rather than a Harbor-specific API. The Prompt API spec is the reference for its shape (the Web IDL, `availability()`, `create()`, `prompt()`, `promptStreaming()`, `append()`, `measureContextUsage()`, `clone()`, `destroy()`); see [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for the full details and where Harbor differs from the spec (no image/audio, no `tools`, best-effort `responseConstraint`, `contextWindow` may be `Infinity`).
 
-### ai.canCreateTextSession()
+### LanguageModel.availability(options?)
 
-Check if a text session can be created.
+Reports whether Harbor can answer. Needs no grant and never shows a prompt.
 
 ```javascript
-const availability = await window.ai.canCreateTextSession();
-// Returns: 'readily' | 'after-download' | 'no'
+const availability = await LanguageModel.availability();
+// 'unavailable' | 'downloadable' | 'downloading' | 'available'
 
-if (availability === 'readily') {
-  const session = await window.ai.createTextSession();
+if (availability !== 'unavailable') {
+  const session = await LanguageModel.create();
 }
 ```
 
-### ai.createTextSession(options?)
+### LanguageModel.create(options?)
 
-Create a text generation session with conversation history.
+Create a text generation session with conversation history. **There's no `model` or `provider` option** — the person picks what answers, in Harbor's sidebar, not the page. **`create()` asks the person for the `model:prompt` grant itself** if the page doesn't already have it, the same prompt `agent.requestPermissions()` shows; Deny, or a closed prompt, rejects with `NotAllowedError`.
 
 ```javascript
-const session = await window.ai.createTextSession({
-  model: 'llama3.2',           // Optional: specific model
-  provider: 'ollama',          // Optional: specific provider
-  temperature: 0.7,            // Optional: 0.0-2.0
-  systemPrompt: 'You are a helpful assistant.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 
 // Simple prompt
@@ -175,57 +167,23 @@ console.log(response);
 // Follow-up (maintains conversation context)
 const followUp = await session.prompt('Tell me more');
 
-// Streaming response. It yields plain strings, so a failure (such as
-// ERR_PERMISSION_DENIED after the site's permission is revoked) throws,
-// the same as prompt(). The error has a `code` and a `message`.
+// Streaming response. promptStreaming() returns a ReadableStream of plain
+// string deltas, readable with for-await. A failure (such as
+// NotAllowedError after the site's permission is revoked) is a
+// DOMException, never Harbor's {code, message} shape.
 try {
-  for await (const token of session.promptStreaming('Write a poem')) {
-    process.stdout.write(token);
+  for await (const chunk of session.promptStreaming('Write a poem')) {
+    process.stdout.write(chunk);
   }
 } catch (err) {
-  console.error(err.code, err.message);
+  console.error(err.name, err.message);
 }
 
 // Clean up when done
 session.destroy();
 ```
 
-### ai.languageModel
-
-Alternative API matching Chrome's `ai.languageModel` interface.
-
-```javascript
-// Check capabilities
-const caps = await window.ai.languageModel.capabilities();
-console.log('Available:', caps.available);
-console.log('Default temperature:', caps.defaultTemperature);
-
-// Create session
-const session = await window.ai.languageModel.create({
-  systemPrompt: 'You are a coding assistant.',
-  temperature: 0.5,
-  topK: 40
-});
-```
-
-### ai.providers
-
-List and manage LLM providers.
-
-```javascript
-// List available providers
-const providers = await window.ai.providers.list();
-for (const p of providers) {
-  console.log(`${p.name} (${p.type}): ${p.available ? 'ready' : 'unavailable'}`);
-  console.log('  Models:', p.models?.join(', '));
-}
-
-// Get active provider
-const { provider, model } = await window.ai.providers.getActive();
-console.log(`Using ${provider} with model ${model}`);
-```
-
-When the person has chosen their own agent instead of Harbor's built-in model, `list()` returns that agent alone, as `{ id, type: 'agent', name, available: true, isDefault: true }`. `getActive()` returns `{ provider: <agent id>, model: null }`, and `listConfiguredModels()` and `getConfiguredModelsMetadata()` return empty lists: the agent picks its own model.
+When the person has chosen their own agent instead of Harbor's built-in model, the session runs on that agent instead. There's no way for the page to tell which backend answered, or to list the backends available: that choice, and any listing of it, belongs to the person, in Harbor.
 
 ---
 
@@ -328,9 +286,8 @@ interface PermissionGrantResult {
 
 | Scope | Risk | Description |
 |-------|------|-------------|
-| `model:prompt` | 🟢 Low | Generate text using AI models |
+| `model:prompt` | 🟢 Low | Generate text using AI models (asked for by `LanguageModel.create()` itself) |
 | `model:tools` | 🟡 Medium | Use AI with tool calling (agentic loop) |
-| `model:list` | 🟢 Low | List available providers and models |
 | `mcp:tools.list` | 🟢 Low | List available MCP tools |
 | `mcp:tools.call` | 🟡 Medium | Execute MCP tools (may access external services) |
 | `mcp:servers.register` | 🟡 Medium | Register website MCP servers (BYOC) |
@@ -474,7 +431,7 @@ async function summarizePage() {
   
   // Permission granted, proceed
   const content = await window.agent.browser.activeTab.readability();
-  const session = await window.ai.createTextSession();
+  const session = await LanguageModel.create();
   return session.prompt(`Summarize: ${content.text}`);
 }
 ```
@@ -662,7 +619,7 @@ A page's tools also reach the agent work that page starts: `agent.run()`, and `a
 - **Lifetime.** Tools last as long as the page's document. A reload or real navigation drops them, and a call in flight then fails with `ERR_TOOL_FAILED`. A same-document hash or `pushState` change keeps them. A call also fails with `ERR_TOOL_FAILED` when the handler throws (its message is passed on), the result is over 1 MB, or the page doesn't answer within 60 seconds. Calls are never retried.
 - **Budget.** An `agent.run`'s `maxToolCalls` counts page tool calls too.
 - **Untrusted output.** A tool's result reaches the agent as tool output only, never as instructions. An object result is also sent to an ACP agent as MCP `structuredContent`.
-- `window.ai` text sessions never get page tools.
+- `LanguageModel` sessions never get page tools.
 
 The page sends its current list before `agent.run()` or `agent.chat.open()`, so tools registered just before the call are included. A page that registers no tools sends nothing. See [PAGE_TOOLS_FOR_AGENTS.md](PAGE_TOOLS_FOR_AGENTS.md) for the design.
 
@@ -787,7 +744,7 @@ const sessions = await window.agent.sessions.list();
 
 for (const s of sessions) {
   console.log(`${s.name || s.sessionId} (${s.status})`);
-  console.log(`  Type: ${s.type}`);  // 'implicit' or 'explicit'
+  console.log(`  Type: ${s.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Created: ${new Date(s.createdAt)}`);
   console.log(`  Usage: ${s.usage.promptCount} prompts, ${s.usage.toolCallCount} tool calls`);
 }
@@ -949,7 +906,7 @@ await window.agent.agents.unregister();
 
 `unregister()` rejects with `ERR_AGENT_NOT_FOUND` for an id that isn't registered, and for another site's agent, so it doesn't reveal whether that agent exists.
 
-An agent belongs to the page that registered it. When the page leaves its tab (the tab closes, the page reloads or navigates, or the page goes into the back/forward cache), Harbor forgets the agent and its subscriptions. If the person goes Back and the browser restores the page from the back/forward cache, the page registers its agents again without you doing anything: each gets its old id back, and its subscriptions, page tools and `agent.mcp.register()` servers return. Its sessions on the person's own agent (`window.ai` sessions, and `agent.sessions` sessions with a model) keep working too: Harbor keeps each cached page's sessions for up to 30 minutes after it left. They end sooner if the tab closes, or if your site needs the agent slot for a new session (the oldest cached page's go first). Only the same site in the same tab can get an id back, also within 30 minutes. If the browser reloads the page instead, your page's code runs again as on any load.
+An agent belongs to the page that registered it. When the page leaves its tab (the tab closes, the page reloads or navigates, or the page goes into the back/forward cache), Harbor forgets the agent and its subscriptions. If the person goes Back and the browser restores the page from the back/forward cache, the page registers its agents again without you doing anything: each gets its old id back, and its subscriptions, page tools and `agent.mcp.register()` servers return. Its sessions on the person's own agent (`LanguageModel` sessions, and `agent.sessions` sessions with a model) keep working too: Harbor keeps each cached page's sessions for up to 30 minutes after it left. They end sooner if the tab closes, or if your site needs the agent slot for a new session (the oldest cached page's go first). Only the same site in the same tab can get an id back, also within 30 minutes. If the browser reloads the page instead, your page's code runs again as on any load.
 
 #### Discovering Agents
 
@@ -1081,7 +1038,7 @@ const routeResult = await window.agent.agents.orchestrate.route({
 
 ## Error Handling
 
-All APIs throw errors with consistent codes.
+All of `window.agent`'s APIs throw errors with consistent codes (`{ code, message }`). **`LanguageModel` is the exception**: it throws a `DOMException`, as the Prompt API spec requires, so check `err.name`, not `err.code` — see the mapping in [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api).
 
 ```javascript
 try {
@@ -1126,7 +1083,7 @@ try {
 | `ERR_UNKNOWN_ACTION` | The policy engine doesn't know the requested action, so it refuses it |
 | `ERR_HARBOR_NOT_FOUND` | Harbor extension not found |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_ABORTED` | The page aborted an `agent.run` or a `window.ai` prompt, its tab closed, or its port disconnected |
+| `ERR_ABORTED` | The page aborted an `agent.run` or a `LanguageModel` prompt, its tab closed, or its port disconnected |
 | `ERR_INVALID_REQUEST` | The request was missing a required parameter or otherwise malformed |
 | `ERR_INTERNAL` | Internal error |
 | `ERR_NOT_IMPLEMENTED` | The requested method isn't implemented |
@@ -1142,6 +1099,7 @@ try {
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_BUDGET_EXCEEDED` | A session's `maxToolCalls` budget is spent |
+| `ERR_NOT_SUPPORTED` | `LanguageModel.create()`: neither Harbor's built-in model nor an agent can answer (`LanguageModel.availability()` would report `"unavailable"`) |
 
 **Agents and multi-agent**
 
@@ -1149,10 +1107,10 @@ try {
 |------|-------------|
 | `ERR_AGENT_NOT_FOUND` | Agent not registered (or another site's, for `unregister`), or its page went away before answering |
 | `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting invocations |
-| `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `window.ai` text session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
+| `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `LanguageModel` session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
 | `ERR_AGENT_REFUSED` | An ACP agent's turn ended with `stopReason: "refusal"` |
 | `ERR_AGENT_LIMIT` | An ACP agent's turn ended with `stopReason: "max_tokens"` or `"max_turn_requests"` |
-| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run` and `window.ai` text sessions together), or the person's bridge-wide limit |
+| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run` and `LanguageModel` sessions together), or the person's bridge-wide limit |
 | `ERR_HANDLER_FAILED` | The page's own invocation handler threw while answering an incoming call |
 | `ERR_NOT_REGISTERED` | The caller must register as an agent before sending, broadcasting or orchestrating |
 | `ERR_NO_ROUTE` | `orchestrate.route()` matched no route and no default agent |
@@ -1187,7 +1145,6 @@ interface FeatureFlags {
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'
@@ -1205,20 +1162,8 @@ interface PermissionGrantResult {
   allowedTools?: string[];
 }
 
-// Text session
-interface TextSessionOptions {
-  model?: string;
-  provider?: string;
-  temperature?: number;
-  systemPrompt?: string;
-}
-
-interface TextSession {
-  readonly sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<string>;
-  destroy(): void;
-}
+// LanguageModel's own types come from the Prompt API spec, not from Harbor —
+// see spec/explainer.md#languagemodel-prompt-api for its Web IDL.
 
 // Tools
 interface ToolDescriptor {
@@ -1320,25 +1265,9 @@ interface AgentMessage {
 
 // Global declarations
 declare global {
+  // LanguageModel is declared by the Prompt API spec, not here.
+
   interface Window {
-    ai: {
-      canCreateTextSession(): Promise<'readily' | 'after-download' | 'no'>;
-      createTextSession(options?: TextSessionOptions): Promise<TextSession>;
-      languageModel: {
-        capabilities(): Promise<{
-          available: 'readily' | 'after-download' | 'no';
-          defaultTopK?: number;
-          maxTopK?: number;
-          defaultTemperature?: number;
-        }>;
-        create(options?: TextSessionOptions): Promise<TextSession>;
-      };
-      providers: {
-        list(): Promise<LLMProviderInfo[]>;
-        getActive(): Promise<{ provider: string | null; model: string | null }>;
-      };
-    };
-    
     agent: {
       requestPermissions(options: {
         scopes: PermissionScope[];
@@ -1417,7 +1346,7 @@ declare global {
   interface WindowEventMap {
     'agent-ready': CustomEvent<{
       version: string;
-      chromeAiDetected: boolean;
+      languageModelDetected: boolean;
       features: FeatureFlags;
     }>;
   }
@@ -1463,26 +1392,21 @@ declare global {
     }
     
     async function init() {
-      if (!window.ai) {
+      if (!self.LanguageModel) {
         addMessage('system', 'Web Agents API not available');
         return;
       }
       
-      const { granted } = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'Chat with AI'
-      });
-      
-      if (!granted) {
-        addMessage('system', 'Permission denied');
-        return;
+      // create() asks for the model:prompt grant itself, if this page
+      // doesn't already have it, and rejects with NotAllowedError on Deny.
+      try {
+        session = await LanguageModel.create({
+          initialPrompts: [{ role: 'system', content: 'You are a helpful assistant. Keep responses concise.' }],
+        });
+        addMessage('system', 'Ready to chat!');
+      } catch (err) {
+        addMessage('system', err.name === 'NotAllowedError' ? 'Permission denied' : err.message);
       }
-      
-      session = await window.ai.createTextSession({
-        systemPrompt: 'You are a helpful assistant. Keep responses concise.'
-      });
-      
-      addMessage('system', 'Ready to chat!');
     }
     
     input.addEventListener('keydown', async (e) => {
@@ -1590,14 +1514,14 @@ declare global {
         summaryDiv.textContent = `Title: ${content.title}\nAnalyzing...`;
         
         // Create session and summarize
-        const session = await window.ai.createTextSession({
-          systemPrompt: 'Summarize the following text in 2-3 sentences.'
+        const session = await LanguageModel.create({
+          initialPrompts: [{ role: 'system', content: 'Summarize the following text in 2-3 sentences.' }],
         });
         
         summaryDiv.textContent = `Title: ${content.title}\n\nSummary: `;
         
-        for await (const token of session.promptStreaming(content.text)) {
-          summaryDiv.textContent += token;
+        for await (const chunk of session.promptStreaming(content.text)) {
+          summaryDiv.textContent += chunk;
         }
         
         session.destroy();
@@ -1686,7 +1610,7 @@ declare global {
 ## Related Documentation
 
 - [Developer Guide](./DEVELOPER_GUIDE.md) — Full Harbor developer guide
-- [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `window.ai` vs `agent.sessions`
+- [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `LanguageModel` vs `agent.sessions`
 - [JS API Reference](./JS_AI_PROVIDER_API.md) — Detailed API reference
 - [Demo Code](../demo/web-agents/) — Working examples
 
