@@ -238,10 +238,9 @@ try {
 
   // --- Wait for Harbor's page API to be ready on the demo tab (its own
   // page tools register on agent-ready, same wait as test-page-tools-agent.mjs).
-  // The demo registers 2 tools with document.modelContext.registerTool
-  // (reading_position, go_to); a third, count_words, used the older
-  // navigator.modelContext.addTool alias, which the WebMCP draft's surface
-  // (HBR-180) no longer has.
+  // The demo registers 3 tools, all with document.modelContext.registerTool
+  // (reading_position, go_to, count_words — the WebMCP draft's surface,
+  // HBR-180).
   // evaluateJSAsync hands back a grip for a returned promise, not its
   // resolved value (docs/agent-workflow.md's "Known pitfalls"), so
   // getTools()'s result is stored on window and polled with a plain
@@ -253,7 +252,7 @@ try {
       for (let i = 0; i < 20; i++) {
         const raw = await dval('JSON.stringify(window.__e2eToolCount)');
         if (raw !== 'null') {
-          if (Number(raw) >= 2) return;
+          if (Number(raw) >= 3) return;
           break;
         }
         await sleep(50);
