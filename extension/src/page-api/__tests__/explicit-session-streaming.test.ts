@@ -154,15 +154,6 @@ describe('promptStreaming on explicit sessions', () => {
     expect(errCode(await stream(id))).toBe('ERR_PERMISSION_DENIED');
     expect(mocks.harborStreamRequest).not.toHaveBeenCalled();
   });
-  it('implicit sessions still stream without a Harbor session lookup', async () => {
-    const r = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', { systemPrompt: 'X' })) as any;
-    const evs = await stream(r.result);
-    expect(evs.at(-1).event.type).toBe('done');
-    expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.get');
-    // other origin still refused for implicit
-    postMessage.mockClear();
-    expect(errCode(await stream(r.result, 'https://evil.test'))).toBe('ERR_PERMISSION_DENIED');
-  });
   it('ignores session.destroy from another origin', async () => {
     const id = await create();
     await ai.handleSessionDestroy(ctx('session.destroy', { sessionId: id }, 'https://evil.test'));

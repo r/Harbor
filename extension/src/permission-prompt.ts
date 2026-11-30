@@ -16,7 +16,6 @@ import type { IconName } from './icons';
 const SCOPE_ICONS: Record<string, IconName> = {
   'model:prompt': 'message-circle',
   'model:tools': 'wrench',
-  'model:list': 'list',
   'mcp:tools.list': 'plug',
   'mcp:tools.call': 'play',
   'mcp:servers.register': 'server',

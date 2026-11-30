@@ -72,7 +72,6 @@ interface StoredOriginPermissions {
  * over origin grants for prompts so this rarely matters.
  */
 const TYPED_TO_LEGACY: Partial<Record<TypedAction, readonly string[]>> = {
-  'model.list': ['model:list'],
   'model.prompt.local': ['model:prompt'],
   'model.prompt.remote.firstParty': ['model:prompt'],
   'model.prompt.remote.thirdParty': ['model:prompt'],

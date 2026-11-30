@@ -19,6 +19,9 @@ function page(flags) {
     },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException,
   });
   return window;
 }

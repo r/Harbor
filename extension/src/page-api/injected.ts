@@ -2,7 +2,7 @@
  * Web Agents API - Injected Script
  *
  * This script is injected into web pages to expose:
- * - window.ai - Text generation API (Chrome Prompt API compatible)
+ * - LanguageModel - the Prompt API (https://webmachinelearning.github.io/prompt-api/)
  * - window.agent - Tools, browser access, and tool calling capabilities
  *
  * APIs are gated by feature flags configured in the Web Agents API sidebar.
@@ -107,7 +107,6 @@ function featureDisabledAsync(featureName: string): () => Promise<never> {
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'
@@ -143,26 +142,10 @@ interface PermissionStatus {
   agentOrigins?: string[];
 }
 
-interface TextSessionOptions {
-  model?: string;
-  provider?: string;
-  temperature?: number;
-  systemPrompt?: string;
-}
-
 interface StreamToken {
   type: 'token' | 'done' | 'error';
   token?: string;
   error?: { code: string; message: string };
-}
-
-interface LLMProviderInfo {
-  id: string;
-  type: string;
-  name: string;
-  available: boolean;
-  models?: string[];
-  isDefault: boolean;
 }
 
 interface ToolDescriptor {
@@ -459,14 +442,15 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 /**
  * A few request types can legitimately take much longer than the default
- * 30 seconds, on the ACP agent backend: starting an agent process
- * (`ai.createTextSession`, and its `ai.languageModel.create` alias), and
- * one turn on an already-open session (`session.prompt` — the ACP backend
- * caps a turn at 10 minutes, see acp-connection.ts's ACP_TURN_TIMEOUT_MS;
- * this leaves a margin past that so the background's own cap fires first
- * and this is only a backstop). Every other request type keeps the
- * default — a page can't tell which backend it's on, so this doesn't widen
- * what a slow built-in request gets either.
+ * 30 seconds. `languageModel.create` waits on Harbor's consent prompt (the
+ * same 5-minute budget as `agent.requestPermissions`, below) and then, on
+ * the ACP agent backend, on starting the agent process. `languageModel.prompt`
+ * and `session.prompt` wait on one turn on an already-open session — the
+ * ACP backend caps a turn at 10 minutes (see acp-connection.ts's
+ * ACP_TURN_TIMEOUT_MS); this leaves a margin past that so the background's
+ * own cap fires first and this is only a backstop. Every other request type
+ * keeps the default — a page can't tell which backend it's on, so this
+ * doesn't widen what a slow built-in request gets either.
  *
  * `agent.requestPermissions` also needs far longer than 30 seconds: it
  * waits on a person actually reading and answering the consent prompt, not
@@ -488,8 +472,10 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
  * backstop.
  */
 const REQUEST_TIMEOUT_MS: Record<string, number> = {
-  'ai.createTextSession': 2 * 60 * 1000,
-  'ai.languageModel.create': 2 * 60 * 1000,
+  // Consent (up to the 5-minute budget below) plus room for an ACP agent to
+  // start, same backstop ai.createTextSession used to get.
+  'languageModel.create': 5 * 60 * 1000 + 2 * 60 * 1000,
+  'languageModel.prompt': 10 * 60 * 1000 + 30 * 1000,
   'session.prompt': 10 * 60 * 1000 + 30 * 1000,
   'agent.requestPermissions': 5 * 60 * 1000,
   'agent.agents.invoke': 5 * 60 * 1000 + 30 * 1000,
@@ -501,19 +487,49 @@ const REQUEST_TIMEOUT_MS: Record<string, number> = {
   'agent.agents.orchestrate.route': 30 * 60 * 1000 + 30 * 1000,
 };
 
-function sendRequest<T>(type: string, payload?: unknown): Promise<T> {
+/**
+ * `externalSignal`, when given, lets the *caller* give up early — not just
+ * this function's own timeout: used by LanguageModel's own `options.signal`
+ * (create/prompt/append/clone), so a page's own abort reaches the
+ * background's `{type:'abort', id}` handling immediately, and this call
+ * rejects with the caller's own `signal.reason` rather than a generic
+ * timeout error.
+ */
+function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortSignal): Promise<T> {
   const id = crypto.randomUUID();
   const timeoutMs = REQUEST_TIMEOUT_MS[type] ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
   return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onExternalAbort = () => {
+      if (!pendingRequests.has(id)) return;
+      pendingRequests.delete(id);
+      clearTimeout(timer);
+      window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+      reject(externalSignal?.reason);
+    };
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        onExternalAbort();
+        return;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
     pendingRequests.set(id, {
-      resolve: resolve as (value: unknown) => void,
-      reject,
+      resolve: (value: unknown) => {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        resolve(value as T);
+      },
+      reject: (err: Error) => {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+        reject(err);
+      },
     });
 
     window.postMessage({ channel: CHANNEL, request: { id, type, payload } }, '*');
 
-    setTimeout(() => {
+    timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
         pendingRequests.delete(id);
         // Tell the background to stop too, not just this page: left alone,
@@ -628,136 +644,384 @@ function createStreamIterable<T extends StreamToken>(
 }
 
 // =============================================================================
-// TextSession Implementation
+// LanguageModel Implementation (the Prompt API — replaces window.ai)
+//
+// See the HBR-179 contract for the full behaviour. Validation the WebIDL
+// defines as a synchronous TypeError/SyntaxError, or a NotSupportedError for
+// an unsupported content/expected type or a non-empty `tools`, happens here,
+// before anything is ever sent to the background: those aren't Harbor error
+// codes, so the background has nothing to map for them. Everything that
+// *does* cross to the background (consent, availability, generation) comes
+// back as one of Harbor's `ERR_*` codes, which `toLanguageModelError` turns
+// into the DOMException the contract's error-mapping table names.
 // =============================================================================
 
-interface TextSession {
-  readonly sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<string>;
-  destroy(): void;
+type LanguageModelRole = 'system' | 'user' | 'assistant';
+type LanguageModelSamplingModeType =
+  | 'most-predictable' | 'predictable' | 'slightly-predictable'
+  | 'balanced'
+  | 'slightly-creative' | 'creative' | 'most-creative';
+
+interface LanguageModelMessage {
+  role: LanguageModelRole;
+  content: string;
+  prefix?: boolean;
 }
 
-function createTextSessionObject(sessionId: string): TextSession {
-  return Object.freeze({
-    sessionId,
+type LanguageModelPrompt = string | ReadonlyArray<unknown>;
 
-    async prompt(input: string): Promise<string> {
-      return sendRequest<string>('session.prompt', { sessionId, input });
-    },
+interface LanguageModelExpected {
+  type?: unknown;
+}
 
-    promptStreaming(input: string): AsyncIterable<string> {
-      dlog('promptStreaming', { sessionId });
-      const tokenIterable = createStreamIterable<StreamToken>('session.promptStreaming', { sessionId, input });
+interface LanguageModelCreateCoreOptions {
+  samplingMode?: LanguageModelSamplingModeType;
+  expectedInputs?: readonly LanguageModelExpected[];
+  expectedOutputs?: readonly LanguageModelExpected[];
+  tools?: readonly unknown[];
+}
 
-      // Transform to yield just the token strings
-      return {
-        [Symbol.asyncIterator]() {
-          const tokenIterator = tokenIterable[Symbol.asyncIterator]();
-          let yieldCount = 0;
+interface LanguageModelCreateOptions extends LanguageModelCreateCoreOptions {
+  signal?: AbortSignal;
+  monitor?: (monitor: EventTarget) => void;
+  initialPrompts?: ReadonlyArray<unknown>;
+}
 
-          return {
-            async next(): Promise<IteratorResult<string>> {
-              const result = await tokenIterator.next();
-              if (result.done) {
-                dlog('promptStreaming complete', { yielded: yieldCount });
-                return { done: true, value: undefined };
-              }
-              if (result.value.type === 'token' && result.value.token) {
-                yieldCount++;
-                return { done: false, value: result.value.token };
-              }
-              if (result.value.type === 'done') {
-                dlog('promptStreaming done event', { yielded: yieldCount });
-                return { done: true, value: undefined };
-              }
-              if (result.value.type === 'error') {
-                throw new Error(result.value.error?.message || 'Stream error');
-              }
-              // Continue to next token
-              return this.next();
-            },
-            
-            async return(): Promise<IteratorResult<string>> {
-              await tokenIterator.return?.();
-              return { done: true, value: undefined };
-            },
-          };
-        },
-      };
-    },
+interface LanguageModelPromptOptions {
+  responseConstraint?: unknown;
+  omitResponseConstraintInput?: boolean;
+  signal?: AbortSignal;
+}
 
-    destroy(): void {
-      sendRequest('session.destroy', { sessionId }).catch(() => {});
-    },
+type Availability = 'unavailable' | 'downloadable' | 'downloading' | 'available';
+
+/** A page's bad `content`/`expected*` shape, or a non-empty `tools`: both availability() and create() treat these the same way, just with a different outcome (return vs throw). */
+function unsupportedOptionsReason(options: LanguageModelCreateCoreOptions): string | null {
+  for (const key of ['expectedInputs', 'expectedOutputs'] as const) {
+    const list = options[key];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) return `${key} must be an array`;
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || (item as LanguageModelExpected).type !== 'text') {
+        return `${key} must all be "text": Harbor only supports text`;
+      }
+    }
+  }
+  if (Array.isArray(options.tools) && options.tools.length > 0) {
+    return 'tools are not supported in LanguageModel.create()';
+  }
+  return null;
+}
+
+/** `content`: a string, or a sequence of `{type, value}` parts — only `"text"` parts are supported. */
+function normalizeContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    if (content.length === 0) throw new TypeError('A message\'s content must not be empty');
+    return content.map((part) => {
+      if (!part || typeof part !== 'object' || (part as { type?: unknown }).type !== 'text'
+        || typeof (part as { value?: unknown }).value !== 'string') {
+        throw new DOMException('Only "text" content is supported', 'NotSupportedError');
+      }
+      return (part as { value: string }).value;
+    }).join('');
+  }
+  throw new TypeError('A message\'s content must be a string or a sequence of {type, value} parts');
+}
+
+function normalizeMessage(raw: unknown): LanguageModelMessage {
+  if (!raw || typeof raw !== 'object') throw new TypeError('Each message must be an object with { role, content }');
+  const { role, content, prefix } = raw as { role?: unknown; content?: unknown; prefix?: unknown };
+  if (role !== 'system' && role !== 'user' && role !== 'assistant') {
+    throw new TypeError('A message\'s role must be "system", "user" or "assistant"');
+  }
+  const text = normalizeContent(content);
+  return prefix === true ? { role, content: text, prefix: true } : { role, content: text };
+}
+
+/** `initialPrompts`: always a `sequence<LanguageModelMessage>`, never a bare string. */
+function normalizeMessages(list: unknown): LanguageModelMessage[] {
+  if (list === undefined) return [];
+  if (!Array.isArray(list)) throw new TypeError('initialPrompts must be an array of messages');
+  return list.map(normalizeMessage);
+}
+
+/** `LanguageModelPrompt`: a string (one user message) or an array of messages. */
+function normalizeInput(input: LanguageModelPrompt): LanguageModelMessage[] {
+  if (typeof input === 'string') return [{ role: 'user', content: input }];
+  if (Array.isArray(input)) return input.map(normalizeMessage);
+  throw new TypeError('input must be a string or an array of messages');
+}
+
+/**
+ * A "system" message anywhere but index 0 is a TypeError; a `prefix: true`
+ * message that isn't the last message, or isn't "assistant", is a
+ * SyntaxError (contract). Checked against `existing` + `added` together, so
+ * a page can't smuggle a mid-conversation "system" message past this one
+ * call at a time.
+ */
+function validatePlacement(existing: readonly LanguageModelMessage[], added: readonly LanguageModelMessage[]): void {
+  const combined = [...existing, ...added];
+  combined.forEach((m, i) => {
+    if (m.role === 'system' && i !== 0) {
+      throw new TypeError('A "system" message may only be the first message in the conversation');
+    }
+    if (m.prefix && (i !== combined.length - 1 || m.role !== 'assistant')) {
+      throw new DOMException('A "prefix" message must be the last message, with role "assistant"', 'SyntaxError');
+    }
   });
 }
 
-// =============================================================================
-// window.ai Implementation
-// =============================================================================
+/** chars/4 (contract: "an estimate ... is fine"). */
+function estimateContextUsage(history: readonly LanguageModelMessage[]): number {
+  return history.reduce((total, m) => total + m.content.length, 0) / 4;
+}
 
-const aiApi = Object.freeze({
-  async canCreateTextSession(): Promise<'readily' | 'after-download' | 'no'> {
-    return sendRequest<'readily' | 'after-download' | 'no'>('ai.canCreateTextSession');
-  },
+/** Harbor's error-code → DOMException mapping (contract). Everything else — a model/agent failure, an unrecognised code — is OperationError. */
+function harborErrorToDOMException(code: string | undefined, message: string): DOMException {
+  switch (code) {
+    case 'ERR_PERMISSION_DENIED':
+    case 'ERR_FEATURE_DISABLED':
+    case 'ERR_BLOCKED_BY_POLICY':
+    case 'ERR_QUARANTINED':
+    case 'ERR_LABEL_FLOW_BLOCKED':
+    case 'ERR_UNKNOWN_ACTION':
+      return new DOMException(message, 'NotAllowedError');
+    case 'ERR_ABORTED':
+      return new DOMException(message, 'AbortError');
+    case 'ERR_SESSION_NOT_FOUND':
+      return new DOMException(message, 'InvalidStateError');
+    case 'ERR_NOT_SUPPORTED':
+      return new DOMException(message, 'NotSupportedError');
+    default:
+      return new DOMException(message, 'OperationError');
+  }
+}
 
-  async createTextSession(options: TextSessionOptions = {}): Promise<TextSession> {
-    const sessionId = await sendRequest<string>('ai.createTextSession', options);
-    return createTextSessionObject(sessionId);
-  },
+/** A failed `sendRequest()` call, turned into what the page should see: the caller's own abort reason when it's the one that aborted, else the mapped DOMException. */
+function toLanguageModelError(e: unknown, signal?: AbortSignal): unknown {
+  if (signal?.aborted) return signal.reason;
+  const code = (e as { code?: unknown } | null | undefined)?.code;
+  const message = e instanceof Error ? e.message : 'The request failed';
+  return harborErrorToDOMException(typeof code === 'string' ? code : undefined, message);
+}
 
-  languageModel: Object.freeze({
-    async capabilities(): Promise<{
-      available: 'readily' | 'after-download' | 'no';
-      defaultTopK?: number;
-      maxTopK?: number;
-      defaultTemperature?: number;
-    }> {
-      return sendRequest('ai.languageModel.capabilities');
-    },
+/** Only `create()`/`clone()` may construct a session — `new LanguageModel()` itself must throw (contract). */
+const LANGUAGE_MODEL_INTERNAL = Symbol('LanguageModel internal construction');
 
-    async create(options: {
-      systemPrompt?: string;
-      temperature?: number;
-      topK?: number;
-    } = {}): Promise<TextSession> {
-      const sessionOptions: TextSessionOptions = {
-        systemPrompt: options.systemPrompt,
-        temperature: options.temperature,
-      };
-      const sessionId = await sendRequest<string>('ai.languageModel.create', {
-        ...sessionOptions,
-        topK: options.topK,
-      });
-      return createTextSessionObject(sessionId);
-    },
-  }),
+class LanguageModelImpl extends EventTarget {
+  readonly #sessionId: string;
+  #history: LanguageModelMessage[];
+  readonly #samplingModeValue: LanguageModelSamplingModeType;
+  #destroyed = false;
+  #destroyedReason: unknown;
+  #oncontextoverflowHandler: ((this: LanguageModelImpl, ev: Event) => unknown) | null = null;
 
-  providers: Object.freeze({
-    async list(): Promise<LLMProviderInfo[]> {
-      return sendRequest<LLMProviderInfo[]>('ai.providers.list');
-    },
+  constructor(token: symbol, sessionId: string, history: LanguageModelMessage[], samplingMode: LanguageModelSamplingModeType) {
+    super();
+    if (token !== LANGUAGE_MODEL_INTERNAL) throw new TypeError('Illegal constructor');
+    this.#sessionId = sessionId;
+    this.#history = history;
+    this.#samplingModeValue = samplingMode;
+  }
 
-    async getActive(): Promise<{ provider: string | null; model: string | null }> {
-      return sendRequest('ai.providers.getActive');
-    },
+  static async availability(options: LanguageModelCreateCoreOptions = {}): Promise<Availability> {
+    if (unsupportedOptionsReason(options) !== null) return 'unavailable';
+    try {
+      return await sendRequest<Availability>('languageModel.availability');
+    } catch {
+      return 'unavailable';
+    }
+  }
 
-    /** List configured models (Harbor named aliases, e.g. "llama", "gpt"). */
-    async listConfiguredModels(): Promise<Array<{ name: string; model_id: string; is_default?: boolean }>> {
-      return sendRequest<Array<{ name: string; model_id: string; is_default?: boolean }>>(
-        'ai.providers.listConfiguredModels'
+  static async create(options: LanguageModelCreateOptions = {}): Promise<LanguageModelImpl> {
+    if (options.signal?.aborted) throw options.signal.reason;
+    const initialPrompts = normalizeMessages(options.initialPrompts);
+    validatePlacement([], initialPrompts);
+    const unsupported = unsupportedOptionsReason(options);
+    if (unsupported !== null) throw new DOMException(unsupported, 'NotSupportedError');
+
+    // Step 3 (contract — availability unavailable is NotSupportedError) is
+    // checked by the background itself, as part of the one
+    // languageModel.create round trip below (ERR_NOT_SUPPORTED), not as a
+    // separate availability() call first: nesting that call's own timeout
+    // inside this one would make create() give up early whenever the
+    // background is merely slow to answer.
+
+    if (typeof options.monitor === 'function') {
+      try {
+        options.monitor(new EventTarget());
+      } catch (e) {
+        dwarn('LanguageModel.create monitor callback threw', e);
+      }
+    }
+
+    try {
+      const result = await sendRequest<{ sessionId: string; samplingMode: LanguageModelSamplingModeType }>(
+        'languageModel.create',
+        { initialPrompts, samplingMode: options.samplingMode },
+        options.signal,
       );
-    },
+      const session = new LanguageModelImpl(LANGUAGE_MODEL_INTERNAL, result.sessionId, initialPrompts, result.samplingMode);
+      // Step 7 (contract): the signal aborting *after* creation destroys the session.
+      options.signal?.addEventListener('abort', () => session.destroy(), { once: true });
+      return session;
+    } catch (e) {
+      throw toLanguageModelError(e, options.signal);
+    }
+  }
 
-    /** Metadata for configured models (companion to listConfiguredModels). Use model_id to correlate; includes is_local. */
-    async getConfiguredModelsMetadata(): Promise<Array<{ model_id: string; is_local: boolean }>> {
-      return sendRequest<Array<{ model_id: string; is_local: boolean }>>(
-        'ai.providers.getConfiguredModelsMetadata'
+  get contextWindow(): number {
+    return Infinity;
+  }
+
+  get contextUsage(): number {
+    return estimateContextUsage(this.#history);
+  }
+
+  get samplingMode(): LanguageModelSamplingModeType {
+    return this.#samplingModeValue;
+  }
+
+  get oncontextoverflow(): ((this: LanguageModelImpl, ev: Event) => unknown) | null {
+    return this.#oncontextoverflowHandler;
+  }
+
+  set oncontextoverflow(handler: ((this: LanguageModelImpl, ev: Event) => unknown) | null) {
+    if (this.#oncontextoverflowHandler) {
+      this.removeEventListener('contextoverflow', this.#oncontextoverflowHandler as EventListener);
+    }
+    this.#oncontextoverflowHandler = typeof handler === 'function' ? handler : null;
+    if (this.#oncontextoverflowHandler) {
+      this.addEventListener('contextoverflow', this.#oncontextoverflowHandler as EventListener);
+    }
+  }
+
+  async measureContextUsage(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<number> {
+    if (this.#destroyed) throw this.#destroyedReason;
+    const added = normalizeInput(input);
+    return estimateContextUsage([...this.#history, ...added]);
+  }
+
+  async prompt(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<string> {
+    if (this.#destroyed) throw this.#destroyedReason;
+    if (options.signal?.aborted) throw options.signal.reason;
+    const messages = normalizeInput(input);
+    validatePlacement(this.#history, messages);
+    if (options.omitResponseConstraintInput && options.responseConstraint === undefined) {
+      throw new TypeError('omitResponseConstraintInput requires a responseConstraint');
+    }
+
+    try {
+      const text = await sendRequest<string>('languageModel.prompt', {
+        sessionId: this.#sessionId,
+        input: messages,
+        responseConstraint: options.responseConstraint,
+        omitResponseConstraintInput: options.omitResponseConstraintInput,
+      }, options.signal);
+      this.#history.push(...messages, { role: 'assistant', content: text });
+      if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
+        JSON.parse(text); // throws SyntaxError (propagates as-is) when the reply isn't valid JSON (contract)
+      }
+      return text;
+    } catch (e) {
+      throw toLanguageModelError(e, options.signal);
+    }
+  }
+
+  promptStreaming(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): ReadableStream<string> {
+    if (this.#destroyed) {
+      return new ReadableStream<string>({ start: (controller) => controller.error(this.#destroyedReason) });
+    }
+    let messages: LanguageModelMessage[];
+    try {
+      if (options.signal?.aborted) throw options.signal.reason;
+      messages = normalizeInput(input);
+      validatePlacement(this.#history, messages);
+      if (options.omitResponseConstraintInput && options.responseConstraint === undefined) {
+        throw new TypeError('omitResponseConstraintInput requires a responseConstraint');
+      }
+    } catch (e) {
+      return new ReadableStream<string>({ start: (controller) => controller.error(e) });
+    }
+
+    const session = this;
+    const tokenIterable = createStreamIterable<StreamToken>('languageModel.promptStreaming', {
+      sessionId: this.#sessionId,
+      input: messages,
+      responseConstraint: options.responseConstraint,
+      omitResponseConstraintInput: options.omitResponseConstraintInput,
+    });
+    const iterator = tokenIterable[Symbol.asyncIterator]();
+    let fullText = '';
+
+    return new ReadableStream<string>({
+      async pull(controller) {
+        try {
+          const result = await iterator.next();
+          if (result.done || result.value.type === 'done') {
+            session.#history.push(...messages, { role: 'assistant', content: fullText });
+            if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
+              JSON.parse(fullText); // throws SyntaxError, caught below
+            }
+            controller.close();
+            return;
+          }
+          if (result.value.type === 'token' && result.value.token) {
+            fullText += result.value.token;
+            controller.enqueue(result.value.token);
+            return;
+          }
+          if (result.value.type === 'error') {
+            controller.error(toLanguageModelError(
+              Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
+              options.signal,
+            ));
+          }
+        } catch (e) {
+          controller.error(e instanceof SyntaxError ? e : toLanguageModelError(e, options.signal));
+        }
+      },
+      async cancel() {
+        await iterator.return?.();
+      },
+    });
+  }
+
+  async append(input: LanguageModelPrompt, options: { signal?: AbortSignal } = {}): Promise<undefined> {
+    if (this.#destroyed) throw this.#destroyedReason;
+    if (options.signal?.aborted) throw options.signal.reason;
+    const messages = normalizeInput(input);
+    validatePlacement(this.#history, messages);
+    try {
+      await sendRequest('languageModel.append', { sessionId: this.#sessionId, input: messages }, options.signal);
+    } catch (e) {
+      throw toLanguageModelError(e, options.signal);
+    }
+    this.#history.push(...messages);
+    return undefined;
+  }
+
+  async clone(options: { signal?: AbortSignal } = {}): Promise<LanguageModelImpl> {
+    if (this.#destroyed) throw this.#destroyedReason;
+    if (options.signal?.aborted) throw options.signal.reason;
+    try {
+      const result = await sendRequest<{ sessionId: string; samplingMode: LanguageModelSamplingModeType }>(
+        'languageModel.clone', { sessionId: this.#sessionId }, options.signal,
       );
-    },
-  }),
-});
+      return new LanguageModelImpl(LANGUAGE_MODEL_INTERNAL, result.sessionId, [...this.#history], result.samplingMode ?? this.#samplingModeValue);
+    } catch (e) {
+      throw toLanguageModelError(e, options.signal);
+    }
+  }
+
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.#destroyedReason = new DOMException('The session was destroyed', 'AbortError');
+    sendRequest('languageModel.destroy', { sessionId: this.#sessionId }).catch(() => {});
+  }
+}
 
 // =============================================================================
 // AgentSession Implementation
@@ -1652,7 +1916,7 @@ const agentApi = Object.freeze({
       multiAgent: boolean;
     };
     surfaces: {
-      ai: boolean;
+      languageModel: boolean;
       tools: boolean;
       run: boolean;
       browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
@@ -1676,7 +1940,7 @@ const agentApi = Object.freeze({
         multiAgent: f.multiAgent,
       },
       surfaces: {
-        ai: f.textGeneration,
+        languageModel: f.textGeneration,
         tools: f.toolAccess,
         run: f.toolCalling,
         browser: {
@@ -1692,7 +1956,7 @@ const agentApi = Object.freeze({
         modelContext: true,
       },
       scopes: [
-        'model:prompt', 'model:tools', 'model:list',
+        'model:prompt', 'model:tools',
         'mcp:tools.list', 'mcp:tools.call', 'mcp:servers.register',
         'browser:activeTab.read', 'browser:activeTab.interact', 'browser:activeTab.screenshot',
         'browser:tabs.create', 'browser:tabs.read', 'browser:navigate',
@@ -2314,17 +2578,18 @@ function safeDefineProperty(
 }
 
 try {
-  // Check if Chrome AI is already present
-  const existingAi = (window as { ai?: unknown }).ai;
-  const chromeAiDetected = existingAi !== undefined && existingAi !== null;
+  // A native LanguageModel (a browser's own Prompt API implementation)
+  // already present means Harbor leaves it alone (contract).
+  const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;
+  const languageModelDetected = existingLanguageModel !== undefined && existingLanguageModel !== null;
 
-  // Register window.ai (skip if Chrome AI is present, or if textGeneration is disabled)
-  if (FEATURE_FLAGS.textGeneration && !chromeAiDetected) {
-    safeDefineProperty('ai', aiApi);
+  // Register LanguageModel only when textGeneration is on and none exists already.
+  if (FEATURE_FLAGS.textGeneration && !languageModelDetected) {
+    safeDefineProperty('LanguageModel', LanguageModelImpl);
   } else if (!FEATURE_FLAGS.textGeneration) {
-    console.debug('[Web Agents API] Text generation disabled, window.ai not registered.');
+    console.debug('[Web Agents API] Text generation disabled, LanguageModel not registered.');
   } else {
-    console.debug('[Web Agents API] Chrome AI detected, window.ai not overridden.');
+    console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
   }
 
   // Register window.agent
@@ -2366,7 +2631,7 @@ try {
     new CustomEvent('agent-ready', {
       detail: {
         version: '1.0.0',
-        chromeAiDetected,
+        languageModelDetected,
         features: {
           textGeneration: FEATURE_FLAGS.textGeneration,
           toolCalling: FEATURE_FLAGS.toolCalling,

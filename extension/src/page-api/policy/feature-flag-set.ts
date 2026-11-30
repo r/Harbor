@@ -11,7 +11,7 @@
 export const STORAGE_KEY = 'harbor-page-api-flags';
 
 export interface FeatureFlags {
-  /** window.ai: text sessions, prompts and provider info. Default: true */
+  /** LanguageModel: text sessions and prompts. Default: true */
   textGeneration: boolean;
   /** agent.run(): LLM-driven tool calling loops. Websites still need permission. Default: true */
   toolCalling: boolean;
@@ -48,12 +48,12 @@ export const FEATURE_LABELS: Record<keyof FeatureFlags, string> = {
  * The flags that can enable a transport message: it is allowed if any one of
  * them is on. An empty list means no flag gates the message.
  *
- * `session.prompt` and `session.promptStreaming` aren't listed: they serve
- * both window.ai text sessions (Text Generation) and explicit agent sessions
- * (not gated), so their handlers check the session's kind.
+ * `session.prompt` and `session.promptStreaming` aren't listed: they now
+ * serve only explicit agent sessions (agent.sessions), which aren't gated
+ * by this flag.
  */
 export function featuresForMessage(type: string): Array<keyof FeatureFlags> {
-  if (type.startsWith('ai.')) return ['textGeneration'];
+  if (type.startsWith('languageModel.')) return ['textGeneration'];
   if (type === 'agent.run') return ['toolCalling'];
   if (type.startsWith('agent.tools.')) return ['toolAccess'];
   // agent.mcp.register follows Tool Access, the same as manual tool

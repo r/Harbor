@@ -67,7 +67,7 @@ describe('Action selectors', () => {
     });
     expect(rule.matchesAction('tool.list')).toBe(true);
     expect(rule.matchesAction('tool.call')).toBe(true);
-    expect(rule.matchesAction('model.list')).toBe(false);
+    expect(rule.matchesAction('model.prompt.local')).toBe(false);
   });
 
   it('a glob selector matches by pattern', () => {

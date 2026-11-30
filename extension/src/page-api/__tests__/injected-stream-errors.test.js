@@ -28,6 +28,9 @@ function page() {
     document: { querySelector: () => null, getElementById: () => null },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math,
+    // `LanguageModel extends EventTarget`, evaluated when the class
+    // declaration runs, regardless of whether a test ever touches it.
+    EventTarget, DOMException, ReadableStream,
   });
   /** Deliver a message from Harbor's side of the channel. */
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
@@ -50,19 +53,19 @@ async function settled(promise) {
 }
 
 describe('a stream refused while the page awaits the next token', () => {
-  it('rejects session.promptStreaming with the permission error', async () => {
+  it('rejects languageModel.promptStreaming with the permission error', async () => {
     const { window, deliver, lastRequestId } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
     const next = iterator.next();
-    deliver({ streamEvent: { id: lastRequestId('session.promptStreaming'), event: denied, done: true } });
+    deliver({ streamEvent: { id: lastRequestId('languageModel.promptStreaming'), event: denied, done: true } });
 
     const outcome = await settled(next);
     expect(outcome).not.toBe('pending');
-    expect(outcome.error).toMatchObject({ code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' });
+    expect(outcome.error).toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' });
   });
 
   it('ends agent.run with an error event carrying the permission error', async () => {
@@ -82,13 +85,13 @@ describe('a stream refused while the page awaits the next token', () => {
 
   it('still delivers tokens that arrive while the page waits', async () => {
     const { window, deliver, lastRequestId } = page();
-    const creating = window.ai.createTextSession();
-    deliver({ response: { id: lastRequestId('ai.createTextSession'), ok: true, result: 'session-1' } });
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
     const session = await creating;
 
     const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
     const next = iterator.next();
-    const id = lastRequestId('session.promptStreaming');
+    const id = lastRequestId('languageModel.promptStreaming');
     deliver({ streamEvent: { id, event: { type: 'token', token: 'Hel' } } });
     expect(await next).toEqual({ done: false, value: 'Hel' });
     deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });

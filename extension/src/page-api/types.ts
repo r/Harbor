@@ -11,7 +11,6 @@
 export type PermissionScope =
   | 'model:prompt'              // Text generation
   | 'model:tools'               // Autonomous agent (model picks and calls tools)
-  | 'model:list'                // List providers/models
   | 'mcp:tools.list'            // List available tools
   | 'mcp:tools.call'            // Execute tools
   | 'mcp:servers.register'      // Register a website-provided MCP server (BYOC)
@@ -362,6 +361,8 @@ export const ErrorCodes = {
    */
   AGENT_BUSY: 'ERR_AGENT_BUSY',
   NOT_IMPLEMENTED: 'ERR_NOT_IMPLEMENTED',
+  /** LanguageModel.create()/availability(): neither backend can answer (contract step 3) — maps to NotSupportedError. */
+  NOT_SUPPORTED: 'ERR_NOT_SUPPORTED',
 
   // The policy engine's refusals (see POLICY_REFUSAL_CODES and
   // docs/PERMISSIONS.md).

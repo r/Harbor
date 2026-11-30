@@ -3,7 +3,7 @@ import { agent as buildAgentApp, AGENT_METHODS, CLIENT_METHODS, type StopReason 
 
 // HBR-174: Harbor keeps its own record of every turn on the person's own
 // agent, whatever the page does with the result. These drive each of the
-// three page APIs that reach the agent (window.ai, agent.sessions,
+// three page APIs that reach the agent (LanguageModel, agent.sessions,
 // agent.run) through the real background port, against a fake bridge whose
 // agent is a real ACP SDK app, and read the record Harbor kept.
 
@@ -39,6 +39,12 @@ vi.mock('../harbor-core', async () => {
 });
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../policy/feature-flags')>()),
@@ -139,15 +145,15 @@ async function lastTurn() {
 // --- How each API starts a turn on the agent -------------------------------
 
 interface ApiDriver {
-  api: 'window.ai' | 'agent.sessions' | 'agent.run';
+  api: 'languageModel' | 'agent.sessions' | 'agent.run';
   /** Sends one turn with this prompt; resolves once the page has its terminal answer. `id` is the page's request id. */
   start: (port: Port, prompt: string, id: string) => Promise<() => Promise<void>>;
 }
 
 async function createTextSession(port: Port): Promise<string> {
   const id = crypto.randomUUID();
-  await port.receive({ id, type: 'ai.createTextSession', payload: {} });
-  return responseFor(port, id)!.result as string;
+  await port.receive({ id, type: 'languageModel.create', payload: {} });
+  return (responseFor(port, id)!.result as { sessionId: string }).sessionId;
 }
 
 let explicitCount = 0;
@@ -167,10 +173,10 @@ async function createExplicitSession(port: Port): Promise<string> {
 
 const drivers: ApiDriver[] = [
   {
-    api: 'window.ai',
+    api: 'languageModel',
     start: async (port, prompt, id) => {
       const sessionId = await createTextSession(port);
-      const done = port.receive({ id, type: 'session.promptStreaming', payload: { sessionId, input: prompt } });
+      const done = port.receive({ id, type: 'languageModel.promptStreaming', payload: { sessionId, input: prompt } });
       return () => done;
     },
   },
@@ -275,11 +281,11 @@ describe('a turn that runs past the per-turn timeout', () => {
     const port = connectPort();
     const sessionId = await createTextSession(port);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const done = port.receive({ id: 'turn-timeout', type: 'session.promptStreaming', payload: { sessionId, input: 'slow job' } });
+    const done = port.receive({ id: 'turn-timeout', type: 'languageModel.promptStreaming', payload: { sessionId, input: 'slow job' } });
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1000);
     await done;
 
-    expect(await lastTurn()).toMatchObject({ api: 'window.ai', prompt: 'slow job', outcome: 'timed-out', unseen: true });
+    expect(await lastTurn()).toMatchObject({ api: 'languageModel', prompt: 'slow job', outcome: 'timed-out', unseen: true });
   });
 });
 

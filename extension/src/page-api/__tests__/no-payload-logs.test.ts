@@ -11,6 +11,12 @@ const SECRET = 'MARKER-7f3a-private-content';
 const mocks = vi.hoisted(() => ({ hasPermission: vi.fn() }));
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
 vi.mock('../harbor-core', async () => {
   const { LabelFlow } = await import('../../policy/label-flow');
@@ -84,9 +90,11 @@ const ctx = (type: string, payload: unknown) => ({
 });
 
 describe('page requests are not logged with their content', () => {
-  it('ai.createTextSession does not log the system prompt', async () => {
-    const { handleAiCreateTextSession } = await import('../handlers/ai-handlers');
-    await handleAiCreateTextSession(ctx('ai.createTextSession', { systemPrompt: SECRET }) as never);
+  it('languageModel.create does not log the system prompt', async () => {
+    const { handleLanguageModelCreate } = await import('../handlers/language-model-handlers');
+    await handleLanguageModelCreate(ctx('languageModel.create', {
+      initialPrompts: [{ role: 'system', content: SECRET }],
+    }) as never);
     expectNoSecretLogged();
   });
 

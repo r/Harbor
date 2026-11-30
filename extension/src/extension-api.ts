@@ -11,7 +11,7 @@
 import { bridgeChat, type BridgeChatRequest } from './llm/chat';
 import { promptActionForPrompt } from './llm/prompt-model';
 import { browserAPI } from './browser-compat';
-import { bridgeRequest, bridgeStreamRequest } from './llm/bridge-client';
+import { bridgeStreamRequest } from './llm/bridge-client';
 import { listServersWithStatus, callTool, listTools } from './mcp/host';
 import { callSiteTool, isSiteServerId, listSiteTools } from './mcp/site-servers';
 import { isNativeBridgeReady } from './llm/native-bridge';
@@ -30,7 +30,6 @@ import { getPermissionStatus, requestPermissions, SCOPE_DESCRIPTIONS } from './p
 import type { PermissionScope } from './agents/types';
 import { ErrorCodes } from './page-api/types';
 import { readAgentBackendSetting } from './page-api/agent-backend-setting';
-import { resolveConsentAgentName } from './policy/agent-consent';
 
 // =============================================================================
 // Types
@@ -59,10 +58,6 @@ type MessageType =
   // LLM Operations
   | 'llm.chat'
   | 'llm.chatStream'
-  | 'llm.listProviders'
-  | 'llm.getActiveProvider'
-  | 'llm.listConfiguredModels'
-  | 'llm.getConfiguredModelsMetadata'
   // MCP Operations
   | 'mcp.listTools'
   | 'mcp.callTool'
@@ -154,62 +149,6 @@ async function handleLlmChat(payload: unknown): Promise<ExtensionApiResponse> {
     log('LLM chat result:', { model: result.model, contentLength: result.content?.length ?? 0 });
 
     return success({ content: result.content, model: result.model, choices: result.choices });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-/**
- * With an agent selected, the page's provider info reports the agent: it
- * is the only thing answering, and it picks its own model, so there are no
- * configured models to list.
- */
-async function selectedAgentProvider(): Promise<{ id: string; type: 'agent'; name: string; available: true; isDefault: true } | null> {
-  const backend = await readAgentBackendSetting();
-  if (!backend) return null;
-  const name = (await resolveConsentAgentName()) ?? backend.agentId;
-  return { id: backend.agentId, type: 'agent', name, available: true, isDefault: true };
-}
-
-async function handleLlmListProviders(): Promise<ExtensionApiResponse> {
-  const agent = await selectedAgentProvider();
-  if (agent) return success({ providers: [agent], default_provider: agent.id });
-  try {
-    const result = await bridgeRequest<{ providers: unknown[]; default_provider?: string }>('llm.list_providers');
-    return success({ providers: result.providers, default_provider: result.default_provider });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmGetActiveProvider(): Promise<ExtensionApiResponse> {
-  const agent = await selectedAgentProvider();
-  if (agent) return success({ default_model: null, provider: agent.id });
-  try {
-    const result = await bridgeRequest<{ default_model?: string; providers: Record<string, unknown> }>('llm.get_config');
-    return success({ default_model: result.default_model, providers: result.providers });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmListConfiguredModels(): Promise<ExtensionApiResponse> {
-  if (await readAgentBackendSetting()) return success({ models: [] });
-  try {
-    const result = await bridgeRequest<{ models: unknown[] }>('llm.list_configured_models');
-    return success({ models: result.models });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmGetConfiguredModelsMetadata(): Promise<ExtensionApiResponse> {
-  if (await readAgentBackendSetting()) return success({ metadata: [] });
-  try {
-    const result = await bridgeRequest<{ metadata: Array<{ model_id: string; is_local: boolean }> }>(
-      'llm.get_configured_models_metadata'
-    );
-    return success({ metadata: result.metadata });
   } catch (e) {
     return failure(e);
   }
@@ -726,12 +665,6 @@ const PAGE_GATES: Partial<
   'llm.chat': async (p) => [await promptCheck(p.model)],
   'llm.chatStream': async (p) => [await promptCheck(p.model)],
   'mcp.listTools': () => [{ action: 'tool.list' }],
-  // A page's own model listings (window.ai.providers.*). The page API has
-  // already checked the site's model:list grant.
-  'llm.listProviders': () => [{ action: 'model.list' }],
-  'llm.getActiveProvider': () => [{ action: 'model.list' }],
-  'llm.listConfiguredModels': () => [{ action: 'model.list' }],
-  'llm.getConfiguredModelsMetadata': () => [{ action: 'model.list' }],
   'mcp.callTool': (p) => [
     {
       action: 'tool.call',
@@ -926,14 +859,6 @@ export async function routeExtensionApiMessage(
     // LLM Operations
     case 'llm.chat':
       return handleLlmChat(payload);
-    case 'llm.listProviders':
-      return handleLlmListProviders();
-    case 'llm.getActiveProvider':
-      return handleLlmGetActiveProvider();
-    case 'llm.listConfiguredModels':
-      return handleLlmListConfiguredModels();
-    case 'llm.getConfiguredModelsMetadata':
-      return handleLlmGetConfiguredModelsMetadata();
 
     // MCP Operations
     case 'mcp.listTools':

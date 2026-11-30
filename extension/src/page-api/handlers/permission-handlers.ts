@@ -15,7 +15,7 @@ import type { RequestContext, HandlerResponse } from './types';
 import { errorResponse, successResponse } from './types';
 
 /** A permission prompt waits on the user, so give it far longer than a normal call. */
-const PERMISSION_PROMPT_TIMEOUT_MS = 10 * 60 * 1000;
+export const PERMISSION_PROMPT_TIMEOUT_MS = 10 * 60 * 1000;
 
 export interface OriginPermissions {
   scopes: Partial<Record<PermissionScope, PermissionGrantType>>;
@@ -125,6 +125,41 @@ export async function handleRequestPermissions(ctx: RequestContext): HandlerResp
       'ERR_HARBOR_NOT_FOUND',
       e instanceof Error ? e.message : 'Harbor is needed to grant permissions',
     );
+  }
+}
+
+/**
+ * Ensures `origin` holds `scope`, showing Harbor's usual consent prompt
+ * (the same one `agent.requestPermissions` shows) when it doesn't already.
+ * Used by handlers that must get consent themselves rather than failing
+ * closed and making the page ask (`LanguageModel.create`'s `model:prompt`
+ * step — see docs/rfds or the HBR-179 contract).
+ *
+ * Returns `null` once `scope` is granted, or the refusal to send back
+ * (`ERR_PERMISSION_DENIED` for a decline/closed prompt, `ERR_HARBOR_NOT_FOUND`
+ * if Harbor can't answer at all).
+ */
+export async function ensureConsent(
+  ctx: RequestContext,
+  scope: PermissionScope,
+  reason: string,
+): Promise<{ code: string; message: string } | null> {
+  if (await hasPermission(ctx.origin, scope, ctx.tabId)) return null;
+  try {
+    const result = await harborRequest<{ granted?: unknown; scopes?: Record<string, PermissionGrantType> }>(
+      'permissions.request',
+      { origin: ctx.origin, tabId: ctx.tabId, scopes: [scope], reason },
+      { timeoutMs: PERMISSION_PROMPT_TIMEOUT_MS, signal: ctx.signal },
+    );
+    if (!result || typeof result.granted !== 'boolean' || !result.scopes) {
+      return { code: 'ERR_HARBOR_NOT_FOUND', message: 'Harbor is needed to grant permissions' };
+    }
+    if (!isGranted(result.scopes[scope])) {
+      return { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` };
+    }
+    return null;
+  } catch (e) {
+    return { code: 'ERR_HARBOR_NOT_FOUND', message: e instanceof Error ? e.message : 'Harbor is needed to grant permissions' };
   }
 }
 
