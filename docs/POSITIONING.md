@@ -25,7 +25,7 @@ If you're reaching for the literal copy that ships on the site, read `whitepaper
 
 Harbor is an implementation of a spec, not an endpoint. It's a polyfill: it makes the spec work in today's browsers before any browser builds it in. The spec is the **Web Agent API** (`spec/`), which defines how a web surface and the person's agent talk to each other, in both directions:
 
-- **The page calls the agent** through `LanguageModel` and `window.agent`.
+- **The page calls the agent** through `window.ai` and `window.agent`.
 - **The agent calls the page's tools** through WebMCP (`document.modelContext`).
 
 We expect most of a person's dealings with companies to go through their agent. Some of the time a company will want to offer something richer than a conversation: an interface, which is what a website is today. That interface needs an API to the person's agent, and the Web Agent API is one proposal for it. Harbor is the working implementation that lets people try it. It's one answer, and it's also meant to push the web toward a standard.
@@ -40,7 +40,7 @@ We expect most of a person's dealings with companies to go through their agent. 
 
 **The pitch:** *Let websites use your agent.* Use it for the extension's store listing and anywhere else with room for one short line. The one-line summary above stays the longer version.
 
-**One extension.** Harbor is a single browser extension, the thing a person installs from an extension store. It holds models, tools, permissions and the sidebar, and it puts `LanguageModel` and `window.agent` on pages itself. That used to be split in two: a page-facing extension (the Web Agents API extension) and the Harbor extension. The page-facing extension has folded into Harbor and is retired. There's one install, and one place to see which sites can use your agent and take their access away.
+**One extension.** Harbor is a single browser extension, the thing a person installs from an extension store. It holds models, tools, permissions and the sidebar, and it puts `window.ai` and `window.agent` on pages itself. That used to be split in two: a page-facing extension (the Web Agents API extension) and the Harbor extension. The page-facing extension has folded into Harbor and is retired. There's one install, and one place to see which sites can use your agent and take their access away.
 
 **Names.** Two names are enough:
 
@@ -119,7 +119,7 @@ No one is shipping the combination of:
 
 1. **A portable contract** between websites and the user's chosen AI that works across browsers (not just Chrome's Prompt API; not just Firefox AI Window). Agent-to-company protocols (Camp 5) don't provide one either.
 2. **A unified permission boundary** that covers LLMs + remote MCP servers + page tools as a coherent whole, scoped per-origin, like `geolocation` or `camera`.
-3. **AI as a web platform capability** — a website calls `LanguageModel.create()` the same way it calls `fetch()`, without caring which model, key, or browser the user has, and without the website ever touching the credentials.
+3. **AI as a web platform capability** — a website calls `window.ai.createTextSession()` the same way it calls `fetch()`, without caring which model, key, or browser the user has, and without the website ever touching the credentials.
 4. **An architectural answer to the prompt-injection problem**: instead of an agent free-roaming the DOM (Comet, Atlas), websites *delegate* via a scoped API. The user's AI mediates. Permissions throttle each side.
 5. **Today's adoption path**: ship now, on Firefox and Chrome, as an extension, while the standards mature. A polyfill, not a vendor.
 
@@ -172,10 +172,10 @@ This is the table that goes on the website and in decks. Numbers/labels are May 
 | Layer | Standard | Harbor's stance |
 |---|---|---|
 | Page declares tools | **WebMCP** (`document.modelContext`) — W3C CG, April 2026 | We implement it today; we'd happily yield this surface to the spec. |
-| Page calls a model | **Chrome Prompt API** (`window.LanguageModel`) — Chrome 138+ | We implement `LanguageModel` itself, not a lookalike; same code runs on either. |
+| Page calls a model | **Chrome Prompt API** (`window.LanguageModel`) — Chrome 138+ | We implement a compatible `window.ai`; same code runs on either. |
 | Cross-origin tools | **MCP** | We host MCP servers (WASM/JS in-browser; native via the Rust bridge); developers pick any servers they want. |
 | Agent reaches a company | **Remote MCP**, **A2A**, **Personal Agent Protocol**, **UCP**, **Web Bot Auth** | Complementary. Harbor doesn't implement them; they're how the person's agent reaches companies directly. |
-| Page talks to the person's agent, with permissions | **No standard yet** | This is the gap. Our `window.agent` proposal is what we'd put on the standards track; for calling a model we use the Prompt API as it stands. |
+| Page talks to the person's agent, with permissions | **No standard yet** | This is the gap. Our `window.ai` / `window.agent` proposal is what we'd put on the standards track. |
 
 ---
 
@@ -183,7 +183,7 @@ This is the table that goes on the website and in decks. Numbers/labels are May 
 
 > Every website that wants AI features has three bad options today: ask users for API keys, run their own AI backend, or embed someone else's. The new "AI browsers" — Atlas, Comet, Dia, Copilot Mode, Gemini in Chrome — try to solve this from the wrong end: they replace your browser with their agent and route your context to one vendor. Standards like WebMCP and Chrome's Prompt API are real progress, but each solves only a slice.
 >
-> Harbor proposes a fourth option: AI as a browser capability. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through `LanguageModel` and `window.agent`. Pages can expose their own functions through WebMCP. Permissions are per-origin and revocable. You bring your AI to the web; the web doesn't drag you into someone else's AI. We've shipped a working implementation — a browser extension and a Rust bridge — on Firefox and Chrome to prove it's viable. It's a starting point for a conversation, not a product.
+> Harbor proposes a fourth option: AI as a browser capability. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through `window.ai` and `window.agent`. Pages can expose their own functions through WebMCP. Permissions are per-origin and revocable. You bring your AI to the web; the web doesn't drag you into someone else's AI. We've shipped a working implementation — a browser extension and a Rust bridge — on Firefox and Chrome to prove it's viable. It's a starting point for a conversation, not a product.
 
 ---
 
@@ -191,7 +191,7 @@ This is the table that goes on the website and in decks. Numbers/labels are May 
 
 ### For developers building web apps
 
-- You write `await LanguageModel.create()` and the user's model handles it. No keys, no backend, no per-user billing.
+- You write `await window.ai.createTextSession()` and the user's model handles it. No keys, no backend, no per-user billing.
 - You pick which MCP servers your app integrates. The user approves them. You don't ship credentials.
 - One code path works against Chrome's Prompt API (when Gemini Nano is available) and against Harbor (when the user has a different model).
 - You expose your domain logic via `document.modelContext.registerTool()` (the W3C WebMCP API). Any agent — Harbor today, Chrome's tomorrow, Atlas's eventually — can call it.
