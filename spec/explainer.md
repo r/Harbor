@@ -1344,7 +1344,7 @@ dictionary LanguageModelCreateCoreOptions {
   LanguageModelSamplingMode samplingMode;
   sequence<LanguageModelExpected> expectedInputs;
   sequence<LanguageModelExpected> expectedOutputs;
-  sequence<DOMString> tools = [];
+  sequence<object> tools = [];
 };
 
 dictionary LanguageModelCreateOptions : LanguageModelCreateCoreOptions {

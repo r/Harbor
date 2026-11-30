@@ -559,7 +559,7 @@ function createStreamIterable(type, payload) {
 | `page-api/content-script.ts` | Content script bridge between the injected script and `background.ts` |
 | `page-api/background.ts` | Port listener; derives the page's origin from `port.sender`, wires streaming (`session.promptStreaming`, `agent.run`) |
 | `page-api/harbor-core.ts` | The seam: in-process call into `extension-api.ts` and `agents/background-router.ts` — the only file under `page-api/` allowed to import from outside it |
-| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `llm.*` (including `LanguageModel`), `agent.*`, `session.*` and tab/browser handlers |
+| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `languageModel.*`, `agent.*`, `session.*` and tab/browser handlers |
 | `page-api/policy/feature-flags.ts` | The feature flags shown in the sidebar's "Browser Agent Capabilities" panel |
 | **`handlers/`** | **Modular message handler architecture for Harbor's own background** |
 | `handlers/index.ts` | Handler registry initialization |

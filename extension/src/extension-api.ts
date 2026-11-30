@@ -11,7 +11,7 @@
 import { bridgeChat, type BridgeChatRequest } from './llm/chat';
 import { promptActionForPrompt } from './llm/prompt-model';
 import { browserAPI } from './browser-compat';
-import { bridgeStreamRequest } from './llm/bridge-client';
+import { bridgeRequest, bridgeStreamRequest } from './llm/bridge-client';
 import { listServersWithStatus, callTool, listTools } from './mcp/host';
 import { callSiteTool, isSiteServerId, listSiteTools } from './mcp/site-servers';
 import { isNativeBridgeReady } from './llm/native-bridge';
@@ -327,13 +327,31 @@ function holdSessionToolSlot(
   };
 }
 
+/**
+ * Whether at least one model is configured — `LanguageModel.availability()`
+ * needs this in addition to `bridgeReady`: the bridge
+ * can be up with no model set up yet. Agent selection is checked
+ * separately by the caller (readAgentBackendSetting), since that's a
+ * page-api concept this layer doesn't know about.
+ */
+async function hasConfiguredModel(bridgeReady: boolean): Promise<boolean> {
+  if (!bridgeReady) return false;
+  try {
+    const result = await bridgeRequest<{ models: unknown[] }>('llm.list_configured_models');
+    return Array.isArray(result.models) && result.models.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function handleSystemGetCapabilities(): Promise<ExtensionApiResponse> {
   try {
     const capabilities = await getRuntimeCapabilities();
     const bridgeReady = isNativeBridgeReady();
-    
+
     return success({
       bridgeReady,
+      hasConfiguredModel: await hasConfiguredModel(bridgeReady),
       capabilities,
       features: {
         llm: bridgeReady,

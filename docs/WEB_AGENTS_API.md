@@ -1344,7 +1344,7 @@ declare global {
   interface WindowEventMap {
     'agent-ready': CustomEvent<{
       version: string;
-      nativeLanguageModelDetected: boolean;
+      languageModelDetected: boolean;
       features: FeatureFlags;
     }>;
   }

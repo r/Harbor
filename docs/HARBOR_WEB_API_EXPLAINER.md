@@ -863,7 +863,7 @@ window.harbor = {
   languageModel: typeof LanguageModel;  // Harbor's own LanguageModel (used only if a native one didn't already exist)
   agent: AgentApi;    // Agent API (same as window.agent)
   version: string;    // Harbor version (e.g., '1.0.0')
-  nativeLanguageModelDetected: boolean;  // Whether a native LanguageModel was already present
+  languageModelDetected: boolean;  // Whether a LanguageModel was already present
 }
 ```
 

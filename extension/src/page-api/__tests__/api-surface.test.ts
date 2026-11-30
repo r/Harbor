@@ -5,8 +5,8 @@
  * navigator.modelContext) must not change shape by accident. The fixtures
  * in __tests__/fixtures/ are generated from page-api/injected.ts itself
  * (see generate-api-surface-fixture.mjs) and reviewed as the contract
- * whenever they're regenerated — most recently for HBR-179, which replaced
- * window.ai with window.LanguageModel (the Prompt API). This test asserts
+ * whenever they're regenerated — most recently when window.ai was replaced
+ * with window.LanguageModel (the Prompt API). This test asserts
  * the live script still matches that fixture, with all feature flags on
  * and all off.
  */

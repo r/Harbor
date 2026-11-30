@@ -109,7 +109,7 @@ beforeEach(async () => {
   const { DEFAULT_FLAGS } = await import('../policy/feature-flag-set');
   mocks.getFeatureFlags.mockResolvedValue({ ...DEFAULT_FLAGS, toolCalling: true });
   mocks.hasPermission.mockResolvedValue(true);
-  // languageModel.create's own availability check (contract step 3); the
+  // languageModel.create's own availability check; the
   // per-test overrides below replace this for the methods they care about.
   mocks.harborRequest.mockImplementation(async () => ({ bridgeReady: true }));
   mocks.bridge.current = createFakeAcpBridge();

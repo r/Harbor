@@ -133,7 +133,7 @@ export async function handleRequestPermissions(ctx: RequestContext): HandlerResp
  * (the same one `agent.requestPermissions` shows) when it doesn't already.
  * Used by handlers that must get consent themselves rather than failing
  * closed and making the page ask (`LanguageModel.create`'s `model:prompt`
- * step — see docs/rfds or the HBR-179 contract).
+ * step).
  *
  * Returns `null` once `scope` is granted, or the refusal to send back
  * (`ERR_PERMISSION_DENIED` for a decline/closed prompt, `ERR_HARBOR_NOT_FOUND`
