@@ -2,7 +2,7 @@
 /**
  * Harness for snapshotting the shape of the page-facing API that `injected.ts`
  * registers on `window.LanguageModel`, `window.agent` and
- * `navigator.modelContext`.
+ * `document.modelContext`.
  *
  * `injected.ts` is a standalone script with no imports, written to run as a
  * plain (non-module) content-script injection. We transform it to a plain
@@ -60,6 +60,19 @@ export function shapeOf(value: unknown, seen: Set<unknown> = new Set()): Shape {
   for (const key of Object.keys(record).sort()) {
     out[key] = shapeOf(record[key], seen);
   }
+  // A class instance (document.modelContext is a `ModelContext`) declares
+  // its methods and getters on its prototype, not as the instance's own
+  // enumerable properties, which Object.keys above misses entirely — this
+  // fixture would otherwise show an empty object no matter what the class
+  // adds or removes. Capture the prototype's own property names too (not
+  // further up the chain, so an inherited EventTarget method stays out).
+  const proto = Object.getPrototypeOf(value);
+  if (proto && proto !== Object.prototype) {
+    for (const key of Object.getOwnPropertyNames(proto).sort()) {
+      if (key === 'constructor' || key in out) continue;
+      out[key] = shapeOf(record[key], seen);
+    }
+  }
   return out;
 }
 
@@ -69,7 +82,7 @@ export interface ApiShape {
   modelContext: Shape;
 }
 
-/** What `injected.ts` registered on window.LanguageModel / window.agent / navigator.modelContext. */
+/** What `injected.ts` registered on window.LanguageModel / window.agent / document.modelContext. */
 export interface InjectedApi {
   languageModel: unknown;
   agent: unknown;
@@ -80,7 +93,7 @@ export interface InjectedApi {
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
  * sandbox with `flags` injected at `flagsElementId`, and return the live
  * objects it registered on window.LanguageModel / window.agent /
- * navigator.modelContext.
+ * document.modelContext.
  */
 export function loadInjectedApi(
   filePath: string,
@@ -90,7 +103,7 @@ export function loadInjectedApi(
   const source = readFileSync(filePath, 'utf-8');
   const { code } = transformSync(source, { loader: 'ts', format: 'iife', target: 'es2022' });
 
-  const doc = {
+  const doc: Record<string, unknown> = {
     getElementById(id: string) {
       return id === flagsElementId ? { textContent: JSON.stringify(flags) } : null;
     },
@@ -111,6 +124,7 @@ export function loadInjectedApi(
     window: win,
     document: doc,
     navigator: nav,
+    location: { origin: 'https://harbor-test.example' },
     crypto: { randomUUID: () => 'test-uuid' },
     CustomEvent: class CustomEvent {
       type: string;
@@ -122,17 +136,22 @@ export function loadInjectedApi(
     },
     localStorage: undefined,
     console,
-    // `LanguageModel extends EventTarget`, evaluated when the class
-    // declaration runs, regardless of whether a test ever touches it.
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent extends
+    // Event`, evaluated when the class declaration runs, regardless of
+    // whether a test ever touches it.
     EventTarget,
+    Event,
     DOMException,
     ReadableStream,
     AbortController,
+    URL,
+    setTimeout,
+    clearTimeout,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });
 
-  return { languageModel: win.LanguageModel, agent: win.agent, modelContext: nav.modelContext };
+  return { languageModel: win.LanguageModel, agent: win.agent, modelContext: doc.modelContext };
 }
 
 /** The shape of what `loadInjectedApi` returns: keys and kinds, not data. */

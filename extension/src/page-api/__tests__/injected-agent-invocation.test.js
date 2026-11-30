@@ -37,7 +37,7 @@ function page() {
     setTimeout, clearTimeout, Map, Set, Date, Math, AbortController,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
-    EventTarget, DOMException,
+    EventTarget, Event, DOMException,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   const requests = (type) => window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type);

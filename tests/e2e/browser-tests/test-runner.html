@@ -302,47 +302,48 @@
         }
       });
       
-      // ---- Page Tools (navigator.modelContext) ----
-      await test('Page Tools', 'navigator.modelContext exists', async () => {
-        assert(typeof navigator.modelContext === 'object', 'navigator.modelContext should be defined');
-        assert(typeof navigator.modelContext.addTool === 'function', 'addTool should be a function');
-        assert(typeof navigator.modelContext.removeTool === 'function', 'removeTool should be a function');
-        assert(Array.isArray(navigator.modelContext.tools), 'tools should be an array');
+      // ---- Page Tools (document.modelContext, the WebMCP draft's surface — HBR-180) ----
+      await test('Page Tools', 'document.modelContext exists, navigator.modelContext does not', async () => {
+        assert(typeof document.modelContext === 'object', 'document.modelContext should be defined');
+        assert(typeof document.modelContext.registerTool === 'function', 'registerTool should be a function');
+        assert(typeof document.modelContext.getTools === 'function', 'getTools should be a function');
+        assert(typeof document.modelContext.executeTool === 'function', 'executeTool should be a function');
+        assert(typeof document.modelContext.waitForToolsUntil === 'function', 'waitForToolsUntil should be a function');
+        assert(navigator.modelContext === undefined, 'navigator.modelContext should be gone');
+        assert(document.modelContext.addTool === undefined, 'addTool should be gone, with no alias');
+        assert(document.modelContext.tools === undefined, 'the tools getter should be gone; use getTools()');
       });
 
-      await test('Page Tools', 'addTool registers a page tool', async () => {
-        navigator.modelContext.addTool({
+      await test('Page Tools', 'registerTool registers a page tool, getTools() lists it', async () => {
+        await document.modelContext.registerTool({
           name: 'test_register',
           description: 'A test tool for registration',
-          handler: () => ({ registered: true }),
+          execute: () => ({ registered: true }),
         });
-        const found = navigator.modelContext.tools.find(t => t.name === 'test_register');
-        assert(found, 'Tool should appear in navigator.modelContext.tools');
+        const found = (await document.modelContext.getTools()).find(t => t.name === 'test_register');
+        assert(found, 'Tool should appear in getTools()');
         assert(found.description === 'A test tool for registration', 'Description should match');
-        navigator.modelContext.removeTool('test_register');
       });
 
-      await test('Page Tools', 'removeTool unregisters a page tool', async () => {
-        navigator.modelContext.addTool({
+      await test('Page Tools', 'aborting the registration signal unregisters the tool', async () => {
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'test_remove',
           description: 'Will be removed',
-          handler: () => null,
-        });
-        const removed = navigator.modelContext.removeTool('test_remove');
-        assert(removed === true, 'removeTool should return true');
-        const found = navigator.modelContext.tools.find(t => t.name === 'test_remove');
-        assert(!found, 'Tool should not appear after removal');
-        // Removing again should return false
-        const removedAgain = navigator.modelContext.removeTool('test_remove');
-        assert(removedAgain === false, 'removeTool on missing tool should return false');
+          execute: () => null,
+        }, { signal: controller.signal });
+        controller.abort();
+        const found = (await document.modelContext.getTools()).find(t => t.name === 'test_remove');
+        assert(!found, 'Tool should not appear after its registration signal aborts');
       });
 
       await test('Page Tools', 'page tool appears in agent.tools.list()', async () => {
-        navigator.modelContext.addTool({
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'list_integration_test',
           description: 'Tests list integration',
-          handler: () => 'hello',
-        });
+          execute: () => 'hello',
+        }, { signal: controller.signal });
         try {
           const tools = await window.agent.tools.list();
           assert(Array.isArray(tools), 'tools.list() should return an array');
@@ -357,16 +358,17 @@
             throw err;
           }
         } finally {
-          navigator.modelContext.removeTool('list_integration_test');
+          controller.abort();
         }
       });
 
       await test('Page Tools', 'agent.tools.call() executes page tool handler', async () => {
-        navigator.modelContext.addTool({
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'call_test',
           description: 'Returns a known value',
-          handler: (args) => ({ answer: 42, received: args }),
-        });
+          execute: (args) => ({ answer: 42, received: args }),
+        }, { signal: controller.signal });
         try {
           const result = await window.agent.tools.call({
             tool: 'page/call_test',
@@ -375,16 +377,17 @@
           assert(result && result.answer === 42, 'Handler should return { answer: 42 }');
           assert(result.received && result.received.input === 'test', 'Args should be passed through');
         } finally {
-          navigator.modelContext.removeTool('call_test');
+          controller.abort();
         }
       });
 
       await test('Page Tools', 'agent.tools.call() page tool error produces ERR_TOOL_FAILED', async () => {
-        navigator.modelContext.addTool({
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'error_test',
           description: 'Always throws',
-          handler: () => { throw new Error('Intentional test error'); },
-        });
+          execute: () => { throw new Error('Intentional test error'); },
+        }, { signal: controller.signal });
         try {
           await window.agent.tools.call({ tool: 'page/error_test', args: {} });
           assert(false, 'Should have thrown');
@@ -392,16 +395,17 @@
           assert(err.code === 'ERR_TOOL_FAILED', 'Error code should be ERR_TOOL_FAILED, got: ' + err.code);
           assert(err.message.includes('Intentional test error'), 'Error message should contain original message');
         } finally {
-          navigator.modelContext.removeTool('error_test');
+          controller.abort();
         }
       });
 
       await test('Page Tools', 'agent.tools.call() supports bare name for page tools', async () => {
-        navigator.modelContext.addTool({
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'bare_name_test',
           description: 'Test bare name resolution',
-          handler: () => ({ bare: true }),
-        });
+          execute: () => ({ bare: true }),
+        }, { signal: controller.signal });
         try {
           const result = await window.agent.tools.call({
             tool: 'bare_name_test',
@@ -409,16 +413,17 @@
           });
           assert(result && result.bare === true, 'Bare name should resolve to page tool');
         } finally {
-          navigator.modelContext.removeTool('bare_name_test');
+          controller.abort();
         }
       });
 
       await test('Page Tools', 'MCP tools still returned alongside page tools', async () => {
-        navigator.modelContext.addTool({
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
           name: 'coexistence_test',
           description: 'Test MCP coexistence',
-          handler: () => null,
-        });
+          execute: () => null,
+        }, { signal: controller.signal });
         try {
           const tools = await window.agent.tools.list();
           assert(Array.isArray(tools), 'tools.list() should return an array');
@@ -435,7 +440,33 @@
             throw err;
           }
         } finally {
-          navigator.modelContext.removeTool('coexistence_test');
+          controller.abort();
+        }
+      });
+
+      await test('Page Tools', 'executeTool runs the page\'s own callback, with no Harbor permission', async () => {
+        const controller = new AbortController();
+        await document.modelContext.registerTool({
+          name: 'execute_tool_test',
+          description: 'Returns the JSON-stringified result',
+          execute: async (input) => ({ echoed: input }),
+        }, { signal: controller.signal });
+        try {
+          const [tool] = (await document.modelContext.getTools()).filter(t => t.name === 'execute_tool_test');
+          assert(tool, 'the registered tool should be in getTools()');
+          const result = await document.modelContext.executeTool(tool, { x: 1 });
+          assert(result === JSON.stringify({ echoed: { x: 1 } }), 'executeTool should resolve to the JSON string of the result');
+          controller.abort();
+          let threw = false;
+          try {
+            await document.modelContext.executeTool(tool, {});
+          } catch (err) {
+            threw = true;
+            assert(err.name === 'NotFoundError', 'executeTool on an unregistered tool should reject with NotFoundError, got: ' + err.name);
+          }
+          assert(threw, 'executeTool should reject once the tool is unregistered');
+        } finally {
+          controller.abort();
         }
       });
 

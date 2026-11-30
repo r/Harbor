@@ -42,7 +42,7 @@ function page(flags) {
     setTimeout, clearTimeout, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
-    EventTarget, DOMException, AbortController,
+    EventTarget, Event, DOMException, AbortController,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   const lastRequestId = (type) =>

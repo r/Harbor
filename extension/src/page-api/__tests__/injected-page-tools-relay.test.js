@@ -2,7 +2,9 @@
  * The page half of page tools, run against the real injected.ts: the page
  * tells the background its tool list (descriptors only) whenever it changes,
  * flushes that list before starting agent work, and runs a tool's handler
- * when the background relays a call, answering on the same channel.
+ * when the background relays a call, answering on the same channel and
+ * firing `toolcancel` on `document.modelContext` if the agent's call is
+ * aborted.
  */
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -29,18 +31,21 @@ function page() {
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
     setTimeout, clearTimeout, Map, Set, Date, Math,
-    // `LanguageModel extends EventTarget`, evaluated when the class
-    // declaration runs, regardless of whether a test ever touches it.
-    EventTarget, DOMException,
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent`/
+    // `ToolActivatedEvent extends Event`, evaluated when the class
+    // declarations run, regardless of whether a test ever touches them.
+    EventTarget, Event, DOMException,
+    URL, location: { origin: 'https://tale.example' },
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', ...data } }));
   const requests = (type) => posted.filter((m) => m.request?.type === type).map((m) => m.request);
   const results = () => posted.filter((m) => m.pageToolResult).map((m) => m.pageToolResult);
-  return { window, navigator, document, mc: navigator.modelContext, posted, deliver, requests, results };
+  return { window, navigator, document, mc: document.modelContext, posted, deliver, requests, results };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const tool = (name, execute = async () => `${name} ran`) => ({ name, description: `${name} tool`, inputSchema: { type: 'object' }, execute });
+const names = async (mc) => (await mc.getTools()).map((t) => t.name);
 
 describe('page_tools.sync', () => {
   it('sends nothing for a page that registers no tools', async () => {
@@ -74,14 +79,11 @@ describe('page_tools.sync', () => {
     expect(syncs.at(-1).payload).toEqual({ tools: [] });
   });
 
-  it('leaves out an addTool tool the agent could not be offered, keeping the rest', async () => {
+  it('rejects a tool whose name the agent could not be offered, instead of silently dropping it', async () => {
     const p = page();
-    p.mc.addTool({ name: 'bad name', handler: () => 1 });
-    p.mc.addTool({ name: 'no_description', handler: () => 1 });
+    await expect(p.mc.registerTool(tool('bad name'))).rejects.toMatchObject({ name: 'InvalidStateError' });
     await tick();
-    const names = p.requests('page_tools.sync').at(-1).payload.tools.map((t) => t.name);
-    expect(names).toEqual(['no_description']);
-    expect(p.requests('page_tools.sync').at(-1).payload.tools[0].description).toBe('no_description');
+    expect(p.requests('page_tools.sync')).toEqual([]);
   });
 
   it('flushes a pending sync before agent.run is sent', async () => {
@@ -111,16 +113,16 @@ describe("a tool's title, outputSchema and annotations", () => {
     ...tool('mark'),
     title: 'Mark a plan',
     outputSchema: { type: 'object', properties: { url: { type: 'string' } } },
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, untrustedContentHint: false, consequentialHint: true },
   });
 
-  it('keeps them on document.modelContext.tools', async () => {
+  it('keeps them on a Tool from getTools()', async () => {
     const p = page();
     await p.mc.registerTool(full());
-    const [listed] = p.mc.tools;
+    const [listed] = await p.mc.getTools();
     expect(listed.title).toBe('Mark a plan');
     expect(listed.outputSchema).toEqual({ type: 'object', properties: { url: { type: 'string' } } });
-    expect(listed.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, openWorldHint: true });
+    expect(listed.annotations).toEqual({ readOnlyHint: false, untrustedContentHint: false, consequentialHint: true });
   });
 
   it('sends them in page_tools.sync', async () => {
@@ -133,7 +135,7 @@ describe("a tool's title, outputSchema and annotations", () => {
       inputSchema: { type: 'object' },
       title: 'Mark a plan',
       outputSchema: { type: 'object', properties: { url: { type: 'string' } } },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, untrustedContentHint: false, consequentialHint: true },
     });
   });
 
@@ -148,17 +150,23 @@ describe("a tool's title, outputSchema and annotations", () => {
     const p = page();
     await p.mc.registerTool({ ...tool('a'), annotations: { trustMe: true } });
     await tick();
-    expect('annotations' in p.mc.tools[0]).toBe(false);
+    const [listed] = await p.mc.getTools();
+    expect(listed.annotations).toBeNull();
     expect('annotations' in p.requests('page_tools.sync').at(-1).payload.tools[0]).toBe(false);
   });
 
-  it('leaves out ones of the wrong type, and still registers the tool', async () => {
+  it('leaves out ones of the wrong type for page_tools.sync, even when registerTool itself kept them', async () => {
     const p = page();
+    // registerTool's own schema check accepts any ECMAScript object,
+    // arrays included (WebIDL's `object` type); the sync to the background
+    // is stricter (mcp/page-tools.ts requires a plain object, not an
+    // array, for outputSchema) and drops what doesn't fit.
     await p.mc.registerTool({ ...tool('odd'), title: 5, outputSchema: [], annotations: 'read-only' });
     await tick();
-    const [listed] = p.mc.tools;
+    const [listed] = await p.mc.getTools();
     expect(listed.name).toBe('odd');
-    expect(['title', 'outputSchema', 'annotations'].filter((k) => k in listed)).toEqual([]);
+    expect(listed.title).toBeUndefined();
+    expect(listed.annotations).toBeNull();
     expect(Object.keys(p.requests('page_tools.sync').at(-1).payload.tools[0]).sort()).toEqual(['description', 'inputSchema', 'name']);
   });
 });
@@ -201,15 +209,18 @@ describe('page_tools.call from the background', () => {
     expect(p.results()).toEqual([{ callId: 'c4', ok: false, error: { message: "The page tool's result can't be sent" } }]);
   });
 
-  it('page_tools.cancel aborts the signal the handler got', async () => {
+  it('page_tools.cancel aborts the signal the handler got, and fires toolcancel on document.modelContext', async () => {
     const p = page();
     let seen;
+    const cancels = [];
+    p.mc.addEventListener('toolcancel', (e) => cancels.push(e.toolName));
     await p.mc.registerTool(tool('slow', (_input, { signal }) => { seen = signal; return new Promise(() => {}); }));
     p.deliver({ pageToolCall: { callId: 'c5', name: 'slow', input: {} } });
     await tick();
     expect(seen.aborted).toBe(false);
     p.deliver({ pageToolCancel: { callId: 'c5' } });
     expect(seen.aborted).toBe(true);
+    expect(cancels).toEqual(['slow']);
   });
 
   it('passes {} when the input is not an object', async () => {
@@ -219,5 +230,15 @@ describe('page_tools.call from the background', () => {
     p.deliver({ pageToolCall: { callId: 'c6', name: 't', input: 'nope' } });
     await tick();
     expect(execute.mock.calls[0][0]).toEqual({});
+  });
+});
+
+describe('document.modelContext.getTools() stays consistent with the sync', () => {
+  it('still has the tool after a sync for an unrelated change', async () => {
+    const p = page();
+    await p.mc.registerTool(tool('go_to'));
+    await p.mc.registerTool(tool('reading_position'));
+    await tick();
+    expect(await names(p.mc)).toEqual(['go_to', 'reading_position']);
   });
 });

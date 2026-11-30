@@ -1,8 +1,8 @@
 /**
  * The background's registry of tools a page registered with
- * document.modelContext / navigator.modelContext. Handlers stay in the
- * page; the registry holds descriptors per tab, tied to the page's port
- * (its document), and relays calls to that port.
+ * document.modelContext.registerTool(). Handlers stay in the page; the
+ * registry holds descriptors per tab, tied to the page's port (its
+ * document), and relays calls to that port.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -75,7 +75,7 @@ describe('syncPageTools validation', () => {
   it('keeps a title, outputSchema and annotations', () => {
     const outputSchema = { type: 'object', properties: { url: { type: 'string' } } };
     syncPageTools({ tabId: TAB, origin: ORIGIN, connection: 1, port: fakePort() }, {
-      tools: [tool('mark', { title: 'Mark a plan', outputSchema, annotations: { readOnlyHint: false, openWorldHint: true } })],
+      tools: [tool('mark', { title: 'Mark a plan', outputSchema, annotations: { readOnlyHint: false, consequentialHint: true } })],
     });
     expect(listPageTools(TAB, ORIGIN)!.tools[0]).toEqual({
       name: 'mark',
@@ -83,18 +83,18 @@ describe('syncPageTools validation', () => {
       inputSchema: { type: 'object' },
       title: 'Mark a plan',
       outputSchema,
-      annotations: { readOnlyHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, consequentialHint: true },
     });
   });
 
-  it('keeps only the MCP annotation hints, and only booleans', () => {
+  it('keeps only the WebMCP annotation hints, and only booleans', () => {
     syncPageTools({ tabId: TAB, origin: ORIGIN, connection: 1, port: fakePort() }, {
       tools: [tool('a', { annotations: {
-        title: 'A', readOnlyHint: true, destructiveHint: 'no', idempotentHint: true, openWorldHint: false, trustMe: true,
+        title: 'A', readOnlyHint: true, untrustedContentHint: 'no', consequentialHint: true, debugging: false, trustMe: true,
       } })],
     });
     expect(listPageTools(TAB, ORIGIN)!.tools[0].annotations).toEqual({
-      title: 'A', readOnlyHint: true, idempotentHint: true, openWorldHint: false,
+      readOnlyHint: true, consequentialHint: true, debugging: false,
     });
   });
 
