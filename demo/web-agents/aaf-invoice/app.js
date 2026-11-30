@@ -12,21 +12,25 @@ let activeSession = null;
 // The backend deliberately supplies only a system prompt. Harbor owns model selection.
 const backend = {
   name: () => 'Harbor',
-  isAvailable: async () => Boolean(window.ai?.createTextSession && window.agent?.requestPermissions),
+  isAvailable: async () => Boolean('LanguageModel' in self && window.agent?.requestPermissions),
   async generate(userPrompt, systemPrompt) {
     let session;
     try {
-      session = await window.ai.createTextSession({ systemPrompt });
+      // LanguageModel.create() shows Harbor's own permission prompt for model:prompt.
+      session = await LanguageModel.create({ initialPrompts: [{ role: 'system', content: systemPrompt }] });
       activeSession = session;
       return await session.prompt(userPrompt);
     } catch (error) {
       // AAF retries malformed plans, but backend/permission errors must stop immediately.
+      if (error?.name === 'NotAllowedError') {
+        throw new Error('Model permission was denied. Allow this origin in Harbor, then send your request again.');
+      }
       throw new Error(`API error: ${error.message}`);
     } finally {
       activeSession = null;
       if (session) {
         try {
-          await session.destroy();
+          session.destroy();
         } catch (error) {
           throw new Error(`API error: Could not close the Harbor session. ${error.message}`);
         }
@@ -110,13 +114,6 @@ async function handleRequest(text) {
     if (!await backend.isAvailable()) {
       throw new Error('Harbor is unavailable. Load the Harbor extension in Firefox, configure a provider, then send your request again.');
     }
-    const permission = await window.agent.requestPermissions({
-      scopes: ['model:prompt'],
-      reason: 'Use your chosen AI to prepare invoice details for your review.',
-    });
-    if (permission.granted !== true) {
-      throw new Error('Model permission was denied. Allow this origin in Harbor, then send your request again.');
-    }
     const manifest = await manifestPromise;
     const catalog = enrichCatalogWithSchema({ actions: new SemanticParser().discoverActions(document.body), url: location.href, timestamp: new Date().toISOString() }, manifest);
     connection.textContent = 'Preparing invoice details…';
@@ -184,10 +181,10 @@ form.addEventListener('submit', event => {
   }
 });
 window.addEventListener('pagehide', () => {
-  if (activeSession) Promise.resolve(activeSession.destroy()).catch(() => {});
+  if (activeSession) { try { activeSession.destroy(); } catch { /* page is going away */ } }
 });
 window.addEventListener('storage', refreshCount);
 refreshCount();
-if (!window.ai?.createTextSession || !window.agent?.requestPermissions) {
+if (!('LanguageModel' in self) || !window.agent?.requestPermissions) {
   connection.textContent = 'Harbor is unavailable. Load the extension and configure a provider to use the assistant.';
 }

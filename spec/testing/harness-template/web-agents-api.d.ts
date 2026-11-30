@@ -1,12 +1,11 @@
 /**
- * TypeScript declarations for the Web Agent API (window.ai and window.agent).
+ * TypeScript declarations for the Web Agent API (LanguageModel and window.agent).
  * Generated from Harbor's spec/testing harness; matches the real API surface.
  */
 
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'
@@ -43,19 +42,53 @@ interface ToolDescriptor {
   serverId?: string;
 }
 
-interface TextSessionOptions {
-  model?: string;
-  temperature?: number;
-  top_p?: number;
-  systemPrompt?: string;
-  provider?: string;
+// The Prompt API's LanguageModel (https://webmachinelearning.github.io/prompt-api/),
+// which replaced window.ai. See the class declaration near the bottom of this file.
+
+type LanguageModelAvailability = 'unavailable' | 'downloadable' | 'downloading' | 'available';
+
+type LanguageModelRole = 'system' | 'user' | 'assistant';
+
+interface LanguageModelMessageContentPart {
+  type: string;
+  value: unknown;
 }
 
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<string>;
-  destroy(): Promise<void>;
+interface LanguageModelMessage {
+  role: LanguageModelRole;
+  content: string | LanguageModelMessageContentPart[];
+  prefix?: boolean;
+}
+
+type LanguageModelPrompt = string | LanguageModelMessage[];
+
+interface LanguageModelExpected {
+  type: string;
+  languages?: string[];
+}
+
+type LanguageModelSamplingMode =
+  | 'most-predictable' | 'predictable' | 'slightly-predictable'
+  | 'balanced'
+  | 'slightly-creative' | 'creative' | 'most-creative';
+
+interface LanguageModelCreateCoreOptions {
+  samplingMode?: LanguageModelSamplingMode;
+  expectedInputs?: LanguageModelExpected[];
+  expectedOutputs?: LanguageModelExpected[];
+  tools?: unknown[];
+}
+
+interface LanguageModelCreateOptions extends LanguageModelCreateCoreOptions {
+  signal?: AbortSignal;
+  monitor?: (monitor: EventTarget) => void;
+  initialPrompts?: LanguageModelMessage[];
+}
+
+interface LanguageModelPromptOptions {
+  responseConstraint?: object;
+  omitResponseConstraintInput?: boolean;
+  signal?: AbortSignal;
 }
 
 interface ApiError {
@@ -241,12 +274,27 @@ interface AgentSession {
 }
 
 declare global {
+  // globalThis.LanguageModel. `new LanguageModel()` throws TypeError; use
+  // the static create().
+  class LanguageModel extends EventTarget {
+    private constructor();
+    static availability(options?: LanguageModelCreateCoreOptions): Promise<LanguageModelAvailability>;
+    static create(options?: LanguageModelCreateOptions): Promise<LanguageModel>;
+    prompt(input: LanguageModelPrompt, options?: LanguageModelPromptOptions): Promise<string>;
+    /** A ReadableStream of string deltas. Cancelling it aborts the model call. */
+    promptStreaming(input: LanguageModelPrompt, options?: LanguageModelPromptOptions): ReadableStream<string>;
+    append(input: LanguageModelPrompt, options?: { signal?: AbortSignal }): Promise<undefined>;
+    measureContextUsage(input: LanguageModelPrompt, options?: LanguageModelPromptOptions): Promise<number>;
+    readonly contextUsage: number;
+    /** Infinity when the backend's context window is unknown. */
+    readonly contextWindow: number;
+    readonly samplingMode: LanguageModelSamplingMode | null;
+    oncontextoverflow: ((this: LanguageModel, ev: Event) => unknown) | null;
+    clone(options?: { signal?: AbortSignal }): Promise<LanguageModel>;
+    destroy(): undefined;
+  }
+
   interface Window {
-    ai: {
-      createTextSession(options?: TextSessionOptions): Promise<TextSession>;
-      canCreateTextSession?(): Promise<'readily' | 'after-download' | 'no'>;
-      providers?: { list(): Promise<unknown[]>; getActive(): Promise<{ provider?: string; model?: string }> };
-    };
     agent: {
       requestPermissions(options: {
         scopes: PermissionScope[];

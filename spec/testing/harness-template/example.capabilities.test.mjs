@@ -11,7 +11,7 @@ describe('agent.requestCapabilities() in the mock', () => {
 
   beforeEach(() => {
     mock = installWebAgentsMock(globalThis);
-    mock.ai.textSessionResponse = 'Hello from a session';
+    mock.languageModel.textSessionResponse = 'Hello from a session';
   });
 
   afterEach(() => {
@@ -76,8 +76,8 @@ describe('policy refusals in the mock', () => {
 
   it('quarantines the site until reset', async () => {
     mock.policy.refuse('ERR_QUARANTINED');
-    const text = await globalThis.ai.createTextSession();
-    await expect(text.prompt('Hi')).rejects.toMatchObject({ code: 'ERR_QUARANTINED' });
+    const text = await globalThis.LanguageModel.create();
+    await expect(text.prompt('Hi')).rejects.toMatchObject({ name: 'NotAllowedError' });
     const events = [];
     for await (const event of globalThis.agent.run({ task: 'Anything' })) events.push(event);
     expect(events).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'ERR_QUARANTINED' }) }]);

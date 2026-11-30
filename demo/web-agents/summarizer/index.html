@@ -306,46 +306,41 @@
       </div>
       
       <p style="color: var(--demo-text-secondary); font-size: var(--demo-text-sm); margin-bottom: var(--demo-space-2);">
-        The Web Agent API supports two coding styles. The <strong style="color: var(--demo-text-primary);">Chrome-compatible</strong> way auto-handles permissions:
+        The simplest way uses the <strong style="color: var(--demo-text-primary);">Prompt API's <code>LanguageModel</code></strong>, which asks for permission itself:
       </p>
-      
-      <pre class="demo-code"><span class="comment">// Chrome-compatible style (auto-permissions)</span>
-<span class="keyword">const</span> session = <span class="keyword">await</span> window.<span class="property">ai</span>.<span class="method">createTextSession</span>();
-<span class="keyword">const</span> summary = <span class="keyword">await</span> session.<span class="method">prompt</span>(document.<span class="property">body</span>.<span class="property">innerText</span>);
 
-<span class="comment">// Or using the Chrome Prompt API style:</span>
-<span class="keyword">const</span> session = <span class="keyword">await</span> window.<span class="property">ai</span>.<span class="property">languageModel</span>.<span class="method">create</span>({
-  <span class="property">systemPrompt</span>: <span class="string">'Summarize clearly and concisely.'</span>
+      <pre class="demo-code"><span class="comment">// LanguageModel (auto-permissions)</span>
+<span class="keyword">const</span> session = <span class="keyword">await</span> LanguageModel.<span class="method">create</span>({
+  <span class="property">initialPrompts</span>: [{ <span class="property">role</span>: <span class="string">'system'</span>, <span class="property">content</span>: <span class="string">'Summarize clearly and concisely.'</span> }]
 });
-<span class="keyword">const</span> summary = <span class="keyword">await</span> session.<span class="method">prompt</span>(text);</pre>
-      
+<span class="keyword">const</span> summary = <span class="keyword">await</span> session.<span class="method">prompt</span>(document.<span class="property">body</span>.<span class="property">innerText</span>);</pre>
+
       <p style="color: var(--demo-text-secondary); font-size: var(--demo-text-sm); margin: var(--demo-space-4) 0 var(--demo-space-2);">
-        Or the <strong style="color: var(--demo-text-primary);">explicit Web Agent API style</strong> with fine-grained control:
+        Or the <strong style="color: var(--demo-text-primary);">explicit Web Agent API style</strong> when you also need another permission, like reading the tab through the extension:
       </p>
-      
+
       <pre class="demo-code"><span class="comment">// Explicit Web Agent API style (full control)</span>
 <span class="keyword">await</span> window.<span class="property">agent</span>.<span class="method">requestPermissions</span>({
-  <span class="property">scopes</span>: [<span class="string">'model:prompt'</span>, <span class="string">'browser:activeTab.read'</span>],
+  <span class="property">scopes</span>: [<span class="string">'browser:activeTab.read'</span>],
   <span class="property">reason</span>: <span class="string">'Summarize the current page'</span>
 });
 
 <span class="comment">// Read page content via extension API</span>
 <span class="keyword">const</span> tab = <span class="keyword">await</span> window.<span class="property">agent</span>.<span class="property">browser</span>.<span class="property">activeTab</span>.<span class="method">readability</span>();
 
-<span class="comment">// Create AI session with custom options</span>
-<span class="keyword">const</span> session = <span class="keyword">await</span> window.<span class="property">ai</span>.<span class="method">createTextSession</span>({
-  <span class="property">systemPrompt</span>: <span class="string">'Summarize clearly and concisely.'</span>,
-  <span class="property">temperature</span>: <span class="number">0.7</span>
+<span class="comment">// Create the session; LanguageModel asks for its own 'model:prompt' consent</span>
+<span class="keyword">const</span> session = <span class="keyword">await</span> LanguageModel.<span class="method">create</span>({
+  <span class="property">initialPrompts</span>: [{ <span class="property">role</span>: <span class="string">'system'</span>, <span class="property">content</span>: <span class="string">'Summarize clearly and concisely.'</span> }]
 });
 
 <span class="keyword">const</span> summary = <span class="keyword">await</span> session.<span class="method">prompt</span>(tab.<span class="property">text</span>);</pre>
 
       <p style="color: var(--demo-text-muted); font-size: var(--demo-text-sm); margin-top: var(--demo-space-4);">
-        <strong style="color: var(--demo-text-secondary);">Tip:</strong> The Chrome-compatible style is simpler — permissions are auto-requested when needed. Use the explicit style when you need more control over permissions, want to specify a custom reason, or need access to browser APIs like <code>activeTab.read</code>.
+        <strong style="color: var(--demo-text-secondary);">Tip:</strong> <code>LanguageModel.create()</code> shows its own permission prompt for <code>model:prompt</code>, so you only need <code>requestPermissions()</code> for scopes it doesn't cover, like <code>browser:activeTab.read</code>.
       </p>
 
       <a href="chrome-compat.html" class="link-other">
-        <span>See the Chrome API version →</span>
+        <span>See the download-aware version →</span>
       </a>
     </div>
 
@@ -378,7 +373,7 @@
     const bookmarkletCode = `
 (async function() {
   // Check Web Agent API availability
-  if (!window.agent || !window.ai) {
+  if (!window.agent || !('LanguageModel' in self)) {
     alert('Web Agent API not detected on this page.\\n\\nMake sure:\\n1. Harbor is installed\\n2. Refresh this page');
     return;
   }
@@ -536,37 +531,28 @@
   const contentEl = document.getElementById('demo-summary-content');
   
   try {
-    // Request permission
-    const perms = await window.agent.requestPermissions({
-      scopes: ['model:prompt'],
-      reason: 'Summarize this page'
-    });
-    
-    if (!perms.granted && perms.scopes['model:prompt'] !== 'granted-always' && perms.scopes['model:prompt'] !== 'granted-once') {
-      throw new Error('Permission denied');
-    }
-    
     // Get page text
     const text = document.body.innerText.slice(0, 15000);
-    
+
     if (text.length < 100) {
       throw new Error('Not enough text content on this page');
     }
-    
-    // Create session and summarize
-    const session = await window.ai.createTextSession({
-      systemPrompt: 'You are a helpful assistant that summarizes web pages. Provide a clear, concise summary in 2-3 paragraphs. Focus on the main points and key information.'
+
+    // Create session and summarize. LanguageModel.create() shows its own
+    // permission prompt for model:prompt.
+    const session = await LanguageModel.create({
+      initialPrompts: [{ role: 'system', content: 'You are a helpful assistant that summarizes web pages. Provide a clear, concise summary in 2-3 paragraphs. Focus on the main points and key information.' }]
     });
-    
+
     const summary = await session.prompt('Please summarize this page content:\\n\\n' + text);
-    
+
     // Display summary
     const paragraphs = summary.split(/\\n\\n+/).filter(p => p.trim());
     contentEl.innerHTML = paragraphs.map(p => '<p>' + p.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('');
-    
+
     // Cleanup
-    await session.destroy();
-    
+    session.destroy();
+
   } catch (err) {
     contentEl.innerHTML = '<div class="demo-error">Error: ' + (err.message || 'Failed to summarize') + '</div>';
   }

@@ -1,6 +1,6 @@
 # Web Agent API Examples
 
-Working examples demonstrating the Web Agent API (`window.ai` and `window.agent`).
+Working examples demonstrating the Web Agent API (`LanguageModel` and `window.agent`).
 
 ## Examples
 
@@ -8,7 +8,6 @@ Working examples demonstrating the Web Agent API (`window.ai` and `window.agent`
 |---------|-------------|------------------|
 | [basic-chat.html](./basic-chat.html) | Simple chat interface with streaming | `model:prompt` |
 | [agent-with-tools.html](./agent-with-tools.html) | Agent task runner with MCP tools | `model:tools`, `mcp:tools.list`, `mcp:tools.call` |
-| [provider-selection.html](./provider-selection.html) | Choose between AI providers | `model:prompt`, `model:list` |
 | [page-analyzer.html](./page-analyzer.html) | Analyze current tab content | `model:prompt`, `browser:activeTab.read` |
 
 ## Running the Examples
@@ -33,7 +32,7 @@ These examples are designed to be copy-paste friendly. Key patterns:
 ### Check for Web Agent API Availability
 
 ```javascript
-if (typeof window.agent === 'undefined') {
+if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
   console.log('Web Agent API not available');
   return;
 }
@@ -41,9 +40,11 @@ if (typeof window.agent === 'undefined') {
 
 ### Request Permissions
 
+`LanguageModel.create()` shows its own permission prompt for `model:prompt`. Use `requestPermissions()` for scopes it doesn't cover, such as reading the active tab:
+
 ```javascript
 const result = await window.agent.requestPermissions({
-  scopes: ['model:prompt'],
+  scopes: ['browser:activeTab.read'],
   reason: 'Explain why you need this'
 });
 
@@ -56,14 +57,14 @@ if (!result.granted) {
 ### Create a Session
 
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }]
 });
 
 // Non-streaming
 const response = await session.prompt('Hello');
 
-// Streaming — yields plain string chunks (Chrome Prompt API compatible).
+// Streaming — a ReadableStream yielding plain string deltas (Prompt API compatible).
 for await (const chunk of session.promptStreaming('Hello')) {
   process.stdout.write(chunk);
 }

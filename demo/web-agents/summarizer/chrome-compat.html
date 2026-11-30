@@ -235,9 +235,9 @@
   <div class="page-container">
     <header class="demo-header">
       <h1 class="demo-title">Page Summarizer</h1>
-      <p class="demo-subtitle">Chrome API Compatible Version</p>
+      <p class="demo-subtitle">Prompt API (LanguageModel) Version</p>
       <div class="demo-badge demo-badge-info" style="margin-top: var(--demo-space-3);">
-        <span>Uses window.ai.languageModel</span>
+        <span>Uses LanguageModel</span>
       </div>
     </header>
 
@@ -260,7 +260,7 @@
           <span>Requires Web Agent API</span>
         </div>
         <div class="requirement">
-          <span>Chrome API compatible</span>
+          <span>Prompt API compatible</span>
         </div>
       </div>
 
@@ -284,12 +284,12 @@
       </div>
       
       <p style="color: var(--demo-text-secondary); font-size: var(--demo-text-sm); margin-bottom: var(--demo-space-2);">
-        This version uses the <strong style="color: var(--demo-text-primary);">Chrome Prompt API</strong> style. The entire logic is just 4 lines:
+        This version uses the <strong style="color: var(--demo-text-primary);">Prompt API's <code>LanguageModel</code></strong> directly. The entire logic is just a few lines:
       </p>
-      
-      <pre class="demo-code"><span class="comment">// Create session using Chrome's languageModel API</span>
-<span class="keyword">const</span> session = <span class="keyword">await</span> window.<span class="property">ai</span>.<span class="property">languageModel</span>.<span class="method">create</span>({
-  <span class="property">systemPrompt</span>: <span class="string">'Summarize clearly in 2-3 paragraphs.'</span>
+
+      <pre class="demo-code"><span class="comment">// Create session using LanguageModel</span>
+<span class="keyword">const</span> session = <span class="keyword">await</span> LanguageModel.<span class="method">create</span>({
+  <span class="property">initialPrompts</span>: [{ <span class="property">role</span>: <span class="string">'system'</span>, <span class="property">content</span>: <span class="string">'Summarize clearly in 2-3 paragraphs.'</span> }]
 });
 
 <span class="comment">// Prompt with page content</span>
@@ -298,7 +298,7 @@
 <span class="comment">// That's it! Permissions are auto-requested.</span></pre>
 
       <p style="color: var(--demo-text-muted); font-size: var(--demo-text-sm); margin-top: var(--demo-space-4);">
-        <strong style="color: var(--demo-text-secondary);">No explicit permission request needed!</strong> Web Agent API implementations automatically show the permission dialog when <code>languageModel.create()</code> is called.
+        <strong style="color: var(--demo-text-secondary);">No explicit permission request needed!</strong> Harbor automatically shows the permission dialog when <code>LanguageModel.create()</code> is called.
       </p>
     </div>
 
@@ -308,17 +308,17 @@
       </div>
       
       <p style="color: var(--demo-text-secondary); font-size: var(--demo-text-sm); margin-bottom: var(--demo-space-4);">
-        The Web Agent API supports both Chrome's API and its own extended API:
+        <code>LanguageModel</code> is the whole surface for text generation; the Web Agent API layers an explicit <code>window.agent</code> style on top for everything else:
       </p>
-      
+
       <div class="comparison">
         <div class="comparison-row">
           <div class="comparison-label">Check availability</div>
-          <div class="comparison-value"><code>await ai.languageModel.capabilities()</code></div>
+          <div class="comparison-value"><code>await LanguageModel.availability()</code></div>
         </div>
         <div class="comparison-row">
           <div class="comparison-label">Create session</div>
-          <div class="comparison-value"><code>await ai.languageModel.create(options)</code></div>
+          <div class="comparison-value"><code>await LanguageModel.create(options)</code></div>
         </div>
         <div class="comparison-row">
           <div class="comparison-label">Prompt</div>
@@ -326,7 +326,7 @@
         </div>
         <div class="comparison-row">
           <div class="comparison-label">Stream</div>
-          <div class="comparison-value"><code>session.promptStreaming(text)</code></div>
+          <div class="comparison-value"><code>for await (const chunk of session.promptStreaming(text))</code></div>
         </div>
         <div class="comparison-row">
           <div class="comparison-label">Clone session</div>
@@ -334,7 +334,7 @@
         </div>
         <div class="comparison-row">
           <div class="comparison-label">Destroy</div>
-          <div class="comparison-value"><code>await session.destroy()</code></div>
+          <div class="comparison-value"><code>session.destroy()</code></div>
         </div>
       </div>
 
@@ -350,13 +350,13 @@
       
       <ul class="why-list">
         <li>
-          <strong>Familiar API</strong> — If you've used Chrome's Prompt API, you already know this
+          <strong>Familiar API</strong> — This is the same <code>LanguageModel</code> the Prompt API draft and Chrome's built-in AI define, so code written against it travels
         </li>
         <li>
           <strong>Simpler code</strong> — No explicit permission requests needed
         </li>
         <li>
-          <strong>Future-proof</strong> — When Chrome ships native AI, minimal code changes needed
+          <strong>Future-proof</strong> — If a browser ships a native <code>LanguageModel</code>, Harbor leaves it alone and this code keeps working unchanged
         </li>
         <li>
           <strong>Still shows permissions</strong> — Users still see and approve the permission dialog
@@ -375,7 +375,7 @@
     const bookmarkletCode = `
 (async function() {
   // Check Web Agent API availability
-  if (!window.ai || !window.ai.languageModel) {
+  if (!window.agent || !('LanguageModel' in self)) {
     alert('Web Agent API not detected on this page.\\n\\nMake sure:\\n1. Harbor is installed\\n2. Refresh this page');
     return;
   }
@@ -511,7 +511,7 @@
     <div class="demo-header">
       <span class="demo-title">
         Summary
-        <span class="demo-badge">Chrome API</span>
+        <span class="demo-badge">LanguageModel</span>
       </span>
       <button class="demo-close" aria-label="Close summary" onclick="this.closest('#demo-summary-overlay').remove()">×</button>
     </div>
@@ -535,33 +535,33 @@
   
   try {
     // Check if model is available
-    const caps = await window.ai.languageModel.capabilities();
-    if (caps.available === 'no') {
+    const availability = await LanguageModel.availability();
+    if (availability === 'unavailable') {
       throw new Error('AI model not available');
     }
-    
+
     // Get page text
     const text = document.body.innerText.slice(0, 15000);
-    
+
     if (text.length < 100) {
       throw new Error('Not enough text content on this page');
     }
-    
-    // Create session using Chrome API style - permissions auto-requested!
-    const session = await window.ai.languageModel.create({
-      systemPrompt: 'You are a helpful assistant that summarizes web pages. Provide a clear, concise summary in 2-3 paragraphs. Focus on the main points and key information.'
+
+    // Create session using LanguageModel - permissions auto-requested!
+    const session = await LanguageModel.create({
+      initialPrompts: [{ role: 'system', content: 'You are a helpful assistant that summarizes web pages. Provide a clear, concise summary in 2-3 paragraphs. Focus on the main points and key information.' }]
     });
-    
+
     // Prompt the model
     const summary = await session.prompt('Please summarize this page content:\\n\\n' + text);
-    
+
     // Display summary
     const paragraphs = summary.split(/\\n\\n+/).filter(p => p.trim());
     contentEl.innerHTML = paragraphs.map(p => '<p>' + p.replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>').join('');
-    
+
     // Cleanup
-    await session.destroy();
-    
+    session.destroy();
+
   } catch (err) {
     contentEl.innerHTML = '<div class="demo-error">Error: ' + (err.message || 'Failed to summarize') + '</div>';
   }

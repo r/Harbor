@@ -1,6 +1,6 @@
 # Web Agent API Demos
 
-Example code showing how web pages can use the **Web Agent API** (`window.ai` and `window.agent`) to interact with AI models and MCP tools.
+Example code showing how web pages can use the **Web Agent API** (`LanguageModel` and `window.agent`) to interact with AI models and MCP tools.
 
 These demos require **Harbor**, an implementation of the Web Agent API.
 
@@ -51,7 +51,7 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 ## Features Demonstrated
 
 - **Permission Request Flow**: Shows how to request and handle permissions
-- **Text Generation**: Basic prompt → response using `window.ai`
+- **Text Generation**: Basic prompt → response using `LanguageModel`
 - **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()`
 - **Tool Listing**: View available MCP tools
 - **Streaming Responses**: Both research demos use the configured model through `promptStreaming()`, accumulating its text chunks. Their shared `shared/research.js` helper limits context to three 1,500-character source excerpts, allows two minutes for the stream, and closes the session on success, error or timeout. A failed model request shows an error, never a simulated article.
@@ -89,7 +89,7 @@ See [`web-agents/bring-your-chatbot/README.md`](web-agents/bring-your-chatbot/RE
 ### Basic Text Session
 
 ```javascript
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const response = await session.prompt('Hello!');
 console.log(response);
 ```
@@ -112,10 +112,10 @@ for await (const event of window.agent.run({
 
 ### Streaming Text
 
-`session.promptStreaming()` yields **plain string chunks** (Chrome Prompt API compatible):
+`session.promptStreaming()` returns a `ReadableStream` of plain string deltas (Prompt API compatible):
 
 ```javascript
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 for await (const chunk of session.promptStreaming('Tell me a story')) {
   process.stdout.write(chunk);
 }

@@ -1,6 +1,6 @@
 # Harbor Test Harness for Third-Party Apps
 
-This directory contains a **test harness** that you can **generate into your project** so you can test your app that uses the Web Agent API (`window.ai` and `window.agent`).
+This directory contains a **test harness** that you can **generate into your project** so you can test your app that uses the Web Agent API (`LanguageModel` and `window.agent`).
 
 ## Quick start: generate the harness
 
@@ -12,7 +12,7 @@ node scripts/generate-test-harness.mjs /path/to/your/project
 
 By default this creates a `harbor-test/` folder in the target project with:
 
-- **Mock** – `window.ai` / `window.agent` test doubles for unit tests (no browser needed)
+- **Mock** – `LanguageModel` / `window.agent` test doubles for unit tests (no browser needed)
 - **Playwright** – Example config and fixtures for E2E tests with the Harbor extension
 - **Types** – Optional TypeScript declarations for the Web Agent API
 - **README** – How to run unit and E2E tests and where to point the extension path
@@ -30,7 +30,7 @@ You can then import the mock in your tests (e.g. `import { installWebAgentsMock 
 | Path in template | Purpose |
 |------------------|--------|
 | `harness-template/README.md` | Instructions for the generated folder |
-| `harness-template/mock.js` | Installable mock for `window.ai` / `window.agent`, including the multi-agent API (`agent.agents`) |
+| `harness-template/mock.js` | Installable mock for `LanguageModel` / `window.agent`, including the multi-agent API (`agent.agents`) |
 | `harness-template/example.test.mjs`, `example.multi-agent.test.mjs` | Example unit tests against the mock; the second one registers, discovers, invokes and messages agents |
 | `harness-template/playwright.harbor.config.example.ts` | Example Playwright config (Chrome + the Harbor extension) |
 | `harness-template/fixtures/harbor.ts` | Optional fixture: page with the Harbor extension path |
