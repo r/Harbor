@@ -175,7 +175,7 @@ This is the table that goes on the website and in decks. Numbers/labels are May 
 | Page calls a model | **Chrome Prompt API** (`window.LanguageModel`) — Chrome 138+ | We implement `LanguageModel` itself, not a lookalike; same code runs on either. |
 | Cross-origin tools | **MCP** | We host MCP servers (WASM/JS in-browser; native via the Rust bridge); developers pick any servers they want. |
 | Agent reaches a company | **Remote MCP**, **A2A**, **Personal Agent Protocol**, **UCP**, **Web Bot Auth** | Complementary. Harbor doesn't implement them; they're how the person's agent reaches companies directly. |
-| Page talks to the person's agent, with permissions | **No standard yet** | This is the gap. Our `LanguageModel` / `window.agent` proposal is what we'd put on the standards track. |
+| Page talks to the person's agent, with permissions | **No standard yet** | This is the gap. Our `window.agent` proposal is what we'd put on the standards track; for calling a model we use the Prompt API as it stands. |
 
 ---
 
