@@ -35,7 +35,9 @@
     "test:language-model": "node test-language-model.mjs",
     "test:language-model:keep-open": "node test-language-model.mjs --keep-open",
     "test:all": "npm run test:bridge && npm run test:harbor && npm run test:wasm && npm run test:mcp && npm run test:browser",
-    "test:markdown": "node test-chat-markdown-sanitize.mjs"
+    "test:markdown": "node test-chat-markdown-sanitize.mjs",
+    "test:wpt-webmcp": "node wpt-webmcp/run.mjs",
+    "test:wpt-webmcp:keep-open": "node wpt-webmcp/run.mjs --keep-open"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
