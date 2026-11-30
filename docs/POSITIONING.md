@@ -154,7 +154,7 @@ This is the part of the landscape Harbor participates in. Describe each draft as
 
 - **What it is:** a JavaScript interface (`LanguageModel.create()`, `availability()`, `prompt()`, `promptStreaming()`) for prompting "a browser-provided language model". Draft Community Group Report, W3C Web Machine Learning Community Group, 9 November 2026. It isn't on the W3C Standards Track.
 - **It doesn't pick a model.** The spec abstracts away templating and tokenization and leaves the model to the implementation. **Don't say the Prompt API "standardizes one model" or "is a Gemini API".** That confuses Chrome's implementation with the spec.
-- **Chrome** implements it with Gemini Nano, on the web from Chrome 148 and in extensions from Chrome 138. **Edge** has said it would ship the API with a different model. In May 2026, it said it would turn the API off while interoperability questions were open.
+- **Chrome** implements it with Gemini Nano, on the web from Chrome 148 and in extensions from Chrome 138. **Edge** didn't turn the API on with Chrome 148. In May 2026, citing interoperability concerns, it said it would keep the API behind a flag. Since November 2026 it has offered the Prompt API to live sites through an origin trial, on its own model, Aion Instruct (2.3B parameters). That model replaced Phi-4-mini, and Microsoft has released its weights. Two engines now run the same API on different models, which makes Edge a natural partner on interoperability evidence.
 - **Google's polyfill** (Thomas Steiner and the Chrome team, open source) implements the spec on cloud backends (Gemini API, OpenAI) and locally (Transformers.js). In the polyfill, the website developer configures the backend. Harbor's difference is that the person picks it.
 - **Chromium is working on interoperability in the open.** In the Intent to Ship thread (May 2026), the Blink API owners asked the Chrome team for four things:
   - an open, high-quality evaluation suite under open governance, with results tracked publicly
@@ -399,6 +399,8 @@ This applies to everything a person sees: the sidebar, the permission prompts, t
 
 - Chrome Prompt API: https://developer.chrome.com/docs/ai/prompt-api
 - Prompt API polyfill (May 2026): https://developer.chrome.com/docs/ai/prompt-api-polyfill
+- Edge Prompt API docs (updated 23 Nov 2026): https://learn.microsoft.com/en-us/microsoft-edge/web-platform/prompt-api
+- Edge, "Introducing Aion Instruct and Prompt API in Microsoft Edge" (19 Nov 2026): https://blogs.windows.com/msedgedev/2026/11/19/hybrid-intelligence-on-the-web-introducing-aion-instruct-and-prompt-api-in-microsoft-edge/
 - ChatGPT site tools (WebMCP): https://learn.chatgpt.com/docs/webmcp
 
 **Interoperability discussion and positions**
