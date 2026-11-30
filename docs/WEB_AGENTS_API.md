@@ -549,7 +549,7 @@ registration.abort();
 | Field | Required | Notes |
 |-------|----------|-------|
 | `name` | yes | 1–128 ASCII letters, digits, `_`, `-` or `.` |
-| `description` | yes | Must not be empty |
+| `description` | yes | Must not be empty or only whitespace |
 | `title` | no | A human-readable name, passed to the agent as MCP's `title` |
 | `inputSchema` | no | JSON Schema for the input |
 | `outputSchema` | no | JSON Schema for the result. Passed to the agent only when its `type` is `"object"`, as MCP requires; return a matching object |
@@ -560,7 +560,7 @@ A `title`, `outputSchema` or `annotations` of the wrong type is left out; the to
 
 The promise rejects with:
 
-- `InvalidStateError` for a duplicate name, an invalid name or an empty description.
+- `InvalidStateError` for a duplicate name, an invalid name, or a description that is empty or only whitespace.
 - `TypeError` when `execute` is missing, or when `inputSchema`/`outputSchema` is present but not an object.
 - the signal's abort reason when `options.signal` is already aborted.
 - `SecurityError` for an `options.exposedTo` entry that isn't a valid URL, or whose origin isn't potentially trustworthy. A valid, trustworthy entry is accepted and has no effect: Harbor's polyfill runs in the top frame only, so there's no other frame to expose a tool to.
