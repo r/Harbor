@@ -1,7 +1,7 @@
 /**
  * Harbor's own record of each turn on the person's own agent.
  *
- * When a site prompts the person's own agent (`window.ai`, `agent.sessions`
+ * When a site prompts the person's own agent (`LanguageModel`, `agent.sessions`
  * or `agent.run` on the ACP backend), the agent can use its own tools during
  * the turn. The page decides what, if anything, to show of that, and a page
  * that leaves or cancels mid-turn shows nothing. So Harbor records every
@@ -24,7 +24,7 @@
 
 import type { CancelReason } from './acp-connection';
 
-export type AgentTurnApi = 'window.ai' | 'agent.sessions' | 'agent.run';
+export type AgentTurnApi = 'languageModel' | 'agent.sessions' | 'agent.run';
 export type AgentTurnOutcome = 'answered' | 'failed' | 'cancelled' | 'timed-out';
 
 export interface AgentTurnToolCall {

@@ -2,10 +2,10 @@
  * Harbor Page API - text sessions on the ACP agent backend
  *
  * When `harbor_agent_backend` names an ACP agent (agent-backend-selection.ts),
- * a `window.ai` text session (`ai.createTextSession` / `ai.languageModel.create`)
- * or an `agent.sessions` session with model access runs on that agent
- * instead of Harbor's own `llm.chat`. See
- * docs/ACP_BACKEND_DESIGN.md section 2's `window.ai` bullets.
+ * a `LanguageModel` session (`languageModel.create`) or an `agent.sessions`
+ * session with model access runs on that agent instead of Harbor's own
+ * `llm.chat`. See docs/ACP_BACKEND_DESIGN.md section 2's `window.ai`
+ * bullets (written for the API's previous name).
  *
  * One ACP session per text session, opened once at `createTextSession` and
  * kept until `destroy()`, a tab closing, its port disconnecting (navigation
@@ -508,7 +508,7 @@ export async function createAcpTextSession(
   systemPrompt: string | undefined,
   signal?: AbortSignal,
   labelFlow?: LabelFlow,
-  turnApi: AgentTurnApi = 'window.ai',
+  turnApi: AgentTurnApi = 'languageModel',
 ): Promise<void> {
   registerPendingOpen(sessionId, tabId);
   // `cancelPendingOpensForTab` (the tab closing, or its port disconnecting

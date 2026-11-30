@@ -1,5 +1,5 @@
 {
-  "ai": "undefined",
+  "languageModel": "undefined",
   "agent": {
     "agents": {
       "broadcast": "function",

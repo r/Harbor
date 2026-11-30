@@ -20,7 +20,7 @@ type Surfaces = Record<string, boolean | Record<string, boolean>>;
 
 /** A surface's path in `capabilities().surfaces`, and a message it sends. */
 const SURFACE_MESSAGES: Array<[path: string, message: string]> = [
-  ['ai', 'ai.languageModel.create'],
+  ['languageModel', 'languageModel.create'],
   ['tools', 'agent.tools.call'],
   ['run', 'agent.run'],
   ['browser.activeTab', 'agent.browser.activeTab.click'],

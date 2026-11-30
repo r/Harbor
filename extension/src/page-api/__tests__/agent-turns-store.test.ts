@@ -71,7 +71,7 @@ describe('the toolbar badge', () => {
 
 describe('a tool call reported twice', () => {
   it('is recorded once, and a later title fills in a missing one', async () => {
-    const r = turns.startAgentTurn({ origin: 'https://a.test', api: 'window.ai', agentId: 'agent', prompt: 'p' });
+    const r = turns.startAgentTurn({ origin: 'https://a.test', api: 'languageModel', agentId: 'agent', prompt: 'p' });
     r.toolCall('c1', '', 'edit');
     r.toolCall('c1', 'Edit notes.md', null);
     r.toolCall('c1', 'Something else', null);

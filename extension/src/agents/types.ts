@@ -28,7 +28,6 @@ export type PermissionScope =
   // Extension 1: Core AI & MCP
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'

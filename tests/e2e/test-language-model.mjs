@@ -1,0 +1,269 @@
+// HBR-179: globalThis.LanguageModel (the Prompt API), replacing window.ai.
+//
+// Drives the real extension in a fresh Firefox profile, the same RDP
+// evaluate-and-poll pattern test-agent-answer-provenance.mjs uses, clicking
+// Harbor's real permission prompt for model:prompt. Needs the native bridge
+// running and a model configured (or an agent selected) — unlike that
+// file's multi-agent test, LanguageModel.create() itself calls
+// system.getCapabilities and fails NotSupportedError without one.
+//
+// Requires: the Firefox extension built (npm run build from extension/),
+// the native bridge registered, and a model Harbor can reach.
+//
+// Usage:
+//   node test-language-model.mjs [--keep-open]
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import { launchFirefox } from '../../scripts/firefox-runner.mjs';
+
+const require = createRequire(import.meta.url);
+const webExt = path.dirname(require.resolve('web-ext'));
+const load = name => import(pathToFileURL(path.join(webExt, 'lib', name)).href);
+const [{ createExtensionRunner }, firefoxApp, { connectWithMaxRetries }, { default: getManifest }] = await Promise.all([
+  load('extension-runners/index.js'), load('firefox/index.js'), load('firefox/remote.js'), load('util/manifest.js'),
+]);
+
+const keepOpen = process.argv.includes('--keep-open');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const PAGE = '<!doctype html><title>LanguageModel e2e</title><pre id="log"></pre>';
+async function serve() {
+  const server = http.createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html');
+    response.end(PAGE);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  return server;
+}
+const pageServer = await serve();
+const ORIGIN = `http://127.0.0.1:${pageServer.address().port}`;
+
+let session;
+let remote;
+const controller = new AbortController();
+const deadline = setTimeout(() => controller.abort(new Error('LanguageModel e2e test timed out')), 120_000);
+
+try {
+  session = await launchFirefox({ startUrl: `${ORIGIN}/`, signal: controller.signal }, {
+    createRunner: createExtensionRunner, firefoxApp, getManifest,
+    firefoxClient: async options => remote = await connectWithMaxRetries(options),
+  });
+
+  const handleMessage = remote.client._handleMessage.bind(remote.client);
+  const pageErrors = [];
+  remote.client._handleMessage = packet => {
+    if (['evaluationResult', 'pageError', 'consoleAPICall'].includes(packet.type)) {
+      if (packet.type === 'pageError') pageErrors.push(packet);
+      remote.client.emit('lm-event', packet);
+    } else handleMessage(packet);
+  };
+
+  async function evaluate(actor, text, timeoutMs = 20_000) {
+    controller.signal.throwIfAborted();
+    let listener;
+    let timer;
+    const result = new Promise((resolve, reject) => {
+      listener = packet => {
+        if (packet.type !== 'evaluationResult' || packet.from !== actor) return;
+        packet.hasException ? reject(new Error(packet.exceptionMessage || 'Page evaluation failed')) : resolve(packet.result);
+      };
+      remote.client.on('lm-event', listener);
+      timer = setTimeout(() => reject(new Error('Page evaluation timed out: ' + text.slice(0, 80))), timeoutMs);
+    });
+    try {
+      await remote.client.request({ to: actor, type: 'evaluateJSAsync', text, disableBreaks: true });
+      return await result;
+    } finally {
+      clearTimeout(timer);
+      remote.client.removeListener('lm-event', listener);
+    }
+  }
+
+  const target = async actor => (await remote.client.request({ to: actor, type: 'getTarget' })).frame;
+
+  async function findTab(prefix, timeoutMs = 10_000) {
+    const expires = Date.now() + timeoutMs;
+    let lastSeen = [];
+    while (Date.now() < expires) {
+      const { tabs } = await remote.client.request('listTabs');
+      lastSeen = tabs.map(t => t.url);
+      const tab = tabs.find(t => t.url.startsWith(prefix));
+      if (tab) return tab;
+      await sleep(200);
+    }
+    throw new Error(`Tab ${prefix} not found among: ${lastSeen.join(', ')}`);
+  }
+
+  async function pageEval(prefix) {
+    const frame = await target((await findTab(prefix)).actor);
+    return text => evaluate(frame.consoleActor, text);
+  }
+
+  async function grantPrompt(timeoutMs = 15_000) {
+    const expires = Date.now() + timeoutMs;
+    while (Date.now() < expires) {
+      const { tabs } = await remote.client.request('listTabs');
+      const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
+      if (popup) {
+        const prompt = await target(popup.actor);
+        // Click on a timer: the prompt window closes on click, and an
+        // evaluation still running in it would never answer.
+        await evaluate(prompt.consoleActor,
+          '(() => { const b = document.querySelector("#btn-grant"); if (!b) return false; setTimeout(() => b.click(), 0); return true; })()',
+          5_000).catch(() => false);
+        await sleep(500);
+        return true;
+      }
+      await sleep(150);
+    }
+    return false;
+  }
+
+  // Waits for a window.__e2e value the page sets when its async work ends,
+  // granting any Harbor prompt that opens meanwhile.
+  async function settle(value, timeoutMs = 30_000) {
+    const expires = Date.now() + timeoutMs;
+    while (Date.now() < expires) {
+      const raw = await value('JSON.stringify(window.__e2e ?? null)');
+      const state = JSON.parse(raw);
+      if (state?.done) return state;
+      await grantPrompt(500);
+    }
+    throw new Error('Page work did not finish; last state: ' + (await value('JSON.stringify(window.__e2e ?? null)')));
+  }
+
+  const page = await pageEval(ORIGIN);
+
+  // --- availability() should answer without ever opening a prompt.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const availability = await LanguageModel.availability();
+        window.__e2e = { done: true, availability };
+      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+    })();
+    true
+  `);
+  const availState = await settle(page, 5_000);
+  assert.equal(availState.error, undefined, 'availability() failed: ' + availState.error);
+  if (availState.availability !== 'available') {
+    throw new Error(
+      `LanguageModel.availability() reported '${availState.availability}', not 'available' — ` +
+      'this test needs the native bridge running with a model configured (or an agent selected). Skipping the rest.',
+    );
+  }
+  console.log("PASS: LanguageModel.availability() reports 'available'.");
+
+  // --- create(): the real consent prompt for model:prompt, granted.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const session = await LanguageModel.create({
+          initialPrompts: [{ role: 'system', content: 'Reply with exactly one word.' }],
+        });
+        window.__session = session;
+        window.__e2e = { done: true, samplingMode: session.samplingMode, contextWindow: session.contextWindow };
+      } catch (e) { window.__e2e = { done: true, error: e.message, name: e.name }; }
+    })();
+    true
+  `);
+  const createState = await settle(page);
+  assert.equal(createState.error, undefined, 'LanguageModel.create() failed: ' + createState.error);
+  console.log('PASS: LanguageModel.create() resolved, with the consent prompt granted.');
+
+  // --- prompt(): a plain string answer.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const text = await window.__session.prompt('Say hello.');
+        window.__e2e = { done: true, type: typeof text, length: text.length };
+      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+    })();
+    true
+  `);
+  const promptState = await settle(page);
+  assert.equal(promptState.error, undefined, 'prompt() failed: ' + promptState.error);
+  assert.equal(promptState.type, 'string', 'prompt() must resolve to a string');
+  assert.ok(promptState.length > 0, 'prompt() must return a non-empty reply');
+  console.log('PASS: session.prompt() returns a string reply.');
+
+  // --- promptStreaming(): a ReadableStream of deltas.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const stream = window.__session.promptStreaming('Count to five.');
+        let chunks = 0;
+        let text = '';
+        for await (const delta of stream) { chunks++; text += delta; }
+        window.__e2e = { done: true, chunks, length: text.length };
+      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+    })();
+    true
+  `);
+  const streamState = await settle(page);
+  assert.equal(streamState.error, undefined, 'promptStreaming() failed: ' + streamState.error);
+  assert.ok(streamState.length > 0, 'promptStreaming() must deliver a non-empty reply');
+  console.log(`PASS: session.promptStreaming() delivered ${streamState.chunks} chunk(s).`);
+
+  // --- abort: cancelling the stream must end the page's read loop, and
+  // the background must stop the model call (not just the page's loop).
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const controller = new AbortController();
+        const stream = window.__session.promptStreaming('Tell me a long story.', { signal: controller.signal });
+        const reader = stream.getReader();
+        const first = await reader.read();
+        controller.abort();
+        let endedWithoutHanging = false;
+        const next = await Promise.race([
+          reader.read().then(r => ({ settled: true, done: r.done })),
+          new Promise(resolve => setTimeout(() => resolve({ settled: false }), 5000)),
+        ]);
+        endedWithoutHanging = next.settled;
+        window.__e2e = { done: true, gotFirstChunk: !first.done, endedWithoutHanging };
+      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+    })();
+    true
+  `);
+  const abortState = await settle(page);
+  assert.equal(abortState.error, undefined, 'abort failed: ' + abortState.error);
+  assert.equal(abortState.endedWithoutHanging, true, "aborting the stream's signal must end the page's read loop promptly");
+  console.log("PASS: aborting promptStreaming()'s signal ends the page's read loop.");
+
+  // --- destroy(): a later prompt() must reject, not hang.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        window.__session.destroy();
+        try {
+          await window.__session.prompt('Are you still there?');
+          window.__e2e = { done: true, rejected: false };
+        } catch (e) {
+          window.__e2e = { done: true, rejected: true, name: e.name };
+        }
+      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+    })();
+    true
+  `);
+  const destroyState = await settle(page);
+  assert.equal(destroyState.error, undefined, 'destroy() failed: ' + destroyState.error);
+  assert.equal(destroyState.rejected, true, 'a prompt() after destroy() must reject');
+  console.log(`PASS: destroy() ends the session; a later prompt() rejects (${destroyState.name}).`);
+
+  assert.deepEqual(pageErrors, [], 'no uncaught page errors: ' + JSON.stringify(pageErrors));
+  console.log('PASS: LanguageModel create/prompt/promptStreaming/abort/destroy work in Firefox.');
+} finally {
+  clearTimeout(deadline);
+  if (!keepOpen) await session?.close();
+  pageServer.close();
+}

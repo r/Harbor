@@ -119,9 +119,9 @@ function connectPort() {
 }
 
 async function textSession(request: ReturnType<typeof connectPort>['request']) {
-  const created = await request('ai.createTextSession', {});
+  const created = await request('languageModel.create', {});
   expect(created.ok, created.error?.message).toBe(true);
-  return created.result as string;
+  return (created.result as { sessionId: string }).sessionId;
 }
 
 async function quarantine() {
@@ -148,41 +148,41 @@ async function askForPrompts() {
 }
 
 describe('a prompt the policy engine refuses', () => {
-  it('reports ERR_QUARANTINED on session.prompt', async () => {
+  it('reports ERR_QUARANTINED on languageModel.prompt', async () => {
     const { request } = connectPort();
     const sessionId = await textSession(request);
     await quarantine();
 
-    const reply = await request('session.prompt', { sessionId, input: 'Hi' });
+    const reply = await request('languageModel.prompt', { sessionId, input: 'Hi' });
     expect(reply.error?.code).toBe('ERR_QUARANTINED');
     expect(bridge.chat).not.toHaveBeenCalled();
   });
 
-  it('reports ERR_BLOCKED_BY_POLICY on session.prompt for a deny rule', async () => {
+  it('reports ERR_BLOCKED_BY_POLICY on languageModel.prompt for a deny rule', async () => {
     const { request } = connectPort();
     const sessionId = await textSession(request);
     await denyPrompts();
 
-    const reply = await request('session.prompt', { sessionId, input: 'Hi' });
+    const reply = await request('languageModel.prompt', { sessionId, input: 'Hi' });
     expect(reply.error?.code).toBe('ERR_BLOCKED_BY_POLICY');
   });
 
-  it('reports ERR_QUARANTINED on session.promptStreaming', async () => {
+  it('reports ERR_QUARANTINED on languageModel.promptStreaming', async () => {
     const { request, streamError } = connectPort();
     const sessionId = await textSession(request);
     await quarantine();
 
-    const error = await streamError('session.promptStreaming', { sessionId, input: 'Hi' });
+    const error = await streamError('languageModel.promptStreaming', { sessionId, input: 'Hi' });
     expect(error?.code).toBe('ERR_QUARANTINED');
     expect(bridge.stream).not.toHaveBeenCalled();
   });
 
-  it('reports ERR_BLOCKED_BY_POLICY on session.promptStreaming for a deny rule', async () => {
+  it('reports ERR_BLOCKED_BY_POLICY on languageModel.promptStreaming for a deny rule', async () => {
     const { request, streamError } = connectPort();
     const sessionId = await textSession(request);
     await denyPrompts();
 
-    const error = await streamError('session.promptStreaming', { sessionId, input: 'Hi' });
+    const error = await streamError('languageModel.promptStreaming', { sessionId, input: 'Hi' });
     expect(error?.code).toBe('ERR_BLOCKED_BY_POLICY');
   });
 
@@ -215,50 +215,50 @@ describe('a prompt refusal reached mid-run or by prompt', () => {
     expect(error?.code).toBe('ERR_BLOCKED_BY_POLICY');
   });
 
-  it('reports ERR_PERMISSION_DENIED when the person declines the prompt for session.prompt', async () => {
+  it('reports ERR_PERMISSION_DENIED when the person declines the prompt for languageModel.prompt', async () => {
     const { showPermissionPrompt } = await import('../../policy/permissions');
     const { request } = connectPort();
     const sessionId = await textSession(request);
     await askForPrompts();
     vi.mocked(showPermissionPrompt).mockResolvedValueOnce({ granted: false } as never);
 
-    const reply = await request('session.prompt', { sessionId, input: 'Hi' });
+    const reply = await request('languageModel.prompt', { sessionId, input: 'Hi' });
     expect(reply.error?.code).toBe('ERR_PERMISSION_DENIED');
     expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
     expect(bridge.chat).not.toHaveBeenCalled();
   });
 
-  it('reports ERR_PERMISSION_DENIED when the person declines the prompt for session.promptStreaming', async () => {
+  it('reports ERR_PERMISSION_DENIED when the person declines the prompt for languageModel.promptStreaming', async () => {
     const { showPermissionPrompt } = await import('../../policy/permissions');
     const { request, streamError } = connectPort();
     const sessionId = await textSession(request);
     await askForPrompts();
     vi.mocked(showPermissionPrompt).mockResolvedValueOnce({ granted: false } as never);
 
-    const error = await streamError('session.promptStreaming', { sessionId, input: 'Hi' });
+    const error = await streamError('languageModel.promptStreaming', { sessionId, input: 'Hi' });
     expect(error?.code).toBe('ERR_PERMISSION_DENIED');
     expect(bridge.stream).not.toHaveBeenCalled();
   });
 });
 
 describe('a model that fails', () => {
-  it('is still ERR_MODEL_FAILED on session.prompt', async () => {
+  it('is still ERR_MODEL_FAILED on languageModel.prompt', async () => {
     const { request } = connectPort();
     const sessionId = await textSession(request);
     bridge.chat.mockRejectedValueOnce(Object.assign(new Error('model down'), { code: 'ERR_QUARANTINED' }));
 
-    const reply = await request('session.prompt', { sessionId, input: 'Hi' });
+    const reply = await request('languageModel.prompt', { sessionId, input: 'Hi' });
     expect(reply.error?.code).toBe('ERR_MODEL_FAILED');
   });
 
-  it('is still ERR_MODEL_FAILED on session.promptStreaming', async () => {
+  it('is still ERR_MODEL_FAILED on languageModel.promptStreaming', async () => {
     const { request, streamError } = connectPort();
     const sessionId = await textSession(request);
     bridge.stream.mockImplementationOnce(async function* () {
       yield { type: 'error', error: { code: -32000, message: 'model down' } };
     });
 
-    const error = await streamError('session.promptStreaming', { sessionId, input: 'Hi' });
+    const error = await streamError('languageModel.promptStreaming', { sessionId, input: 'Hi' });
     expect(error).toEqual({ code: 'ERR_MODEL_FAILED', message: 'model down' });
   });
 });

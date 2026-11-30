@@ -55,6 +55,12 @@ import {
   forgetTextSession,
   endModelSessionsForBackendSwitch,
   endExplicitTextSession,
+  // LanguageModel utilities
+  preparePrompt,
+  forgetLanguageModelSession,
+  endLanguageModelSessionsForBackendSwitch,
+  SAMPLING_MODE_TEMPERATURE,
+  messagesToAcpInput,
   // Tab utilities
   restoreSpawnedTabs,
   handleTabRemoved,
@@ -169,6 +175,91 @@ async function handleSessionPromptStreaming(
             type: 'error',
             error: { code: policyRefusalCode(event.error) ?? 'ERR_MODEL_FAILED', message: event.error?.message || 'Stream error' },
           },
+          done: true,
+        });
+        break;
+      }
+    }
+  } catch (e) {
+    sendEvent({
+      id: ctx.id,
+      event: { type: 'error', error: { code: policyRefusalCode(e) ?? 'ERR_MODEL_FAILED', message: e instanceof Error ? e.message : 'Streaming failed' } },
+      done: true,
+    });
+  }
+}
+
+/**
+ * `LanguageModel`'s `promptStreaming()` — kept here, not
+ * language-model-handlers.ts, for the same reason `handleSessionPromptStreaming`
+ * is: it needs the page's port to deliver tokens. `preparePrompt` does the
+ * shared lookup, permission re-check and `responseConstraint` folding that
+ * `handleLanguageModelPrompt` also uses.
+ */
+async function handleLanguageModelPromptStreaming(
+  ctx: RequestContext,
+  sendEvent: (event: TransportStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  // Bypasses routeMessage (it's streaming), so — unlike languageModel.create/
+  // prompt/append/clone/destroy, which routeMessage gates generically by
+  // prefix (policy/feature-flag-set.ts) — this checks Text Generation itself,
+  // the same way handleAgentRun checks toolCalling for agent.run.
+  const refusal = featureRefusal(ctx.type, await getFeatureFlags());
+  if (refusal) {
+    sendEvent({ id: ctx.id, event: { type: 'error', error: refusal }, done: true });
+    return;
+  }
+
+  const prepared = await preparePrompt(ctx);
+  if (!('session' in prepared)) {
+    sendEvent({ id: ctx.id, event: { type: 'error', error: { code: prepared.code, message: prepared.message } }, done: true });
+    return;
+  }
+  const { sessionId, input, generationMessages, acpInput, session } = prepared;
+
+  if (isAcpTextSession(sessionId)) {
+    try {
+      const result = await promptStreamingAcpTextSession(sessionId, messagesToAcpInput(acpInput), (chunk) => {
+        sendEvent({ id: ctx.id, event: { type: 'token', token: chunk } });
+      }, signal);
+      if (result.ok) {
+        session.history.push(...input, { role: 'assistant', content: result.text });
+        sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
+      } else {
+        sendEvent({ id: ctx.id, event: result.error, done: true });
+      }
+    } catch (e) {
+      sendEvent({
+        id: ctx.id,
+        event: { type: 'error', error: { code: 'ERR_AGENT_FAILED', message: e instanceof Error ? e.message : 'Agent run failed' } },
+        done: true,
+      });
+    }
+    return;
+  }
+
+  try {
+    const { stream } = harborStreamRequest('llm.chatStream', {
+      origin: ctx.origin,
+      tabId: ctx.tabId,
+      messages: generationMessages,
+      temperature: SAMPLING_MODE_TEMPERATURE[session.samplingMode],
+    }, ctx.id, signal, session.labelFlow);
+
+    let fullContent = '';
+    for await (const event of stream) {
+      if (event.type === 'token' && event.token) {
+        fullContent += event.token;
+        sendEvent({ id: ctx.id, event: { type: 'token', token: event.token } });
+      } else if (event.type === 'done') {
+        session.history.push(...input, { role: 'assistant', content: fullContent });
+        sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
+        break;
+      } else if (event.type === 'error') {
+        sendEvent({
+          id: ctx.id,
+          event: { type: 'error', error: { code: policyRefusalCode(event.error) ?? 'ERR_MODEL_FAILED', message: event.error?.message || 'Stream error' } },
           done: true,
         });
         break;
@@ -337,7 +428,8 @@ export function initializePageApi(): void {
       if (area !== 'local' || !(AGENT_BACKEND_STORAGE_KEY in changes)) return;
       invalidateAcpBackendGeneration();
       endModelSessionsForBackendSwitch();
-      void destroyAllAcpTextSessions(forgetTextSession);
+      endLanguageModelSessionsForBackendSwitch();
+      void destroyAllAcpTextSessions(forgetBothTextSessions);
     });
   }
 
@@ -356,16 +448,24 @@ export function initializePageApi(): void {
   // the agent slot for a new session. Back, the page takes them up again.
   const CACHED_PAGE_SESSION_MS = 30 * 60_000;
   // The page calls that can open a session on the person's own agent.
-  const OPENS_AGENT_SESSION = new Set(['ai.createTextSession', 'ai.languageModel.create', 'agent.sessions.create']);
+  const OPENS_AGENT_SESSION = new Set(['languageModel.create', 'agent.sessions.create']);
   const cachedPages = new Map<string, {
     tabId: number;
     origin: string;
     sessions: Set<string>;
     timer: ReturnType<typeof setTimeout>;
   }>();
+  // ACP-backed sessions share one id space across agent.sessions
+  // (ai-handlers.ts) and LanguageModel (language-model-handlers.ts); a
+  // cleanup path that only knows the id must forget it from both maps, not
+  // just the one that happens to own it.
+  const forgetBothTextSessions = (sessionId: string) => {
+    forgetTextSession(sessionId);
+    forgetLanguageModelSession(sessionId);
+  };
   const endSessions = async (sessionIds: Iterable<string>) => {
     await Promise.all([...sessionIds].map(async (sessionId) => {
-      forgetTextSession(sessionId);
+      forgetBothTextSessions(sessionId);
       await destroyAcpTextSession(sessionId).catch(() => { /* best-effort */ });
     }));
   };
@@ -406,7 +506,7 @@ export function initializePageApi(): void {
     // Cancels any turn in progress and kills the agent process for every
     // ACP-backed window.ai text session this tab opened — a no-op when it
     // opened none.
-    await cleanupAcpTextSessionsForTab(tabId, forgetTextSession);
+    await cleanupAcpTextSessionsForTab(tabId, forgetBothTextSessions);
     // Disconnects and forgets every MCP server this tab's page registered
     // (window.agent.mcp.register) — a no-op when it registered none.
     forgetSiteServersInTab(tabId);
@@ -536,6 +636,14 @@ export function initializePageApi(): void {
           return;
         }
 
+        if (ctx.type === 'languageModel.promptStreaming') {
+          const sendEvent = (event: TransportStreamEvent) => {
+            try { port.postMessage(event); } catch { /* Port disconnected */ }
+          };
+          await handleLanguageModelPromptStreaming(ctx, sendEvent, controller.signal);
+          return;
+        }
+
         if (ctx.type === 'agent.run') {
           const sendEvent = (event: TransportStreamEvent) => {
             try { port.postMessage(event); } catch { /* Port disconnected */ }
@@ -552,7 +660,7 @@ export function initializePageApi(): void {
             await endCachedPage(token);
             response = await routeMessage(ctx);
           }
-          // window.ai answers with the session id, agent.sessions.create with { sessionId }.
+          // languageModel.create and agent.sessions.create both answer with { sessionId }.
           const result = response.ok ? (response as { result?: unknown }).result : undefined;
           const sessionId = typeof result === 'string' ? result : (result as { sessionId?: unknown } | undefined)?.sessionId;
           if (typeof sessionId === 'string' && isAcpTextSession(sessionId)) ownSessions.add(sessionId);

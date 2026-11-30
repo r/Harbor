@@ -7,7 +7,6 @@ const routes = [
   '/web-agents/aaf-invoice/',
   '/web-agents/page-tools/',
   '/web-agents/summarizer/',
-  '/web-agents/summarizer/chrome-compat.html',
   '/web-agents/time-agent/',
   '/web-agents/bring-your-chatbot/',
   '/web-agent-control/basic-actions/',
@@ -40,35 +39,30 @@ for (const width of [360, 1280]) {
   });
 }
 
-for (const variant of ['index.html', 'chrome-compat.html']) {
-  test(`the ${variant} bookmarklet displays a summary and closes`, async ({ page, demoServer }) => {
-    await page.goto(`${demoServer.url}/web-agents/summarizer/${variant}`);
-    const href = await page.locator('#bookmarklet').getAttribute('href');
-    expect(href).toMatch(/^javascript:/);
+test('the index.html bookmarklet displays a summary and closes', async ({ page, demoServer }) => {
+  await page.goto(`${demoServer.url}/web-agents/summarizer/index.html`);
+  const href = await page.locator('#bookmarklet').getAttribute('href');
+  expect(href).toMatch(/^javascript:/);
 
-    // Run the saved bookmark on a different page, without the demo's own CSS.
-    await page.goto('about:blank');
-    await page.setContent('<article>' + 'Sample article text. '.repeat(10) + '</article>');
-    await page.evaluate(() => {
-      const createSession = async () => ({
-        prompt: async () => 'First paragraph.\n\nSecond paragraph.',
-        destroy: async () => {},
-      });
-      Object.assign(window, {
-        agent: { requestPermissions: async () => ({ granted: true }) },
-        ai: {
-          createTextSession: createSession,
-          languageModel: { capabilities: async () => ({ available: 'readily' }), create: createSession },
-        },
-      });
+  // Run the saved bookmark on a different page, without the demo's own CSS.
+  await page.goto('about:blank');
+  await page.setContent('<article>' + 'Sample article text. '.repeat(10) + '</article>');
+  await page.evaluate(() => {
+    const session = { prompt: async () => 'First paragraph.\n\nSecond paragraph.', destroy: async () => {} };
+    Object.assign(window, {
+      agent: { requestPermissions: async () => ({ granted: true }) },
+      LanguageModel: {
+        availability: async () => 'available',
+        create: async () => session,
+      },
     });
-    await page.evaluate(decodeURIComponent(href!.slice('javascript:'.length)));
-    const overlay = page.locator('#demo-summary-overlay');
-    await expect(overlay.locator('#demo-summary-content p')).toHaveText(['First paragraph.', 'Second paragraph.']);
-    await overlay.getByRole('button', { name: 'Close summary' }).click();
-    await expect(overlay).toHaveCount(0);
   });
-}
+  await page.evaluate(decodeURIComponent(href!.slice('javascript:'.length)));
+  const overlay = page.locator('#demo-summary-overlay');
+  await expect(overlay.locator('#demo-summary-content p')).toHaveText(['First paragraph.', 'Second paragraph.']);
+  await overlay.getByRole('button', { name: 'Close summary' }).click();
+  await expect(overlay).toHaveCount(0);
+});
 
 test('the shop opens Harbor chat and explains a denied request', async ({ page, demoServer }) => {
   await page.addInitScript(() => {
