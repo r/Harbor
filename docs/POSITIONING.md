@@ -283,7 +283,7 @@ This table goes on the website and in decks. Columns separate a **specification*
 
 | | Vendor agent browsers (Atlas, Comet, Gemini in Chrome) | Chrome's implementation of the Prompt API | Prompt API and WebMCP specs | **Harbor** |
 |---|---|---|---|---|
-| Who picks the model | The browser vendor | Chrome (Gemini Nano) | Left to the implementation | **The person: local, hosted, open-weight or their own agent** (for model calls, once `LanguageModel` lands) |
+| Who picks the model | The browser vendor | Chrome (Gemini Nano) | Left to the implementation | **The person: local, hosted, open-weight or their own agent** |
 | Who pays for inference | Mixed (the vendor often subsidizes) | No fee; runs on the person's device | Left to the implementation | **The person: local or hosted** |
 | Can a website use the model? | Through the vendor's product, on the vendor's terms | Yes, in Chrome | Yes, through `LanguageModel` | **Yes, in Firefox and Chrome, through `LanguageModel`** |
 | Page-declared tools (WebMCP) | Some, increasingly | Origin trial (Chrome 149) | `document.modelContext` | **Implemented. Your own agent can call them, in or outside the browser.** |
