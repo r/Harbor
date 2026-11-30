@@ -2,10 +2,11 @@
 
 **JavaScript APIs injected into web pages for AI agent capabilities.**
 
-The Harbor extension injects two global objects into every web page:
+The Harbor extension injects these into every web page:
 
 - **`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
 - **`window.agent`** — Tools, browser access, sessions, and multi-agent communication
+- **`document.modelContext`** — The page's own tools, for the person's agent to call, implementing [WebMCP](https://webmachinelearning.github.io/webmcp/)
 
 These APIs are gated by feature flags configured in Harbor's sidebar.
 

@@ -907,7 +907,7 @@ await document.modelContext.registerTool({
 - The declarative form API (tools inferred from `<form>` markup, part of the draft but not yet in the spec) isn't implemented. Harbor supports only the imperative `registerTool()` call.
 - `toolactivated`, which belongs to that declarative form API, is defined — its constructor and `ontoolactivated` handler work — but Harbor never fires it.
 
-**Note:** Page tools are not yet available to `agent.run()` (Phase 2).
+A page's tools are offered to the person's agent, whether that's `agent.run()` on Harbor's built-in model or the person's own agent. Every call goes through Harbor's per-call policy check. See `docs/PAGE_TOOLS_FOR_AGENTS.md`.
 
 ---
 
