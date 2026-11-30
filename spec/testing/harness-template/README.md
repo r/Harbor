@@ -1,6 +1,6 @@
 # Harbor test harness (generated)
 
-This folder was generated from the [Harbor](https://github.com/r/harbor) repo so you can test your app that uses the Web Agent API (`window.ai` and `window.agent`).
+This folder was generated from the [Harbor](https://github.com/r/harbor) repo so you can test your app that uses the Web Agent API (`LanguageModel` and `window.agent`).
 
 ## Unit / integration tests (mock)
 
@@ -19,12 +19,12 @@ npx vitest run harbor-test/example.test.mjs harbor-test/example.multi-agent.test
 import { installWebAgentsMock } from './harbor-test/mock.js';
 
 const mock = installWebAgentsMock(globalThis);
-mock.permissions.grantAll();           // the user allows whatever requestPermissions() asks for
-mock.ai.textSessionResponse = 'Hi!';   // session.prompt() will return this
-mock.agent.runOutput = 'Task done.';   // agent.run() will emit final with this
+mock.permissions.grantAll();                      // the user allows whatever requestPermissions() — and LanguageModel.create() — asks for
+mock.languageModel.textSessionResponse = 'Hi!';   // session.prompt() will return this
+mock.agent.runOutput = 'Task done.';              // agent.run() will emit final with this
 ```
 
-2. Run your app code (or tests) as usual; it will see `window.ai` and `window.agent` with the behavior you configured.
+2. Run your app code (or tests) as usual; it will see `LanguageModel` and `window.agent` with the behavior you configured.
 
 3. To deny permissions or simulate errors:
 
@@ -32,12 +32,12 @@ mock.agent.runOutput = 'Task done.';   // agent.run() will emit final with this
 mock.permissions.denyAll();
 // or
 mock.permissions.grantScopes(['model:prompt']);
-mock.ai.nextError = { code: 'ERR_MODEL_FAILED', message: 'Model unavailable' };
+mock.languageModel.nextError = { message: 'Model unavailable' };
 ```
 
-Like Harbor, `requestPermissions()` grants exactly the scopes it names. `grantAll()` doesn't grant anything up front; it means the user says yes when the page asks. `grantScopes([...])` stands for scopes the site already holds.
+Like Harbor, `requestPermissions()` grants exactly the scopes it names. `grantAll()` doesn't grant anything up front; it means the user says yes when the page asks. `grantScopes([...])` stands for scopes the site already holds. `LanguageModel.create()` asks for `model:prompt` itself, the same way, instead of requiring `requestPermissions()` first.
 
-Set `mock.ai.textSessionStreamTokens` to the text chunks your app should receive. A `for await` loop over `session.promptStreaming()` yields each nonempty string and ends after the last chunk. Setting `mock.ai.nextError` makes the loop throw an error with the configured `code` and `message`.
+Set `mock.languageModel.textSessionStreamTokens` to the text chunks your app should receive. A `for await` loop over `session.promptStreaming()` (a `ReadableStream` of deltas) yields each nonempty string and ends after the last chunk. Setting `mock.languageModel.nextError` makes `prompt()` reject and the stream error with a `DOMException` carrying the configured `message`. Set `mock.languageModel.availability` to `'unavailable'` to make `LanguageModel.availability()` and `.create()` behave as if no model is configured.
 
 `agent.requestCapabilities()` makes a session from the scopes the site holds, as Harbor does: an optional capability it lacks is left out, a required model or tool capability fails the request. It doesn't narrow tools to the site's tool allowlist or fail on a denied browser grant, as Harbor does. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail the way Harbor's policy engine would, until `mock.policy.reset()`. `example.capabilities.test.mjs` shows both.
 
@@ -104,7 +104,7 @@ The included `e2e/example.spec.ts` shows a minimal spec. The config’s `testDir
 
 ## TypeScript
 
-If you use TypeScript, add a reference to the generated types so `window.ai` and `window.agent` are typed:
+If you use TypeScript, add a reference to the generated types so `LanguageModel` and `window.agent` are typed:
 
 In your `tsconfig.json` or at the top of a file:
 

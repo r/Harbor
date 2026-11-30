@@ -53,7 +53,7 @@ Click "Chat with Acme Shop" and ask questions like:
 ## Key APIs Used
 
 This page uses exactly one call from the Web Agent API — no chat UI, no permission
-request, and no `window.ai` of its own:
+request, and no `LanguageModel` of its own:
 
 ```javascript
 await window.agent.chat.open({
@@ -63,7 +63,7 @@ await window.agent.chat.open({
 ```
 
 Harbor asks for `chat:open` when the chat opens, and for `model:prompt` on the first message
-the person sends — the page never calls `agent.requestPermissions()` or `window.ai` itself.
+the person sends — the page never calls `agent.requestPermissions()` or `LanguageModel` itself.
 
 ## Graceful Degradation
 
