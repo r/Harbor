@@ -473,7 +473,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
  */
 const REQUEST_TIMEOUT_MS: Record<string, number> = {
   // Consent (up to the 5-minute budget below) plus room for an ACP agent to
-  // start, same backstop ai.createTextSession used to get.
+  // start, same backstop ai.createTextSession used to get before HBR-179
+  // replaced it with languageModel.create.
   'languageModel.create': 5 * 60 * 1000 + 2 * 60 * 1000,
   'languageModel.prompt': 10 * 60 * 1000 + 30 * 1000,
   'session.prompt': 10 * 60 * 1000 + 30 * 1000,
@@ -816,6 +817,14 @@ class LanguageModelImpl extends EventTarget {
   #destroyed = false;
   #destroyedReason: unknown;
   #oncontextoverflowHandler: ((this: LanguageModelImpl, ev: Event) => unknown) | null = null;
+  /**
+   * Every prompt()/promptStreaming()/append()/clone() call currently in
+   * flight on this session, so destroy() can abort them with the same
+   * AbortError DOMException later calls reject with (contract: "destroy()
+   * aborts work in flight"). A plain AbortController for the non-streaming
+   * calls; promptStreaming()'s own entry also ends its ReadableStream.
+   */
+  readonly #inFlight = new Set<{ abort: (reason?: unknown) => void }>();
 
   constructor(token: symbol, sessionId: string, history: LanguageModelMessage[], samplingMode: LanguageModelSamplingModeType) {
     super();
@@ -897,6 +906,28 @@ class LanguageModelImpl extends EventTarget {
     }
   }
 
+  /**
+   * A signal for one in-flight `sendRequest()` call: combines the caller's
+   * own `options.signal` (if given) with this session's own tracking, so
+   * `destroy()` can abort it too. `settle()` must run once the call
+   * finishes, however it ends, so a completed call isn't aborted by a
+   * later `destroy()`.
+   */
+  #trackedSignal(external?: AbortSignal): { signal: AbortSignal; settle: () => void } {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(external?.reason);
+    if (external) {
+      if (external.aborted) controller.abort(external.reason);
+      else external.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    this.#inFlight.add(controller);
+    const settle = () => {
+      this.#inFlight.delete(controller);
+      external?.removeEventListener('abort', onExternalAbort);
+    };
+    return { signal: controller.signal, settle };
+  }
+
   async measureContextUsage(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<number> {
     if (this.#destroyed) throw this.#destroyedReason;
     const added = normalizeInput(input);
@@ -912,20 +943,23 @@ class LanguageModelImpl extends EventTarget {
       throw new TypeError('omitResponseConstraintInput requires a responseConstraint');
     }
 
+    const { signal, settle } = this.#trackedSignal(options.signal);
     try {
       const text = await sendRequest<string>('languageModel.prompt', {
         sessionId: this.#sessionId,
         input: messages,
         responseConstraint: options.responseConstraint,
         omitResponseConstraintInput: options.omitResponseConstraintInput,
-      }, options.signal);
+      }, signal);
       this.#history.push(...messages, { role: 'assistant', content: text });
       if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
         JSON.parse(text); // throws SyntaxError (propagates as-is) when the reply isn't valid JSON (contract)
       }
       return text;
     } catch (e) {
-      throw toLanguageModelError(e, options.signal);
+      throw toLanguageModelError(e, signal);
+    } finally {
+      settle();
     }
   }
 
@@ -954,12 +988,42 @@ class LanguageModelImpl extends EventTarget {
     });
     const iterator = tokenIterable[Symbol.asyncIterator]();
     let fullText = '';
+    let settled = false;
+    // Combines `options.signal` with this session's own tracking, same as
+    // #trackedSignal, but ending a stream needs more than aborting a
+    // signal: the ReadableStream itself must error (not just stay open
+    // waiting for the next pull()), and createStreamIterable only reacts
+    // to `.return()` (there's no signal it takes directly).
+    let readableController: ReadableStreamDefaultController<string> | undefined;
+    const entry = {
+      abort(reason?: unknown) {
+        if (settled) return;
+        void iterator.return?.();
+        try { readableController?.error(reason); } catch { /* already closed or errored */ }
+      },
+    };
+    this.#inFlight.add(entry);
+    const onExternalAbort = () => entry.abort(options.signal?.reason);
+    if (options.signal) {
+      if (options.signal.aborted) entry.abort(options.signal.reason);
+      else options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      this.#inFlight.delete(entry);
+      options.signal?.removeEventListener('abort', onExternalAbort);
+    };
 
     return new ReadableStream<string>({
+      start(controller) {
+        readableController = controller;
+      },
       async pull(controller) {
         try {
           const result = await iterator.next();
           if (result.done || result.value.type === 'done') {
+            settle();
             session.#history.push(...messages, { role: 'assistant', content: fullText });
             if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
               JSON.parse(fullText); // throws SyntaxError, caught below
@@ -973,16 +1037,21 @@ class LanguageModelImpl extends EventTarget {
             return;
           }
           if (result.value.type === 'error') {
+            settle();
             controller.error(toLanguageModelError(
               Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
               options.signal,
             ));
           }
         } catch (e) {
-          controller.error(e instanceof SyntaxError ? e : toLanguageModelError(e, options.signal));
+          settle();
+          try {
+            controller.error(e instanceof SyntaxError ? e : toLanguageModelError(e, options.signal));
+          } catch { /* destroy()/abort() already errored this controller */ }
         }
       },
       async cancel() {
+        settle();
         await iterator.return?.();
       },
     });
@@ -993,10 +1062,13 @@ class LanguageModelImpl extends EventTarget {
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
     validatePlacement(this.#history, messages);
+    const { signal, settle } = this.#trackedSignal(options.signal);
     try {
-      await sendRequest('languageModel.append', { sessionId: this.#sessionId, input: messages }, options.signal);
+      await sendRequest('languageModel.append', { sessionId: this.#sessionId, input: messages }, signal);
     } catch (e) {
-      throw toLanguageModelError(e, options.signal);
+      throw toLanguageModelError(e, signal);
+    } finally {
+      settle();
     }
     this.#history.push(...messages);
     return undefined;
@@ -1005,13 +1077,16 @@ class LanguageModelImpl extends EventTarget {
   async clone(options: { signal?: AbortSignal } = {}): Promise<LanguageModelImpl> {
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
+    const { signal, settle } = this.#trackedSignal(options.signal);
     try {
       const result = await sendRequest<{ sessionId: string; samplingMode: LanguageModelSamplingModeType }>(
-        'languageModel.clone', { sessionId: this.#sessionId }, options.signal,
+        'languageModel.clone', { sessionId: this.#sessionId }, signal,
       );
       return new LanguageModelImpl(LANGUAGE_MODEL_INTERNAL, result.sessionId, [...this.#history], result.samplingMode ?? this.#samplingModeValue);
     } catch (e) {
-      throw toLanguageModelError(e, options.signal);
+      throw toLanguageModelError(e, signal);
+    } finally {
+      settle();
     }
   }
 
@@ -1019,6 +1094,11 @@ class LanguageModelImpl extends EventTarget {
     if (this.#destroyed) return;
     this.#destroyed = true;
     this.#destroyedReason = new DOMException('The session was destroyed', 'AbortError');
+    // Aborts every prompt()/promptStreaming()/append()/clone() call still
+    // in flight with that same reason (contract) — not just future calls,
+    // which the #destroyed check above already rejects.
+    for (const entry of this.#inFlight) entry.abort(this.#destroyedReason);
+    this.#inFlight.clear();
     sendRequest('languageModel.destroy', { sessionId: this.#sessionId }).catch(() => {});
   }
 }

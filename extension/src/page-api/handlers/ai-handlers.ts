@@ -5,10 +5,10 @@
  * `session.prompt`/`session.destroy` handlers for its own (non-explicit)
  * sessions; HBR-179 replaced it with `LanguageModel`
  * (language-model-handlers.ts), which keeps its own session state and its
- * own `languageModel.*` message types instead. Every session left in this
- * map is now explicit (made by `agent.sessions.create`,
- * session-handlers.ts), but `session.prompt`/`session.promptStreaming`
- * stay the message types for it (contract).
+ * own `languageModel.*` message types instead. Every session in this map is
+ * now explicit (made by `agent.sessions.create`, session-handlers.ts), but
+ * `session.prompt`/`session.promptStreaming` stay the message types for it
+ * (contract).
  */
 
 import { harborRequest, getSessionLabelFlow, type LabelFlow } from '../harbor-core';
@@ -17,7 +17,6 @@ import type { SessionSummary } from '../types';
 import { errorResponse, successResponse } from './types';
 import { hasPermission } from './permission-handlers';
 import { policyRefusalCode } from '../policy-refusal';
-import { FEATURE_LABELS, getFeatureFlags } from '../policy/feature-flags';
 import { isAcpTextSession } from '../acp-text-session-registry';
 
 /** What a page sees when the person switched agents while its session was being created. */
@@ -64,7 +63,6 @@ export function registerExplicitTextSession(
     options,
     history: [],
     createdAt: Date.now(),
-    explicit: true,
     hasLLM,
     labelFlow,
   });
@@ -78,7 +76,7 @@ export function registerExplicitTextSession(
  */
 export async function endExplicitTextSession(sessionId: string, origin: string): Promise<void> {
   const session = textSessions.get(sessionId);
-  if (!session?.explicit || session.origin !== origin) return;
+  if (!session || session.origin !== origin) return;
   textSessions.delete(sessionId);
   if (isAcpTextSession(sessionId)) {
     const { destroyAcpTextSession } = await loadAcpTextSession();
@@ -98,7 +96,6 @@ export function recordExplicitPrompt(
   userMessage: string,
   assistantMessage: string,
 ): void {
-  if (!session.explicit) return;
   harborRequest('session.recordUsage', {
     sessionId: session.sessionId,
     origin: session.origin,
@@ -108,15 +105,10 @@ export function recordExplicitPrompt(
 }
 
 /**
- * Look up a text session for a prompt from `origin`. Explicit sessions are
- * revalidated with Harbor on every prompt, so termination and expiry apply.
- * Every session here is explicit now (see the file header); the
- * non-explicit branches below are dead code left over from `window.ai`,
- * which Text Generation used to gate directly.
- *
- * Every prompt needs a live `model:prompt` grant, not just the one the origin
- * held when it created the session: revoking the site, or a one-time grant
- * expiring, stops the next prompt on a session it already has open.
+ * Look up a text session for a prompt from `origin`, revalidated with
+ * Harbor's own session registry on every prompt, so termination and expiry
+ * apply and a dropped `model:prompt` grant stops the next prompt too (not
+ * just the one the origin held when it created the session).
  */
 export async function resolveTextSession(
   sessionId: string,
@@ -130,34 +122,29 @@ export async function resolveTextSession(
   if (session.origin !== origin) {
     return { code: 'ERR_PERMISSION_DENIED', message: 'Session belongs to different origin' };
   }
-  if (!session.explicit && !(await getFeatureFlags()).textGeneration) {
-    return { code: 'ERR_FEATURE_DISABLED', message: `${FEATURE_LABELS.textGeneration} is disabled` };
-  }
   if (!await hasPermission(origin, 'model:prompt', tabId)) {
     return { code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' };
   }
-  if (session.explicit) {
-    let hasLLM: boolean;
-    try {
-      const result = await harborRequest<{ session?: SessionSummary | null }>(
-        'session.get', { sessionId, origin });
-      if (!result.session) throw new Error('Session not found');
-      hasLLM = result.session.capabilities.hasLLM;
-      session.labelFlow = getSessionLabelFlow(sessionId, origin);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      if (!HARBOR_SESSION_GONE.test(message)) {
-        // Harbor couldn't answer (not connected, timed out). Keep the session:
-        // it may still be alive, and the prompt fails closed either way.
-        const code = (e as { code?: string }).code ?? 'ERR_INTERNAL';
-        return { code, message: `Could not check the session with Harbor: ${message}` };
-      }
-      await endExplicitTextSession(sessionId, origin);
-      return { code: 'ERR_SESSION_NOT_FOUND', message: 'Session not found' };
+  let hasLLM: boolean;
+  try {
+    const result = await harborRequest<{ session?: SessionSummary | null }>(
+      'session.get', { sessionId, origin });
+    if (!result.session) throw new Error('Session not found');
+    hasLLM = result.session.capabilities.hasLLM;
+    session.labelFlow = getSessionLabelFlow(sessionId, origin);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!HARBOR_SESSION_GONE.test(message)) {
+      // Harbor couldn't answer (not connected, timed out). Keep the session:
+      // it may still be alive, and the prompt fails closed either way.
+      const code = (e as { code?: string }).code ?? 'ERR_INTERNAL';
+      return { code, message: `Could not check the session with Harbor: ${message}` };
     }
-    if (!hasLLM) {
-      return { code: 'ERR_PERMISSION_DENIED', message: 'Session does not have LLM access' };
-    }
+    await endExplicitTextSession(sessionId, origin);
+    return { code: 'ERR_SESSION_NOT_FOUND', message: 'Session not found' };
+  }
+  if (!hasLLM) {
+    return { code: 'ERR_PERMISSION_DENIED', message: 'Session does not have LLM access' };
   }
   return { session };
 }
@@ -189,14 +176,14 @@ export async function handleSessionPrompt(ctx: RequestContext): HandlerResponse 
   try {
     // Add user message to history
     session.history.push({ role: 'user', content: input });
-    
+
     // Build messages array
     const messages: Array<{ role: string; content: string }> = [];
     if (session.options.systemPrompt) {
       messages.push({ role: 'system', content: session.options.systemPrompt as string });
     }
     messages.push(...session.history);
-    
+
     // Call Harbor
     const result = await harborRequest<{ content: string; model?: string }>('llm.chat', {
       origin: ctx.origin,
@@ -205,11 +192,11 @@ export async function handleSessionPrompt(ctx: RequestContext): HandlerResponse 
       model: session.options.model,
       temperature: session.options.temperature,
     }, { signal: ctx.signal, labelFlow: session.labelFlow });
-    
+
     // Add assistant response to history
     session.history.push({ role: 'assistant', content: result.content });
     recordExplicitPrompt(session, input, result.content);
-    
+
     return successResponse(ctx.id, result.content);
   } catch (e) {
     return errorResponse(
@@ -234,24 +221,20 @@ export async function handleSessionDestroy(ctx: RequestContext): HandlerResponse
 }
 
 /**
- * Ends the model sessions a switch of the person's agent leaves behind
- * (background.ts), whichever backend they ran on, so none outlives the
- * switch. An agent.sessions session with model access is terminated in
- * Harbor's registry, so `agent.sessions.list()` and `get()` agree with
- * that. A tools-only agent.sessions session uses no model and is left
- * alone. Agent processes are ended by destroyAllAcpTextSessions; a
- * LanguageModel session's own bookkeeping is a different map
- * (language-model-handlers.ts's `endLanguageModelSessionsForBackendSwitch`).
+ * Ends the agent.sessions sessions a switch of the person's agent leaves
+ * behind (background.ts), so none outlives the switch. A session with
+ * model access is terminated in Harbor's registry, so
+ * `agent.sessions.list()` and `get()` agree with that. A tools-only session
+ * uses no model and is left alone. Agent processes are ended by
+ * destroyAllAcpTextSessions; a LanguageModel session's own bookkeeping is a
+ * different map (language-model-handlers.ts's
+ * `endLanguageModelSessionsForBackendSwitch`).
  */
 export function endModelSessionsForBackendSwitch(): void {
   for (const [sessionId, session] of [...textSessions]) {
-    if (session.explicit) {
-      if (!session.hasLLM) continue;
-      textSessions.delete(sessionId);
-      void harborRequest('session.terminate', { sessionId, origin: session.origin }).catch(() => {});
-    } else if (!isAcpTextSession(sessionId)) {
-      textSessions.delete(sessionId);
-    }
+    if (!session.hasLLM) continue;
+    textSessions.delete(sessionId);
+    void harborRequest('session.terminate', { sessionId, origin: session.origin }).catch(() => {});
   }
 }
 
@@ -259,4 +242,3 @@ export function endModelSessionsForBackendSwitch(): void {
 export function forgetTextSession(sessionId: string): void {
   textSessions.delete(sessionId);
 }
-

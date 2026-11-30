@@ -89,7 +89,15 @@ export interface AgentSession {
   /** Unique session identifier */
   sessionId: string;
 
-  /** Type: implicit (from ai.createTextSession) or explicit (from agent.sessions.create) */
+  /**
+   * Type: always 'explicit' (from agent.sessions.create) now — 'implicit'
+   * was for window.ai's own sessions, which never went through this
+   * registry (HBR-179 replaced window.ai with LanguageModel, which still
+   * keeps its own session state in page-api/handlers/language-model-handlers.ts,
+   * same as window.ai did). Kept as a union, not narrowed to a literal, so
+   * a future implicit-style session type doesn't need every switch on
+   * `SessionType` rewritten.
+   */
   type: SessionType;
 
   /** Origin that created this session */
@@ -276,27 +284,6 @@ export const CAPABILITY_TO_SCOPES: Record<string, PermissionScope[]> = {
   'browser.interact': ['browser:activeTab.interact'],
   'browser.screenshot': ['browser:activeTab.screenshot'],
 };
-
-/**
- * Default capabilities for implicit sessions (from ai.createTextSession).
- */
-export function getDefaultImplicitCapabilities(): SessionCapabilities {
-  return {
-    llm: {
-      allowed: true,
-      // provider/model inherited from user's default
-    },
-    tools: {
-      allowed: false,
-      allowedTools: [],
-    },
-    browser: {
-      readActiveTab: false,
-      interact: false,
-      screenshot: false,
-    },
-  };
-}
 
 /**
  * Default capabilities for explicit sessions with specific requests.

@@ -1097,6 +1097,7 @@ try {
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_BUDGET_EXCEEDED` | A session's `maxToolCalls` budget is spent |
+| `ERR_NOT_SUPPORTED` | `LanguageModel.create()`: neither Harbor's built-in model nor an agent can answer (`LanguageModel.availability()` would report `"unavailable"`) |
 
 **Agents and multi-agent**
 

@@ -464,12 +464,6 @@ export interface AgentCapabilitiesReport {
 // =============================================================================
 
 export type MessageType =
-  // AI methods
-  | 'ai.canCreateTextSession'
-  | 'ai.createTextSession'
-  | 'ai.languageModel.capabilities'
-  | 'ai.languageModel.create'
-  | 'ai.providers.list'
   // Session methods
   | 'session.prompt'
   | 'session.promptStreaming'

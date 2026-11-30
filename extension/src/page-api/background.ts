@@ -1,7 +1,7 @@
 /**
  * Harbor Page API - Background wiring
  *
- * Serves window.ai / window.agent / navigator.modelContext requests from the
+ * Serves LanguageModel / window.agent / navigator.modelContext requests from the
  * page-api content script, in-process: llm.*, mcp.*, session.*,
  * permissions.* and system.* calls go through harbor-core.ts to Harbor's own
  * extension-api router, so gatePageCall/requireAction run exactly as they do
@@ -410,7 +410,7 @@ export function initializePageApi(): void {
 
   // Switching `harbor_agent_backend` ends work still running on the old
   // agent, not just changes what the *next* call uses: every live
-  // window.ai text session and agent.sessions session is ended, whether it
+  // LanguageModel session and agent.sessions session is ended, whether it
   // ran on an agent or on Harbor's built-in model (a later prompt on one
   // gets the same "session not found" a destroy always produces), and
   // every in-flight ACP agent.run is cancelled with ERR_AGENT_FAILED /
@@ -504,8 +504,8 @@ export function initializePageApi(): void {
       cachedPages.delete(token);
     }
     // Cancels any turn in progress and kills the agent process for every
-    // ACP-backed window.ai text session this tab opened — a no-op when it
-    // opened none.
+    // ACP-backed LanguageModel (or agent.sessions) session this tab opened
+    // — a no-op when it opened none.
     await cleanupAcpTextSessionsForTab(tabId, forgetBothTextSessions);
     // Disconnects and forgets every MCP server this tab's page registered
     // (window.agent.mcp.register) — a no-op when it registered none.
@@ -549,8 +549,8 @@ export function initializePageApi(): void {
     // One AbortController per in-flight request on this port, keyed by
     // request id — not just agent.run/session.promptStreaming: a page's own
     // client-side request timeout (injected.ts) now also posts
-    // {type:'abort', id} for ai.createTextSession and session.prompt, on
-    // the ACP backend, so the agent starting or a turn running doesn't
+    // {type:'abort', id} for languageModel.create/languageModel.prompt and
+    // session.prompt, on the ACP backend, so the agent starting or a turn running doesn't
     // outlive a page that's already given up waiting. The content script
     // also posts {type:'abort', id} when the page breaks a streaming
     // for-await loop (injected.ts's createStreamIterable.return()); the

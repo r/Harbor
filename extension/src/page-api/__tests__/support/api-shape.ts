@@ -127,6 +127,7 @@ export function loadInjectedApi(
     EventTarget,
     DOMException,
     ReadableStream,
+    AbortController,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });

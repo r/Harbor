@@ -270,7 +270,16 @@
       // ---- LanguageModel session ----
       await test('LanguageModel session', 'can create a session (may need permission)', async () => {
         try {
-          const session = await window.LanguageModel.create();
+          // Unlike window.ai.createTextSession() (which just failed fast on
+          // a missing grant), LanguageModel.create() itself shows Harbor's
+          // real consent prompt when the origin doesn't have model:prompt
+          // yet (contract) — nobody in this unattended runner can click
+          // it, so a prompt left open for a few seconds is also treated as
+          // the expected "needs permission" case, not a failure.
+          const session = await Promise.race([
+            window.LanguageModel.create(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Permission prompt not answered (expected here)')), 5000)),
+          ]);
           assert(session !== null, 'LanguageModel.create() should return a session');
           assert(typeof session.prompt === 'function', 'session should have a prompt method');
           assert(typeof session.promptStreaming === 'function', 'session should have a promptStreaming method');
@@ -278,12 +287,13 @@
           session.destroy();
           log('LanguageModel session created and destroyed successfully');
         } catch (err) {
-          // Permission denied or no LLM configured is expected in test environment
+          // Permission denied/pending or no LLM configured is expected in test environment
           if (err.message && (
-            err.message.includes('ermission') || 
+            err.message.includes('ermission') ||
             err.message.includes('denied') ||
-            err.message.includes('No model') || 
-            err.message.includes('provider')
+            err.message.includes('No model') ||
+            err.message.includes('provider') ||
+            err.message.includes('not answered')
           )) {
             log('Permission required or no LLM configured - this is expected in test environment');
           } else {

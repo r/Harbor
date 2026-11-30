@@ -1,5 +1,5 @@
 // Real round trip for HBR-174: Harbor keeps its own record of every turn on
-// the person's own agent (window.ai, agent.sessions, agent.run), whatever
+// the person's own agent (LanguageModel, agent.sessions, agent.run), whatever
 // the page does with the result. Drives the real extension in a fresh
 // Firefox profile against a minimal fixture page
 // (tests/e2e/fixtures/agent-turn-record.html) served on 127.0.0.1:8003, and
@@ -14,7 +14,7 @@
 //   3. Loading the sidebar expands the activity panel without a click,
 //      shows the turn, and clears both the unseen count and (if readable)
 //      the toolbar badge.
-//   4. Optional: a completed window.ai turn is recorded with api:'window.ai'.
+//   4. Optional: a completed LanguageModel turn is recorded with api:'languageModel'.
 //
 // Requires: the Firefox extension built (npm run build from extension/),
 // the native bridge registered and pointed at a built harbor-bridge, and
@@ -477,7 +477,7 @@ try {
   }
 
   // ===========================================================================
-  // Check 4 (optional): a completed window.ai turn.
+  // Check 4 (optional): a completed LanguageModel turn.
   // ===========================================================================
   try {
     const fixtureTab2 = await openFixtureTab();
@@ -488,13 +488,13 @@ try {
     // prompt below is granted, so it must not be awaited inline.
     const aiSnippet = `(() => {
       const log = document.getElementById('log');
-      const say = (line) => { log.textContent += '\\n' + line; console.log('E2E_WINDOW_AI: ' + line); };
+      const say = (line) => { log.textContent += '\\n' + line; console.log('E2E_LANGUAGE_MODEL: ' + line); };
       window.__e2eDone = false;
       (async () => {
         try {
-          const p = await window.agent.requestPermissions({ scopes: ['model:prompt'], reason: 'e2e: HBR-174 window.ai turn record' });
+          const p = await window.agent.requestPermissions({ scopes: ['model:prompt'], reason: 'e2e: HBR-174 LanguageModel turn record' });
           if (!p.granted) throw new Error('Permission denied');
-          const session = await window.ai.createTextSession();
+          const session = await LanguageModel.create();
           const answer = await session.prompt('Reply with exactly this one word and nothing else: harbor-ai-e2e');
           say('FINAL: ' + answer);
         } catch (e) { say('error: ' + (e && e.message)); }
@@ -505,16 +505,16 @@ try {
     await fixtureTab2.dval(aiSnippet);
     await grantAllPrompts();
     const log4 = await waitForDone(fixtureTab2.dval, 90_000);
-    console.log('--- check 4 window.ai log ---\n' + log4 + '\n-----------------------------');
-    assert.match(log4, /harbor-ai-e2e/i, 'window.ai must answer with the requested word: ' + log4);
+    console.log('--- check 4 LanguageModel log ---\n' + log4 + '\n-----------------------------');
+    assert.match(log4, /harbor-ai-e2e/i, 'LanguageModel must answer with the requested word: ' + log4);
 
     const turnsAfter4 = await agentTurnsList();
-    const turn4 = turnsAfter4.turns.find(t => t.api === 'window.ai' && t.prompt.includes('harbor-ai-e2e'));
-    assert.ok(turn4, 'agent_turns.list must contain the window.ai turn: ' + JSON.stringify(turnsAfter4.turns));
+    const turn4 = turnsAfter4.turns.find(t => t.api === 'languageModel' && t.prompt.includes('harbor-ai-e2e'));
+    assert.ok(turn4, 'agent_turns.list must contain the LanguageModel turn: ' + JSON.stringify(turnsAfter4.turns));
     assert.equal(turn4.outcome, 'answered');
-    console.log('PASS check 4 (optional): a completed window.ai turn is recorded with api:\'window.ai\'. ' + JSON.stringify(turn4));
+    console.log('PASS check 4 (optional): a completed LanguageModel turn is recorded with api:\'languageModel\'. ' + JSON.stringify(turn4));
   } catch (error) {
-    console.log('SKIPPED optional check 4 (window.ai): ' + (error && error.message));
+    console.log('SKIPPED optional check 4 (LanguageModel): ' + (error && error.message));
   }
 
   console.log('\nPASS: Harbor\'s own record of turns on the person\'s real ACP agent (Claude Code) behaves as specified end-to-end.');

@@ -132,7 +132,8 @@ try {
       if (state?.done) return state;
       await grantPrompt(500);
     }
-    throw new Error('Page work did not finish; last state: ' + (await value('JSON.stringify(window.__e2e ?? null)')));
+    const chunks = await value('JSON.stringify(window.__chunks ?? null)').catch(() => 'n/a');
+    throw new Error('Page work did not finish; last state: ' + (await value('JSON.stringify(window.__e2e ?? null)')) + '; chunks so far: ' + chunks);
   }
 
   const page = await pageEval(ORIGIN);
@@ -196,24 +197,26 @@ try {
   // --- promptStreaming(): a ReadableStream of deltas.
   await page(`
     window.__e2e = null;
+    window.__chunks = 0;
     (async () => {
       try {
         const stream = window.__session.promptStreaming('Count to five.');
-        let chunks = 0;
         let text = '';
-        for await (const delta of stream) { chunks++; text += delta; }
-        window.__e2e = { done: true, chunks, length: text.length };
-      } catch (e) { window.__e2e = { done: true, error: e.message }; }
+        for await (const delta of stream) { window.__chunks++; text += delta; }
+        window.__e2e = { done: true, chunks: window.__chunks, length: text.length };
+      } catch (e) { window.__e2e = { done: true, error: e.message, chunksSoFar: window.__chunks }; }
     })();
     true
   `);
-  const streamState = await settle(page);
+  const streamState = await settle(page, 90_000);
   assert.equal(streamState.error, undefined, 'promptStreaming() failed: ' + streamState.error);
   assert.ok(streamState.length > 0, 'promptStreaming() must deliver a non-empty reply');
   console.log(`PASS: session.promptStreaming() delivered ${streamState.chunks} chunk(s).`);
 
-  // --- abort: cancelling the stream must end the page's read loop, and
-  // the background must stop the model call (not just the page's loop).
+  // --- abort: cancelling the stream must end the page's read loop (the
+  // contract: destroy()/abort() errors the stream — a pending read()
+  // rejects, it does not just resolve done:true), and the background must
+  // stop the model call (not just the page's loop).
   await page(`
     window.__e2e = null;
     (async () => {
@@ -223,13 +226,14 @@ try {
         const reader = stream.getReader();
         const first = await reader.read();
         controller.abort();
-        let endedWithoutHanging = false;
+        // Settling either way (resolve or reject) promptly is success; only
+        // never settling (a hang) is the failure this test is really for.
+        const settleOutcome = (p) => p.then(() => 'resolved', (e) => 'rejected:' + (e && e.name));
         const next = await Promise.race([
-          reader.read().then(r => ({ settled: true, done: r.done })),
-          new Promise(resolve => setTimeout(() => resolve({ settled: false }), 5000)),
+          settleOutcome(reader.read()),
+          new Promise(resolve => setTimeout(() => resolve('still-pending'), 5000)),
         ]);
-        endedWithoutHanging = next.settled;
-        window.__e2e = { done: true, gotFirstChunk: !first.done, endedWithoutHanging };
+        window.__e2e = { done: true, gotFirstChunk: !first.done, endedWithoutHanging: next !== 'still-pending', outcome: next };
       } catch (e) { window.__e2e = { done: true, error: e.message }; }
     })();
     true
@@ -237,7 +241,8 @@ try {
   const abortState = await settle(page);
   assert.equal(abortState.error, undefined, 'abort failed: ' + abortState.error);
   assert.equal(abortState.endedWithoutHanging, true, "aborting the stream's signal must end the page's read loop promptly");
-  console.log("PASS: aborting promptStreaming()'s signal ends the page's read loop.");
+  assert.equal(abortState.outcome, 'rejected:AbortError', 'a read() after abort must reject with an AbortError, not just resolve done:true: ' + abortState.outcome);
+  console.log("PASS: aborting promptStreaming()'s signal ends the page's read loop (" + abortState.outcome + ').');
 
   // --- destroy(): a later prompt() must reject, not hang.
   await page(`

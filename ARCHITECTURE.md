@@ -475,7 +475,7 @@ window.postMessage({
   channel: 'harbor_page_api',
   request: {
     id: 'uuid-here',
-    type: 'llm.createLanguageModelSession',
+    type: 'languageModel.create',
     payload: { initialPrompts: [{ role: 'system', content: 'Be helpful' }] }
   }
 }, '*');
@@ -486,7 +486,7 @@ window.postMessage({
   response: {
     id: 'uuid-here',
     ok: true,
-    result: 'session-id-here'
+    result: { sessionId: 'session-id-here', samplingMode: 'balanced' }
   }
 }, '*');
 

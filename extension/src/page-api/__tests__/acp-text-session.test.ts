@@ -4,8 +4,7 @@ import { agent as buildAgentApp, AGENT_METHODS, CLIENT_METHODS, type AgentApp, t
 // LanguageModel sessions (languageModel.create, languageModel.prompt /
 // languageModel.promptStreaming, languageModel.destroy) run on the user's
 // own ACP agent when `harbor_agent_backend` names one, instead of Harbor's
-// built-in llm.chat — see docs/ACP_BACKEND_DESIGN.md section 2 (written for
-// the API's previous name, window.ai). These drive
+// built-in llm.chat — see docs/ACP_BACKEND_DESIGN.md section 2. These drive
 // language-model-handlers.ts's handlers directly for create/prompt/destroy
 // (as session-prompt-origin.test.ts does for this file), and the real
 // background.ts port listener for languageModel.promptStreaming, a tab

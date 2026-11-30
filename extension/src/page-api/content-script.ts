@@ -270,7 +270,9 @@ window.addEventListener('message', async (event: MessageEvent) => {
     }, '*');
     return;
   }
-  const isStreamingRequest = request.type === 'session.promptStreaming' || request.type === 'agent.run';
+  const isStreamingRequest = requestType === 'session.promptStreaming'
+    || requestType === 'languageModel.promptStreaming'
+    || requestType === 'agent.run';
 
   const port = getBackgroundPort();
 
