@@ -165,7 +165,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => (exact ? t.url === url : t.url.startsWith(url)));
       if (tab) return tab;
@@ -268,7 +269,8 @@ try {
   async function grantPermissionIfPrompted(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
       if (popup) {
         const prompt = await target(popup.actor);

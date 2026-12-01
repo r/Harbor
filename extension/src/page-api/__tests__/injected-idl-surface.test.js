@@ -29,7 +29,7 @@ function page() {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
     document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     EventTarget, Event, DOMException, ReadableStream, AbortController,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));

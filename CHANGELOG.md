@@ -103,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Research Agent streams a bounded source summary instead of timing out on a long non-streaming request. Research Pipeline now uses the configured model rather than always displaying a simulated article; both demos close sessions on success, error and timeout.
 - Research Pipeline renders model responses and source titles as text, with only HTTP(S) source links, rather than interpreting them as HTML.
 - The Firefox E2E packages now use matching Playwright 1.65.1 versions and its current Firefox build.
+- **`registerTool()` and `executeTool()`'s abort handling no longer depend on a real `setTimeout` actually firing.** Both deferred a step to a later task with `setTimeout(fn, 0)`; a real browser clamps that once a tab is backgrounded or a window is occluded — the ordinary shape of an agent calling a tool on a tab the person isn't looking at — so `registerTool()`'s own promise, and an aborted `executeTool()`'s rejection, its callback's `AbortSignal`, and the `toolcancel` it fires, could all be held back far longer than a caller is willing to wait. Both now defer through a `MessageChannel` task instead, which isn't a timer and isn't subject to that clamp, with the same ordering (reject, then the callback signal's own abort, then `toolcancel`) as before.
 
 - The Page Summarizer and its Chrome-compatible variant link to the published Web Agent API specification from the demo and bookmarklet.
 

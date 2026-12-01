@@ -32,7 +32,7 @@ function page() {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn() },
     document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
     EventTarget, Event, DOMException,

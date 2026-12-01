@@ -108,7 +108,7 @@ function page({ initialReadyState = 'loading', initialDomContentLoadedEventStart
     window, document, navigator: {}, crypto: webcrypto, performance: performanceFake,
     console: { debug() {}, warn() {}, log() {} },
     CustomEvent: CustomEventImpl,
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     EventTarget, Event, DOMException, ReadableStream, AbortController,
   });
 

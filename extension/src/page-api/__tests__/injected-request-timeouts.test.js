@@ -37,7 +37,7 @@ function page(flags) {
     // The real global timer functions — captured here, not read lazily, so
     // that vi.useFakeTimers() (which replaces them on `globalThis`, see
     // beforeEach below) is what the sandboxed script actually gets.
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
     EventTarget, Event, DOMException, AbortController,

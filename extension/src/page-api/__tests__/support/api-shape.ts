@@ -164,6 +164,7 @@ export function loadInjectedApi(
     setTimeout,
     clearTimeout,
     queueMicrotask,
+    MessageChannel,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });

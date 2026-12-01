@@ -37,7 +37,7 @@ function page() {
       removeEventListener: () => {},
     },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
-    setTimeout, clearTimeout, Map, Set, Date, Math, AbortController,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math, AbortController,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
     EventTarget, Event, DOMException,

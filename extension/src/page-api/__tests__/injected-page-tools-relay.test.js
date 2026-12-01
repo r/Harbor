@@ -42,7 +42,7 @@ function page() {
     console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
-    setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
+    setTimeout, clearTimeout, queueMicrotask, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget` and `ToolCancelEvent`/
     // `ToolActivatedEvent extends Event`, evaluated when the class
     // declarations run, regardless of whether a test ever touches them.

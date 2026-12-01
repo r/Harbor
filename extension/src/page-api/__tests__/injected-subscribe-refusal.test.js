@@ -39,7 +39,7 @@ function page() {
       removeEventListener: () => {},
     },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
-    setTimeout, clearTimeout, Map, Set, Date, Math, AbortController,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math, AbortController,
     EventTarget, Event, DOMException,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));

@@ -142,10 +142,16 @@ async function runOnce({ label }) {
       const expires = Date.now() + timeoutMs;
       let lastSeen = [];
       while (Date.now() < expires) {
-        const { tabs } = await remote.client.request('listTabs');
-        lastSeen = tabs.map(t => t.url);
-        const tab = tabs.find(t => t.url.startsWith(urlPrefix));
-        if (tab) return tab;
+        // `listTabs` can momentarily answer without a `tabs` array (seen
+        // right after a navigation or a fresh connection) — treat that the
+        // same as "not found yet", not a crash (same fix as
+        // test-main-world-timing.mjs's own findTab).
+        const tabs = (await remote.client.request('listTabs'))?.tabs;
+        if (Array.isArray(tabs)) {
+          lastSeen = tabs.map(t => t.url);
+          const tab = tabs.find(t => t.url.startsWith(urlPrefix));
+          if (tab) return tab;
+        }
         await sleep(150);
       }
       throw new Error(`Tab ${urlPrefix} not found among: ${lastSeen.join(', ')}`);

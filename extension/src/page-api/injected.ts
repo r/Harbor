@@ -39,6 +39,37 @@ function dwarn(...args: unknown[]): void {
   if (DEBUG) console.warn('[Web Agents API]', ...args);
 }
 
+/**
+ * Schedules `fn` on a later task — not a later microtask, a real task
+ * boundary — without going through `setTimeout`. A real browser clamps
+ * `setTimeout(fn, 0)` once a tab is backgrounded or a window is occluded
+ * (around a second per hop, worse under budget-based throttling once
+ * several hops queue up), so a caller waiting on this page's own promise
+ * can wait far longer than it should whenever the tab isn't the one in
+ * front — exactly the shape of an agent calling a tool on a tab the person
+ * isn't looking at. `MessageChannel`'s `port.postMessage` queues a task the
+ * same way, but isn't a timer, so it isn't subject to that clamp.
+ */
+// Keeps every in-flight `scheduleTask` channel's ports strongly reachable
+// until the message is delivered. Nothing else holds a reference to them
+// once `scheduleTask` returns — unlike a `setTimeout` id, which the event
+// loop's own timer heap keeps alive regardless of any JS-level reference —
+// so a real engine's GC running between `postMessage` and delivery can
+// collect an otherwise-unreferenced port pair and the scheduled task never
+// fires. A plain, test-observed hang, not a theoretical one: this file's
+// own `registerTool()` ends up stuck exactly this way in a real browser.
+const pendingScheduledTasks = new Set<MessageChannel>();
+
+function scheduleTask(fn: () => void): void {
+  const channel = new MessageChannel();
+  pendingScheduledTasks.add(channel);
+  channel.port2.onmessage = () => {
+    pendingScheduledTasks.delete(channel);
+    fn();
+  };
+  channel.port1.postMessage(null);
+}
+
 // =============================================================================
 // Feature Flags
 // =============================================================================
@@ -3140,7 +3171,7 @@ class ModelContext extends EventTarget {
       let settled = false;
       const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
       if (signal) signal.addEventListener('abort', () => finish(() => reject(signal.reason)), { once: true });
-      setTimeout(() => finish(() => resolve(undefined)), 0);
+      scheduleTask(() => finish(() => resolve(undefined)));
     });
   }
 
@@ -3267,14 +3298,19 @@ class ModelContext extends EventTarget {
         // code — including attaching that `.catch()` — has already run
         // first, so the promise is still pending when this task starts,
         // and `reject()` here queues the caller's reaction before the
-        // following `queueMicrotask` queues this step's own.
-        setTimeout(() => {
+        // following `queueMicrotask` queues this step's own. `scheduleTask`,
+        // not `setTimeout`: a real browser's own abort can arrive while the
+        // tab isn't the one in front — an agent's own tool call is the
+        // common case, not an edge case — and a throttled `setTimeout(…,0)`
+        // would hold this rejection, the callback signal's own abort, and
+        // `toolcancel` back for as long as that clamp runs.
+        scheduleTask(() => {
           finish(() => reject(callerSignal!.reason));
           queueMicrotask(() => {
             controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
             modelContext.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName: record.name }));
           });
-        }, 0);
+        });
       };
       callerSignal?.addEventListener('abort', onAbort, { once: true });
 
