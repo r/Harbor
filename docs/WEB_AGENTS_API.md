@@ -107,8 +107,15 @@ if (self.LanguageModel && window.agent) {
 }
 
 // To find out which features are currently enabled, read agent-ready's
-// detail (it fires once at registration, and again whenever the person
-// changes a setting):
+// detail. It fires once the page has finished parsing (DOMContentLoaded)
+// and Harbor knows the person's real settings — whichever happens
+// second — then again only when a setting actually changes.
+//
+// window.agent.capabilities().features reports the same thing
+// synchronously, but can still read Harbor's defaults for a script that
+// calls it before that first agent-ready: a script that runs very early
+// should read capabilities() again inside its agent-ready listener,
+// rather than trust a capabilities() call made before the event fired.
 window.addEventListener('agent-ready', (event) => {
   console.log('Version:', event.detail.version);
   console.log('Features:', event.detail.features);

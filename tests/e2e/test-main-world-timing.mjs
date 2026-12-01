@@ -9,6 +9,14 @@
 // classic inline script does), and before anything else on the page: it
 // is the first element in <head>, before even <title>.
 //
+// The checked page is opened in its own tab, created from the sidebar
+// (a privileged extension page) after navigating there once already —
+// not web-ext's own `startUrl`, which Firefox can navigate before the
+// add-on has finished installing, racing the very thing this test
+// checks. (On a load that wins that race, the page would never show the
+// APIs regardless of whether injected.js is wired up at all — a false
+// red, not a real one.)
+//
 // injected.js runs as a main-world content script at document_start, so
 // this passes against the current build.
 //
@@ -35,7 +43,8 @@ const [{ createExtensionRunner }, firefoxApp, { connectWithMaxRetries }, { defau
 const keepOpen = process.argv.includes('--keep-open');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-const PAGE = `<!doctype html>
+const START_PAGE = '<!doctype html><title>start</title><p>start</p>';
+const CHECK_PAGE = `<!doctype html>
 <html>
 <head>
 <script>
@@ -61,9 +70,9 @@ window.__e2e = {
 </html>`;
 
 async function serve() {
-  const server = http.createServer((_request, response) => {
+  const server = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'text/html');
-    response.end(PAGE);
+    response.end(request.url.startsWith('/check') ? CHECK_PAGE : START_PAGE);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return server;
@@ -78,7 +87,7 @@ const controller = new AbortController();
 const deadline = setTimeout(() => controller.abort(new Error('Main-world timing e2e test timed out')), 60_000);
 
 try {
-  session = await launchFirefox({ startUrl: `${ORIGIN}/`, signal: controller.signal }, {
+  session = await launchFirefox({ startUrl: `${ORIGIN}/start`, signal: controller.signal }, {
     createRunner: createExtensionRunner, firefoxApp, getManifest,
     firefoxClient: async options => remote = await connectWithMaxRetries(options),
   });
@@ -125,10 +134,32 @@ try {
     throw new Error(`Tab matching ${url} not found among: ${lastSeen.join(', ')}`);
   }
 
-  const startTab = await findTab(ORIGIN);
-  const startFrame = await target(startTab.actor);
+  // Find the extension's internal UUID, then navigate to its sidebar — a
+  // privileged extension page, reachable only once Harbor has actually
+  // finished installing. Opening the checked page from there (rather than
+  // as web-ext's own startUrl) means Harbor is already fully up by the
+  // time it loads, so a page that never shows the APIs is a real red, not
+  // a false one from racing the add-on's own install.
+  const { addons } = await remote.client.request('listAddons');
+  const harbor = addons.find(a => a.id === 'harbor@krikorian.co');
+  assert.ok(harbor, 'harbor extension not found in listAddons');
+  const uuid = (harbor.manifestURL || '').match(/moz-extension:\/\/([a-f0-9-]+)\//)?.[1];
+  assert.ok(uuid, 'no moz-extension UUID in ' + harbor.manifestURL);
+  const sidebarUrl = `moz-extension://${uuid}/sidebar.html`;
 
-  const raw = await evaluate(startFrame.consoleActor, 'JSON.stringify(window.__e2e ?? null)');
+  const startTab = await findTab(`${ORIGIN}/start`);
+  const startFrame = await target(startTab.actor);
+  await remote.client.request({ to: startFrame.actor, type: 'navigateTo', url: sidebarUrl });
+  await sleep(1500);
+  const sidebarTab = await findTab(sidebarUrl);
+  const sidebarFrame = await target(sidebarTab.actor);
+
+  const checkUrl = `${ORIGIN}/check`;
+  await evaluate(sidebarFrame.consoleActor, `browser.tabs.create({ url: ${JSON.stringify(checkUrl)} }); true`);
+  const checkTab = await findTab(checkUrl);
+  const checkFrame = await target(checkTab.actor);
+
+  const raw = await evaluate(checkFrame.consoleActor, 'JSON.stringify(window.__e2e ?? null)');
   const recorded = JSON.parse(raw);
   console.log('Recorded at parse time:', recorded);
 

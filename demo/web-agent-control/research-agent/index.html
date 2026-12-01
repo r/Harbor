@@ -471,10 +471,10 @@ if (urls.length === 0) {
 }`,
           run: async () => {
             const agent = getWebAgent();
-
-            if (!agent.browser?.fetch) {
-              throw new Error('browser.fetch not available. Enable the "Browser Control" feature flag.');
-            }
+            // agent.browser.fetch always exists and always calls through;
+            // a disabled Browser Control rejects with ERR_FEATURE_DISABLED
+            // on its own, caught below the same as any other failure (and
+            // falls back to Wikipedia either way).
 
             // --- Try Google first ---
             try {

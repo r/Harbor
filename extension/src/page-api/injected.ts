@@ -46,10 +46,14 @@ function dwarn(...args: unknown[]): void {
 // No surface's *shape* depends on these: every member
 // below always exists, calls through, and the background refuses the call
 // when its flag is off (policy/feature-flag-set.ts's featureRefusal). This
-// section only has to track the *current* flags for the handful of things
-// that read them locally — window.agent.capabilities(), the `agent-ready`
-// event, and agent.agents.onMessage/onInvoke (which never cross to the
-// background at all, so there's no server-side gate to rely on for them).
+// section only has to track the *current* flags for the two things that
+// read them locally and never cross to the background at all: reporting
+// in window.agent.capabilities() and the `agent-ready` event. (Even
+// agent.agents.onMessage/onInvoke, which also never cross to the
+// background, don't gate on these — see createMultiAgentApi's own
+// comment: the background already refused this page's register() call
+// when the flag was off, so it never routes a message or invocation to an
+// agent id this page didn't successfully register.)
 //
 // This script runs at document_start, before the isolated-world content
 // script (page-api/content-script.ts) necessarily has the real flags from
@@ -84,15 +88,27 @@ function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
 /** Whether a native LanguageModel was found at registration time (bottom of this file) — set once, read here. */
 let languageModelAlreadyDetected = false;
 
+/** All six flags equal — what `dispatchAgentReadyIfChanged` compares against the last firing to skip a no-op repeat. */
+function flagsEqual(a: FeatureFlags, b: FeatureFlags): boolean {
+  return a.textGeneration === b.textGeneration
+    && a.toolCalling === b.toolCalling
+    && a.toolAccess === b.toolAccess
+    && a.browserInteraction === b.browserInteraction
+    && a.browserControl === b.browserControl
+    && a.multiAgent === b.multiAgent;
+}
+
+/** The flags the last fired `agent-ready` carried, or null before the first one. */
+let lastFiredFlags: FeatureFlags | null = null;
+
 /**
- * Fires `agent-ready`, reporting the live flags: once at
- * registration (with whatever's known then — usually still the defaults,
- * since the content script's own delivery hasn't arrived yet), and again
- * every time the content script delivers a changed set, so a page that
- * reads `event.detail.features` doesn't need to guess which firing has
- * the real values.
+ * Fires `agent-ready`, reporting the live flags. The first firing waits
+ * for the person's real settings and for parsing to finish (see
+ * `maybeFireFirstAgentReady` below); every later one is a flag change
+ * (`dispatchAgentReadyIfChanged`, below, is what actually decides that).
  */
 function dispatchAgentReady(): void {
+  lastFiredFlags = { ...liveFlags };
   window.dispatchEvent(
     new CustomEvent('agent-ready', {
       detail: {
@@ -111,21 +127,47 @@ function dispatchAgentReady(): void {
   );
 }
 
+/**
+ * Fires `agent-ready` only if the live flags actually differ from what
+ * the last firing carried. Two flags deliveries can carry the same
+ * values — the content script sends them once at startup and again in
+ * reply to this script's own `pageScriptReady` announcement, and a
+ * bfcache restore resends them too — and none of those is a change worth
+ * telling the page about twice.
+ */
+function dispatchAgentReadyIfChanged(): void {
+  if (lastFiredFlags && flagsEqual(liveFlags, lastFiredFlags)) return;
+  dispatchAgentReady();
+}
+
 // The first `agent-ready` has to both carry the person's real settings
 // (not these module-load defaults) and actually reach a listener the page
-// adds in its own first script. A page's first <head> script runs before
-// the parser reaches anything later, so firing at registration — before
-// that script has even had a chance to call addEventListener — would be
-// missed entirely; waiting until parsing finishes (DOMContentLoaded, if it
-// hasn't already) guarantees every classic script has already run and had
-// its chance to listen. So the first firing waits for both: the content
-// script's real flags, and the document done parsing. Every later firing
-// (a flag change) has neither condition, since both already held once.
+// adds in its own first script, deferred script, or module script. A
+// page's first <head> script runs before the parser reaches anything
+// later, so firing at registration — before that script has even had a
+// chance to call addEventListener — would be missed entirely.
+//
+// Waiting merely for `document.readyState !== 'loading'` isn't enough
+// either: readyState becomes "interactive" — and stays that way — at the
+// same point deferred and `type="module"` scripts are about to run,
+// strictly *before* they actually run and strictly before DOMContentLoaded
+// fires. A flags delivery landing in that window would read readyState as
+// already past "loading" and fire early, missing a deferred or module
+// script's own listener (confirmed directly: an 800ms-deferred script's
+// listener got zero events under the readyState check). Waiting for the
+// DOMContentLoaded *event* to actually have fired — not just inferring it
+// from the readyState value — is what's guaranteed to run after every
+// deferred and module script. `document.readyState === 'complete'` is the
+// fallback for a script starting so late it missed that event outright.
+//
+// Every later firing (a flag change) needs neither condition, since both
+// already held once for the first one.
 let flagsKnown = false;
 let firstAgentReadyFired = false;
+let domContentLoadedFired = document.readyState === 'complete';
 
 function documentDoneParsing(): boolean {
-  return document.readyState !== 'loading';
+  return domContentLoadedFired;
 }
 
 function maybeFireFirstAgentReady(): void {
@@ -134,7 +176,12 @@ function maybeFireFirstAgentReady(): void {
   dispatchAgentReady();
 }
 
-document.addEventListener('DOMContentLoaded', maybeFireFirstAgentReady, { once: true });
+if (!domContentLoadedFired) {
+  document.addEventListener('DOMContentLoaded', () => {
+    domContentLoadedFired = true;
+    maybeFireFirstAgentReady();
+  }, { once: true });
+}
 
 // =============================================================================
 // Types
@@ -538,10 +585,13 @@ window.addEventListener('message', (event: MessageEvent) => {
     Object.assign(liveFlags, data.flags);
     flagsKnown = true;
     // The first agent-ready waits for parsing to finish too (see
-    // maybeFireFirstAgentReady); every later one — a flag change once
-    // that's already fired — goes out right away, as before.
+    // maybeFireFirstAgentReady); every later delivery only fires if it
+    // actually changed something (dispatchAgentReadyIfChanged) — two
+    // deliveries with the same values (the content script's own startup
+    // send plus its reply to this script's pageScriptReady, or a bfcache
+    // restore resending the same flags) must not double-fire.
     if (firstAgentReadyFired) {
-      dispatchAgentReady();
+      dispatchAgentReadyIfChanged();
     } else {
       maybeFireFirstAgentReady();
     }
@@ -1893,8 +1943,18 @@ function createMultiAgentApi() {
     async subscribe(eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void): Promise<void> {
       if (!agentEventSubscriptions.has(eventType)) {
         agentEventSubscriptions.set(eventType, []);
-        // Tell background we're subscribing to this event type
-        await sendRequest('agent.agents.subscribe', { eventType });
+        // Tell background we're subscribing to this event type. A
+        // refusal — the flag off, the permission denied, a timeout, or
+        // anything else sendRequest rejects with — must roll this back:
+        // left in place, a *later* subscribe(eventType) would see
+        // `has(eventType)` already true and skip sending the request at
+        // all, resolving locally without ever reaching the background.
+        try {
+          await sendRequest('agent.agents.subscribe', { eventType });
+        } catch (e) {
+          agentEventSubscriptions.delete(eventType);
+          throw e;
+        }
       }
       agentEventSubscriptions.get(eventType)!.push(handler);
     },

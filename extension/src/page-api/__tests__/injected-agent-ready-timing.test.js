@@ -1,20 +1,21 @@
 /**
  * `agent-ready` has to actually reach a listener a page adds in its own
- * first `<head>` script. That script runs synchronously during parsing,
- * before anything later in the page, including the content script's own
- * flags delivery (an async round trip to chrome.storage) in most loads.
- * Firing `agent-ready` at registration (document_start) would be posted
- * before that listener exists — lost, the same way a `window.postMessage`
- * nothing is listening for is lost — and would carry only this script's
- * module-load defaults, not the person's real settings, even if it were
- * heard.
+ * first `<head>` script, deferred script, or module script, and must not
+ * fire more than once for the same flags.
  *
- * The fix: the first `agent-ready` waits for both the real flags to have
- * arrived and the document to have finished parsing (`readyState !==
- * 'loading'`, else `DOMContentLoaded`) — by which point every classic
- * script in `<head>` and `<body>` has already run and had its chance to
- * add a listener. Every later firing (a flag change) has neither
- * condition, since both already held once.
+ * The first firing waits for both the real flags to have arrived and the
+ * DOMContentLoaded event to have actually fired (`document.readyState ===
+ * 'complete'` is the fallback for a script starting that late) — not
+ * merely for `document.readyState !== 'loading'`, which becomes true at
+ * "interactive", the same point deferred and `type="module"` scripts are
+ * about to run but strictly before they actually do and strictly before
+ * DOMContentLoaded fires. A flags delivery landing in that window would
+ * otherwise fire early and miss a deferred or module script's own
+ * listener. Every later firing only happens if the flags actually
+ * changed from what the last firing carried — two deliveries with the
+ * same values (the content script's own startup send plus its reply to
+ * this script's pageScriptReady, or a bfcache restore resending the same
+ * flags) must not double-fire.
  *
  * Runs the real injected.ts in a VM, with a `window`/`document` that
  * actually dispatch to listeners (unlike the mocked `dispatchEvent` other
@@ -31,11 +32,13 @@ const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
 const CHANNEL = 'harbor_page_api';
 
 /**
- * A page whose document starts "loading" (document_start's own state) and
- * only reaches `DOMContentLoaded` when the test calls `finishParsing()` —
- * simulating a page's first `<head>` script adding a real `agent-ready`
- * listener (`addReadyListener`, called right after this returns, exactly
- * as a page's own first script would) before either condition holds.
+ * A page whose document starts "loading" (document_start's own state).
+ * `setInteractive()` models the parser finishing — readyState becomes
+ * "interactive" — without DOMContentLoaded having fired yet: the window
+ * a deferred or module script actually runs in, in a real browser.
+ * `fireDOMContentLoaded()` fires it (readyState stays "interactive", as
+ * in a real browser; it only reaches "complete" after the load event,
+ * which these tests don't need).
  */
 function page() {
   const windowListeners = new Map(); // type -> Set<fn>
@@ -102,16 +105,24 @@ function page() {
       window.addEventListener('agent-ready', fn);
     },
     deliverFlags: (flags) => deliver({ flags }),
-    /** Simulates the parser reaching the end of the document (DOMContentLoaded). */
+    /** The parser has finished, but DOMContentLoaded hasn't fired — the window a deferred/module script actually runs in. */
+    setInteractive() {
+      readyState = 'interactive';
+    },
+    /** Fires DOMContentLoaded, as the real event does once every deferred/module script has already run. */
+    fireDOMContentLoaded() {
+      for (const fn of [...(documentListeners.get('DOMContentLoaded') ?? [])]) fn();
+    },
+    /** `setInteractive()` then `fireDOMContentLoaded()` — the common case, with no deferred/module script to model. */
     finishParsing() {
-      readyState = 'complete';
+      readyState = 'interactive';
       for (const fn of [...(documentListeners.get('DOMContentLoaded') ?? [])]) fn();
     },
   };
 }
 
 describe('agent-ready reaches a listener added at parse time, with the real flags', () => {
-  it('fires only once both the real flags have arrived and parsing has finished, carrying the real flags', () => {
+  it('fires only once both the real flags have arrived and DOMContentLoaded has fired, carrying the real flags', () => {
     const { addReadyListener, deliverFlags, finishParsing } = page();
     const events = [];
     // A page's own first <head> script, added immediately — before this
@@ -173,5 +184,93 @@ describe('agent-ready reaches a listener added at parse time, with the real flag
     deliverFlags({ toolAccess: true });
     expect(events).toHaveLength(3);
     expect(events[2].detail.features.toolAccess).toBe(true);
+  });
+
+  it('does not fire for a deferred/module script\'s window: readyState "interactive" alone (no DOMContentLoaded yet) must not fire it, even with flags already known', () => {
+    const { addReadyListener, deliverFlags, setInteractive, fireDOMContentLoaded } = page();
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    // The parser has finished — readyState is "interactive" — but
+    // DOMContentLoaded hasn't fired, so a deferred or module script
+    // hasn't run yet either. Flags arriving in exactly this window must
+    // not fire early: readyState alone is not "parsing is done" for this
+    // purpose.
+    setInteractive();
+    deliverFlags({ browserControl: true });
+    expect(events).toHaveLength(0);
+
+    // Only once DOMContentLoaded actually fires (after every deferred/
+    // module script has run, in a real browser) does it go out.
+    fireDOMContentLoaded();
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.features.browserControl).toBe(true);
+  });
+
+  it('a deferred/module script\'s own listener, added after DOMContentLoaded already fired once (simulating it running right after), still gets the already-delivered flags via capabilities(), and a later real change', () => {
+    // This mirrors how a deferred script would feature-detect: it runs
+    // after DOMContentLoaded, so it may have missed the one agent-ready
+    // firing that happened for an earlier listener — it reads
+    // capabilities() directly instead, then listens for further changes.
+    const { window, addReadyListener, deliverFlags, finishParsing } = page();
+    deliverFlags({ toolAccess: false });
+    finishParsing();
+
+    expect(window.agent.capabilities().features.toolAccess).toBe(false);
+
+    const events = [];
+    addReadyListener((e) => events.push(e)); // the deferred script's own listener
+    deliverFlags({ toolAccess: true });
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.features.toolAccess).toBe(true);
+  });
+});
+
+describe('agent-ready never double-fires for the same flags', () => {
+  it('a second delivery with identical values (the handshake\'s own re-send) fires nothing', () => {
+    const { addReadyListener, deliverFlags, finishParsing } = page();
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ multiAgent: true, browserInteraction: true });
+    finishParsing();
+    expect(events).toHaveLength(1);
+
+    // The content script's reply to this script's own pageScriptReady
+    // (or any other re-send) carrying the exact same six flags.
+    deliverFlags({ multiAgent: true, browserInteraction: true });
+    expect(events).toHaveLength(1);
+  });
+
+  it('a bfcache restore resending unchanged flags fires nothing', () => {
+    const { addReadyListener, deliverFlags, finishParsing } = page();
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ toolCalling: false });
+    finishParsing();
+    expect(events).toHaveLength(1);
+
+    // pageshow's own flags re-send (content-script.ts), with nothing
+    // actually different.
+    deliverFlags({ toolCalling: false });
+    expect(events).toHaveLength(1);
+  });
+
+  it('still fires when a later delivery actually changes a flag, even after a same-flags no-op delivery', () => {
+    const { addReadyListener, deliverFlags, finishParsing } = page();
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ toolCalling: false });
+    finishParsing();
+    expect(events).toHaveLength(1);
+
+    deliverFlags({ toolCalling: false }); // no-op
+    expect(events).toHaveLength(1);
+
+    deliverFlags({ toolCalling: true }); // a real change
+    expect(events).toHaveLength(2);
+    expect(events[1].detail.features.toolCalling).toBe(true);
   });
 });

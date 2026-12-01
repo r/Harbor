@@ -248,11 +248,15 @@
       {
         title: 'Confirm browser control',
         description: 'Verify browser control is available after permissions.',
-        code: `const agent = window.agent;\nif (!agent?.browser?.activeTab) {\n  throw new Error('Browser control not available. Enable Browser Control and reload this page.');\n}`,
+        code: `const agent = window.agent;\nif (!agent.capabilities().features.browserInteraction) {\n  throw new Error('Browser Interaction is off. Enable it in Harbor\\'s sidebar and reload this page.');\n}`,
         run: async () => {
           const agent = getWebAgent();
-          if (!agent?.browser?.activeTab) {
-            throw new Error('Browser control not available. Enable Browser Control and reload this page.');
+          // agent.browser.activeTab always exists and always calls
+          // through now, whatever the flag is, so its mere presence
+          // doesn't mean Browser Interaction is actually on — ask
+          // capabilities() instead.
+          if (!agent.capabilities().features.browserInteraction) {
+            throw new Error("Browser Interaction is off. Enable it in Harbor's sidebar and reload this page.");
           }
           return '✓ Browser control detected';
         }

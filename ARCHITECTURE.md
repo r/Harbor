@@ -220,9 +220,9 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 │  │  (injected.ts)    │  │   (background.ts) │  │                       │   │
 │  │                   │  │                   │  │                       │   │
 │  │  • Inject APIs    │  │  • Feature flags  │  │  • In-process call    │   │
-│  │  • Route messages │  │  • Origin from    │  │    into Harbor's      │   │
-│  │  • Feature gates  │  │    port.sender     │  │    extension-api and │   │
-│  │                   │  │                   │  │    agent router       │   │
+│  │  • Route messages │  │    (the real gate)│  │    into Harbor's      │   │
+│  │                   │  │  • Origin from    │  │    extension-api and │   │
+│  │                   │  │    port.sender     │  │    agent router       │   │
 │  └───────────────────┘  └─────────┬─────────┘  └───────────┬───────────┘   │
 │                                   │                        │                │
 │                                   └────────────────────────┘                │
@@ -239,16 +239,16 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 
 ### Feature Flags
 
-Harbor's page API uses feature flags to control which capabilities are exposed to pages. They're managed from the sidebar's "Browser Agent Capabilities" panel:
+Every page-facing member exists and calls through regardless of these flags; a turned-off one makes the background refuse the call (`ERR_FEATURE_DISABLED`), not disappear from the page. They're managed from the sidebar's "Browser Agent Capabilities" panel:
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `textGeneration` | Enable `LanguageModel` for text generation | `true` |
-| `toolCalling` | Enable `agent.run()` for autonomous tasks | `true` |
-| `toolAccess` | Enable `agent.tools.list()` and `call()` | `true` |
-| `browserInteraction` | Enable click/fill/scroll on pages | `false` |
-| `browserControl` | Enable navigation and tab management | `false` |
-| `multiAgent` | Enable multi-agent orchestration | `false` |
+| `textGeneration` | Gates `LanguageModel` (prompts and prompt streaming; `availability()` reports `"unavailable"` instead of refusing) | `true` |
+| `toolCalling` | Gates `agent.run()` for autonomous tasks | `true` |
+| `toolAccess` | Gates `agent.tools.list()` and `call()` | `true` |
+| `browserInteraction` | Gates click/fill/scroll on pages | `false` |
+| `browserControl` | Gates navigation and tab management | `false` |
+| `multiAgent` | Gates multi-agent orchestration | `false` |
 
 ---
 
