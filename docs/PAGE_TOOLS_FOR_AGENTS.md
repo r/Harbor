@@ -78,7 +78,9 @@ behavior is unchanged.
 - a `title`, if present, is a string of at most 1 KB, and an `outputSchema`
   follows the `inputSchema` rules. An `outputSchema` whose `type` isn't
   `"object"` is left out (the tool stays), because MCP allows no other and an
-  MCP SDK client rejects a whole tool list that has one;
+  MCP SDK client rejects a whole tool list that has one. For the same
+  reason, the ACP endpoint gives a tool whose `inputSchema` `type` isn't
+  `"object"` the empty object schema instead (WebMCP allows any object);
 - `annotations`, if present, must be a plain object. Harbor keeps only the
   spec's four hints, each a boolean (`readOnlyHint`, `untrustedContentHint`,
   `consequentialHint`, `debugging`), and drops anything else, including MCP's
@@ -108,6 +110,17 @@ that may be untrusted" (`untrustedContentHint`), or "...is for debugging"
 (`debugging`). A hint that isn't set is left unsaid (`page-api/tool-hints.ts`).
 No Harbor gate reads them here either; `debugging` in particular grants
 nothing. The title and `outputSchema` don't reach the built-in model.
+
+**A site's registered MCP server tools** pass on their `title`,
+`outputSchema` and `annotations` the same way, under the same title and
+schema checks. A server speaks MCP, so its hints are MCP's four
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
+kept as sent and not translated into WebMCP's. The built-in model gets them
+written into the description, following MCP's meaning: for example "...only
+reads, changing nothing", "...may delete or overwrite things" or "...stays
+within the site" (`withMcpToolHints`). Unlike a page tool's sync, a field
+that fails a check is left out and the tool is still offered
+(`mcp/site-servers.ts`).
 
 A sync that fails validation is dropped as a whole, with a log line that
 names no page-supplied content (`no-payload-logs.test.ts`).

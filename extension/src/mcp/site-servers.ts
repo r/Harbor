@@ -24,6 +24,7 @@ import type { LabelFlow } from '../policy/label-flow';
 import { createRemoteTransport, type RemoteTransportKind } from './remote-transport';
 import type { McpNotification, McpRequest, McpResponse } from './protocol';
 import type { McpTransport } from './transport';
+import { copySchema, isToolTitleWithinLimit } from './page-tools';
 
 // =============================================================================
 // Types
@@ -32,11 +33,30 @@ import type { McpTransport } from './transport';
 /** The transports a site may register. `stdio` is refused — see `registerSiteServer`. */
 export type SiteMcpTransport = 'sse' | 'websocket' | 'streamable-http';
 
+/** A tool as the site's server sent it in `tools/list`: only `name` is checked (`isValidTool`). */
 export interface SiteMcpTool {
   name: string;
-  description?: string;
+  title?: unknown;
+  description?: unknown;
   inputSchema?: unknown;
+  outputSchema?: unknown;
+  annotations?: unknown;
 }
+
+/**
+ * MCP's four boolean tool-annotation hints, as a site's MCP server sends
+ * them. Page tools use the WebMCP draft's four instead (`PageToolAnnotations`);
+ * each kind of tool keeps its own protocol's hints, untranslated. They're the
+ * site's claims, for the agent: no Harbor gate reads them.
+ */
+export type McpToolAnnotations = {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+};
+
+const MCP_ANNOTATION_HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
 
 export interface RegisterSiteServerOptions {
   origin: string;
@@ -331,8 +351,47 @@ export async function unregisterSiteServer(
 export interface SiteMcpToolListing {
   serverId: string;
   name: string;
+  title?: string;
   description?: string;
-  inputSchema?: unknown;
+  inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
+}
+
+/**
+ * One tool's listing, with the server's `title`, `outputSchema` and MCP
+ * hints passed on under the same checks as a page tool's: a title of at most
+ * 1 KB, an object-typed `outputSchema` within the size cap, only MCP's four
+ * boolean hints. Its `inputSchema` gets the same object-type and size check,
+ * and its `description` must be a string. Unlike a page tool, whose whole sync fails on a bad field,
+ * a malformed field here is left out and the tool is still offered: the
+ * server is a third party the page doesn't control field by field.
+ */
+function siteToolListing(serverId: string, tool: SiteMcpTool): SiteMcpToolListing {
+  const out: SiteMcpToolListing = { serverId, name: tool.name };
+  if (isToolTitleWithinLimit(tool.title) && tool.title !== '') out.title = tool.title;
+  if (typeof tool.description === 'string') out.description = tool.description;
+  // A fresh copy, object-typed as MCP's Tool requires: an MCP SDK client
+  // rejects a whole tools/list with any other. Left out otherwise, so the
+  // agent gets the empty object schema a tool with none gets.
+  const input = tool.inputSchema === undefined ? null : copySchema(tool.inputSchema);
+  if (input && input.type === 'object') out.inputSchema = input;
+  if (tool.outputSchema !== undefined) {
+    // MCP's Tool allows only an object-typed outputSchema, and an MCP SDK
+    // client rejects a whole tools/list with any other.
+    const copy = copySchema(tool.outputSchema);
+    if (copy && copy.type === 'object') out.outputSchema = copy;
+  }
+  const raw = tool.annotations;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const picked: McpToolAnnotations = {};
+    for (const hint of MCP_ANNOTATION_HINTS) {
+      const value = (raw as Record<string, unknown>)[hint];
+      if (typeof value === 'boolean') picked[hint] = value;
+    }
+    if (Object.keys(picked).length > 0) out.annotations = picked;
+  }
+  return out;
 }
 
 /**
@@ -345,7 +404,7 @@ export function listSiteTools(origin: string, tabId: number): SiteMcpToolListing
   for (const entry of registry.values()) {
     if (entry.tabId !== tabId || entry.origin !== origin) continue;
     for (const tool of entry.tools) {
-      out.push({ serverId: entry.serverId, name: tool.name, description: tool.description, inputSchema: tool.inputSchema });
+      out.push(siteToolListing(entry.serverId, tool));
     }
   }
   return out;
