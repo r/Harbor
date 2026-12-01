@@ -225,10 +225,18 @@ const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 // made together are sent as one `page_tools.sync` with the whole list. A
 // page that never registers a tool sends nothing.
 // `waitForToolsUntil()` can hold this flush open past its usual microtask
-// debounce (`pageToolSyncHolds`).
+// debounce (`pageToolSyncHoldTokens`).
 let pageToolSyncPending = false;
 let pageToolsEverSynced = false;
-let pageToolSyncHolds = 0;
+/**
+ * One token per outstanding `waitForToolsUntil()` hold, not just a count:
+ * when the shared deadline below fires, it clears every token in this set,
+ * and a hold's own `release()` only ever removes its own token. A hold
+ * whose promise settles long after the deadline already fired — its token
+ * already gone — finds nothing to remove, so it can't shrink a later,
+ * unrelated hold's count to zero and cut that one's deadline short.
+ */
+const pageToolSyncHoldTokens = new Set<object>();
 /** The single 10-second deadline for every outstanding `waitForToolsUntil()` hold; starts with the first, and later calls can't push it out. */
 let pageToolSyncDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -244,7 +252,7 @@ function schedulePageToolSync(): void {
  * this no-ops and the hold's own release calls it again.
  */
 function flushPageToolSync(): void {
-  if (!pageToolSyncPending || pageToolSyncHolds > 0) return;
+  if (!pageToolSyncPending || pageToolSyncHoldTokens.size > 0) return;
   pageToolSyncPending = false;
   if (pageTools.size === 0 && !pageToolsEverSynced) return;
   pageToolsEverSynced = true;
@@ -2725,17 +2733,20 @@ function isEcmaObject(value: unknown): boolean {
 }
 
 /**
- * WebIDL's USVString conversion: a non-string becomes `""` (used for an
- * optional field that's missing or the wrong type); a string with a lone
- * (unpaired) surrogate gets that code unit replaced with U+FFFD, so the
- * result is always a valid sequence of Unicode scalar values.
+ * WebIDL's USVString conversion: a missing (`undefined`) value becomes
+ * `""` — this is how `registerTool` represents an omitted `title`, which
+ * has no other default to fall back on. A value that's present but not a
+ * string still goes through WebIDL's own `ToString()` coercion (so `42`
+ * becomes `"42"`, not `""`) before the USVString step. A string with a
+ * lone (unpaired) surrogate gets that code unit replaced with U+FFFD, so
+ * the result is always a valid sequence of Unicode scalar values.
  */
 function toUSVString(value: unknown): string {
-  if (typeof value !== 'string') return '';
+  const asString = typeof value === 'string' ? value : value === undefined ? '' : String(value);
   // `String.prototype.toWellFormed` (ES2024) is exactly WebIDL's USVString
   // conversion; this project's TS lib predates it, so reach it dynamically.
-  const toWellFormed = (value as { toWellFormed?: () => string }).toWellFormed;
-  return typeof toWellFormed === 'function' ? toWellFormed.call(value) : value;
+  const toWellFormed = (asString as unknown as { toWellFormed?: () => string }).toWellFormed;
+  return typeof toWellFormed === 'function' ? toWellFormed.call(asString) : asString;
 }
 
 function checkToolSchema(value: unknown, label: string): Record<string, unknown> | undefined {
@@ -2832,8 +2843,10 @@ function registerPageTool(tool: ModelContextTool, options: ModelContextRegisterT
     }
   }
   // `title` is a USVString: an invalid lone surrogate is replaced with
-  // U+FFFD, same as any other USVString-typed field. Missing or non-string
-  // is left out of the record; `Tool.title` then defaults to `""`.
+  // U+FFFD, same as any other USVString-typed field, and a present
+  // non-string value (`42`) goes through WebIDL's own ToString() first
+  // (`"42"`, not dropped). Missing is left out of the record; `Tool.title`
+  // then defaults to `""`.
   const title = toUSVString(tool.title);
   const record: PageToolRecord = {
     name: tool.name,
@@ -2962,7 +2975,7 @@ interface ToolEventInit extends EventInit {
   toolName?: string;
 }
 
-/** Belongs to declarative forms (HBR-186): defined so `ontoolactivated` and `new ToolActivatedEvent()` work, but never fired here. */
+/** Fires on `document.modelContext` right after any tool execution starts — an agent's call or `executeTool()` alike — see `dispatchToolActivated`. */
 class ToolActivatedEvent extends Event {
   readonly #toolName: string;
   constructor(type: string, eventInitDict: ToolEventInit = {}) {
@@ -3046,24 +3059,27 @@ class ModelContext extends EventTarget {
     if (!(#brand in this)) throw new TypeError('Illegal invocation');
     if (arguments.length === 0) throw new TypeError('waitForToolsUntil requires a promise');
     if (this.#inert) throw new DOMException('waitForToolsUntil: not fully active', 'InvalidStateError');
-    pageToolSyncHolds++;
+    const token = {};
+    pageToolSyncHoldTokens.add(token);
     if (pageToolSyncDeadlineTimer === null) {
       pageToolSyncDeadlineTimer = setTimeout(() => {
         pageToolSyncDeadlineTimer = null;
-        pageToolSyncHolds = 0;
+        pageToolSyncHoldTokens.clear();
         flushPageToolSync();
       }, 10_000);
     }
-    let released = false;
     const release = () => {
-      if (released) return;
-      released = true;
-      pageToolSyncHolds = Math.max(0, pageToolSyncHolds - 1);
-      if (pageToolSyncHolds === 0 && pageToolSyncDeadlineTimer !== null) {
-        clearTimeout(pageToolSyncDeadlineTimer);
-        pageToolSyncDeadlineTimer = null;
+      // Already gone — released earlier, or cleared by the deadline above
+      // — means this hold's own cohort already settled; don't touch
+      // whatever's outstanding now, it belongs to a later cohort.
+      if (!pageToolSyncHoldTokens.delete(token)) return;
+      if (pageToolSyncHoldTokens.size === 0) {
+        if (pageToolSyncDeadlineTimer !== null) {
+          clearTimeout(pageToolSyncDeadlineTimer);
+          pageToolSyncDeadlineTimer = null;
+        }
+        flushPageToolSync();
       }
-      if (pageToolSyncHolds === 0) flushPageToolSync();
     };
     Promise.resolve(promise).then(release, release);
     return undefined;
@@ -3121,8 +3137,26 @@ class ModelContext extends EventTarget {
     const controller = new AbortController();
     return new Promise<string>((resolve, reject) => {
       let settled = false;
-      const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
+      // Set synchronously by onAbort, before anything else — including
+      // before the deferred reject below — so the success/failure path a
+      // few lines down can never win a race against an abort that already
+      // happened in the same task: it only has to check this flag, not
+      // guess at ordering. `finish` removes the caller's abort listener as
+      // part of settling, in this same synchronous step, rather than in a
+      // later `.finally()`: once this promise is settled, a caller that
+      // aborts its controller right afterwards (a common cleanup pattern)
+      // must find no listener left to fire, no matter how the two engines
+      // this file runs on happen to order a `.then().finally()` chain
+      // relative to the caller's own continuation.
+      let abortRequested = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (callerSignal) callerSignal.removeEventListener('abort', onAbort);
+        fn();
+      };
       const onAbort = () => {
+        abortRequested = true;
         // The spec's order: reject first, then abort the callback's own
         // signal with an AbortError DOMException (not the caller's raw
         // reason — that's reserved for executeTool()'s own rejection), then
@@ -3162,6 +3196,10 @@ class ModelContext extends EventTarget {
 
       Promise.resolve(resultPromise).then(
         (result) => {
+          // An abort requested in the same task as this settlement must
+          // still win: the deferred reject above will settle this promise
+          // instead, a task later.
+          if (abortRequested) return;
           let serialized: string | undefined;
           try {
             serialized = JSON.stringify(result);
@@ -3175,10 +3213,11 @@ class ModelContext extends EventTarget {
           }
           finish(() => resolve(serialized as string));
         },
-        (e) => finish(() => reject(toOperationError(e))),
-      ).finally(() => {
-        if (callerSignal) callerSignal.removeEventListener('abort', onAbort);
-      });
+        (e) => {
+          if (abortRequested) return;
+          finish(() => reject(toOperationError(e)));
+        },
+      );
     });
   }
 
@@ -3356,8 +3395,7 @@ try {
   // so a page can check `document.modelContext instanceof ModelContext`,
   // Tool (`tool instanceof Tool`), and ToolActivatedEvent / ToolCancelEvent
   // (for ontoolactivated / ontoolcancel listeners a page adds itself).
-  // Harbor never fires ToolActivatedEvent (HBR-186). Defined writable,
-  // configurable and non-enumerable, like a real WebIDL interface object —
+  // Defined writable, configurable and non-enumerable, like a real WebIDL interface object —
   // safeDefineProperty's attributes (used for LanguageModel/agent above)
   // don't match that shape.
   defineInterfaceGlobal('ModelContext', ModelContext);

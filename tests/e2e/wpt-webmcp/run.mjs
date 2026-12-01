@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// WebMCP WPT conformance run (HBR-180 unit U3, amended in unit U4).
+// WebMCP WPT conformance run for document.modelContext.
 //
 // Fetches the applicable web-platform-tests/wpt `webmcp/` test files at a
 // pinned commit (see manifest.mjs), serves them on http://127.0.0.1:8793,
@@ -12,10 +12,11 @@
 // `--gate-on-model-context` is off by default. With it, this also runs a
 // second, diagnostic pass that holds every test behind one extra
 // promise_test waiting for document.modelContext (server.mjs's
-// MODEL_CONTEXT_GATE) — the same approach used to confirm fixes directly
-// during HBR-180's work — and RESULTS.md reports both: the page as it sees
-// the API today (the default pass, where load timing is what it is), and
-// with load timing set aside (clearly labeled as diagnostic).
+// MODEL_CONTEXT_GATE) — the same approach used during this API's
+// development to confirm a fix directly against this run — and
+// RESULTS.md reports both: the page as it sees the API today (the default
+// pass, where load timing is what it is), and with load timing set aside
+// (clearly labeled as diagnostic).
 //
 // Follows docs/agent-workflow.md's "Known pitfalls": the RDP client's
 // evaluateJSAsync returns a grip for the returned promise, not its value, so
@@ -200,13 +201,19 @@ async function runOnce({ gateOnModelContext, label }) {
       // SUBTEST_NOT_APPLICABLE). Those are excluded from this file's own
       // pass/fail numbers and reported separately, by name.
       const exclusions = SUBTEST_NOT_APPLICABLE[relativePath] ?? [];
-      const excludedNames = new Set([...exclusions.map(e => e.name), GATE_SUBTEST_NAME]);
+      const excludedNames = new Set(exclusions.map(e => e.name));
       try {
         const outcome = await runTestFile(testUrl, PER_FILE_TIMEOUT_MS);
-        const excludedSubtests = outcome.tests
+        // The diagnostic gate's own injected subtest (present only in the
+        // --gate-on-model-context pass) is dropped from every count and
+        // label here, silently: it isn't a real WPT subtest, and isn't one
+        // of this file's own SUBTEST_NOT_APPLICABLE exclusions, so it must
+        // never show up as "N subtest(s) excluded" either.
+        const withoutGate = outcome.tests.filter(t => t.name !== GATE_SUBTEST_NAME);
+        const excludedSubtests = withoutGate
           .filter(t => excludedNames.has(t.name))
-          .map(t => ({ name: t.name, reason: exclusions.find(e => e.name === t.name)?.reason ?? 'the diagnostic gate itself' }));
-        const tests = outcome.tests.filter(t => !excludedNames.has(t.name));
+          .map(t => ({ name: t.name, reason: exclusions.find(e => e.name === t.name)?.reason }));
+        const tests = withoutGate.filter(t => !excludedNames.has(t.name));
         results.push({ path: relativePath, ...outcome, tests, excludedSubtests });
         const passed = tests.filter(t => t.status === 'PASS').length;
         console.log(`[wpt-webmcp]   ${outcome.status}: ${passed}/${tests.length} subtests passed${excludedSubtests.length ? ` (${excludedSubtests.length} excluded)` : ''}`);
@@ -353,7 +360,7 @@ async function writeResults(results, diagnosticResults) {
   lines.push(
     'Reproduced on a cold first load and on two subsequent same-session navigations, all three timing ' +
     'the same way. This is a pre-existing, systemic characteristic of Harbor\'s page-API injection, not ' +
-    "something new to document.modelContext or to HBR-180's work; it matches Harbor's own `tests/e2e` " +
+    "something new to document.modelContext; it matches Harbor's own `tests/e2e` " +
     'suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always ' +
     "polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying " +
     "injection timing is tracked separately, as defining page APIs before a page's own scripts run.",
@@ -367,7 +374,7 @@ async function writeResults(results, diagnosticResults) {
     lines.push(
       '**Not a measure of what a page sees today.** This pass holds every test behind one extra ' +
       'promise_test that waits for `document.modelContext` to exist (`server.mjs`\'s `MODEL_CONTEXT_GATE`, ' +
-      'the same approach used to confirm fixes directly against this run during HBR-180\'s work), so the ' +
+      'the same approach used during this API\'s development to confirm fixes directly against this run), so the ' +
       'root cause above cannot hide what these tests otherwise check. Run with ' +
       '`npm run test:wpt-webmcp -- --gate-on-model-context`.',
     );

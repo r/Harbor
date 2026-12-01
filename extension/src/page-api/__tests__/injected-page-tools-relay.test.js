@@ -176,9 +176,11 @@ describe("a tool's title, outputSchema and annotations", () => {
     await tick();
     const [listed] = await p.mc.getTools();
     expect(listed.name).toBe('odd');
-    expect(listed.title).toBe('');
+    // title is a USVString: a present non-string value is converted with
+    // String(), per WebIDL, not dropped to "" (amended: HBR-180 U5).
+    expect(listed.title).toBe('5');
     expect(listed.annotations).toBeNull();
-    expect(Object.keys(p.requests('page_tools.sync').at(-1).payload.tools[0]).sort()).toEqual(['description', 'inputSchema', 'name']);
+    expect(Object.keys(p.requests('page_tools.sync').at(-1).payload.tools[0]).sort()).toEqual(['description', 'inputSchema', 'name', 'title']);
   });
 });
 

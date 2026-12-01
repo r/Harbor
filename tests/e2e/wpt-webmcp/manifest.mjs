@@ -1,7 +1,7 @@
-// Single source of truth for the WebMCP web-platform-tests conformance run
-// (HBR-180 unit U3). Pins the upstream commit, lists the files this runner
-// fetches, and classifies every webmcp/ test file as applicable to a
-// top-frame content-script polyfill, or N/A with a one-line reason.
+// Single source of truth for the WebMCP web-platform-tests conformance run.
+// Pins the upstream commit, lists the files this runner fetches, and
+// classifies every webmcp/ test file as applicable to a top-frame
+// content-script polyfill, or N/A with a one-line reason.
 //
 // Re-pin WPT_COMMIT to update. The classification was done by reading each
 // file's source at that commit (see RESULTS.md for the date and commit).
@@ -106,7 +106,9 @@ export const WINDOW_JS_WRAPPERS = {
 // Every other webmcp/ test file at the pinned commit, with a one-line reason
 // it doesn't apply to Harbor's top-frame-only content-script polyfill.
 export const NOT_APPLICABLE = [
-  // Declarative form API: out of scope for HBR-180 (filed as HBR-186).
+  // The declarative form API (tools declared via HTML attributes on a
+  // <form>, rather than registerTool()) isn't implemented — Harbor's
+  // document.modelContext only covers the imperative API.
   ...[
     'adopt-form-from-removed-iframe.https.html',
     'duplicate-tool-name.https.html',
@@ -134,7 +136,10 @@ export const NOT_APPLICABLE = [
     'toolchange-on-control-add-remove.https.html',
     'toolchange-on-name-change.https.html',
     'unregister-during-executeTool.https.html',
-  ].map(name => ({ path: `webmcp/declarative/${name}`, reason: 'declarative form API: out of scope for HBR-180, filed as HBR-186' })),
+  ].map(name => ({
+    path: `webmcp/declarative/${name}`,
+    reason: "the declarative form API isn't in Harbor's document.modelContext and isn't implemented",
+  })),
 
   // Needs iframes or cross-frame exposure. Harbor injects into the top frame
   // only (`all_frames: false`).

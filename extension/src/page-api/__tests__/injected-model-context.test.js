@@ -319,6 +319,15 @@ describe('getTools', () => {
     expect(t.annotations).toBeNull();
   });
 
+  it('title is a USVString: a lone surrogate is replaced with U+FFFD, and a non-string is converted with String(), not dropped to ""', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('lone', { title: 'x\uD800y' }));
+    await mc.registerTool(tool('num', { title: 42 }));
+    const tools = Object.fromEntries((await mc.getTools()).map((t) => [t.name, t]));
+    expect(tools.lone.title).toBe('x�y');
+    expect(tools.num.title).toBe('42');
+  });
+
   it('a non-empty fromOrigins adds nothing: the result is the same tools', async () => {
     const { mc } = page();
     await mc.registerTool(tool('a'));
@@ -796,12 +805,83 @@ describe('executeTool abort (amended order and already-aborted case)', () => {
     expect(callbackSignal.reason).toBeInstanceOf(DOMException);
     expect(callbackSignal.reason.name).toBe('AbortError');
   });
+
+  // These three windows are races between the caller's abort() and the
+  // callback settling, all within the same task — not covered by the test
+  // above, which attaches its `.catch()` before calling abort() and so
+  // never observes the success path winning a race it should lose.
+  it('window A: abort, then the callback resolves in the same task — rejects, not resolves; toolcancel still fires', async () => {
+    const { mc } = page();
+    let resolveCb;
+    await mc.registerTool(tool('a', {
+      execute: () => new Promise((r) => { resolveCb = r; }),
+    }));
+    const [t] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    const call = mc.executeTool(t, {}, { signal: controller.signal });
+    controller.abort('caller abort');
+    resolveCb('late'); // same task: the callback settles right after abort()
+    await expect(call).rejects.toBe('caller abort');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(1);
+  });
+
+  it('window B: a synchronous (non-promise) result, then abort in the same task as the executeTool() call — rejects, not resolves', async () => {
+    const { mc } = page();
+    await mc.registerTool(tool('a', { execute: () => 'sync value' }));
+    const [t] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    const call = mc.executeTool(t, {}, { signal: controller.signal });
+    controller.abort('caller abort'); // same task: no microtask has run yet
+    await expect(call).rejects.toBe('caller abort');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(1);
+  });
+
+  it('window C: abort right after the call already finished does not fire toolcancel or abort the finished callback\'s signal', async () => {
+    const { mc } = page();
+    let cbSignal;
+    await mc.registerTool(tool('a', {
+      execute: async (_input, { signal }) => { cbSignal = signal; return 'done'; },
+    }));
+    const [t] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    let result;
+    // `.then()` here, not `await`: an `await` on this same call takes an
+    // extra microtask tick before resuming, which (in V8, though not in
+    // Firefox — see the WPT runner's probe evidence) happens to run *after*
+    // this method's own internal `.finally()` cleanup, hiding the race.
+    // Calling abort() from inside a plain `.then()` reaction, the same way
+    // the internal cleanup itself settles, reproduces the real ordering.
+    await new Promise((done) => {
+      mc.executeTool(t, {}, { signal: controller.signal }).then((r) => {
+        result = r;
+        controller.abort('cleanup after completion');
+        done();
+      });
+    });
+    expect(result).toBe('"done"');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(0);
+    expect(cbSignal.aborted).toBe(false);
+  });
 });
 
 describe('waitForToolsUntil (amended: one overall deadline, no-argument TypeError)', () => {
   it('throws a TypeError when called with no argument', () => {
     const { mc } = page();
-    expect(() => mc.waitForToolsUntil()).toThrow(/./);
+    let error;
+    try { mc.waitForToolsUntil(); } catch (e) { error = e; }
+    expect(error).toBeDefined();
+    expect(error.constructor.name).toBe('TypeError');
   });
 
   it('does not throw when called with an explicit undefined (the argument was provided)', () => {
@@ -821,6 +901,29 @@ describe('waitForToolsUntil (amended: one overall deadline, no-argument TypeErro
       await vi.advanceTimersByTimeAsync(4_000); // total 8s: still under the original 10s deadline
       expect(window.postMessage).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2_000); // total 10s: the original deadline fires
+      expect(window.postMessage).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a stale hold's late release does not end a newer hold's own deadline early", async () => {
+    vi.useFakeTimers();
+    try {
+      const { mc, window } = page();
+      let resolveA;
+      mc.waitForToolsUntil(new Promise((r) => { resolveA = r; })); // hold A: starts the deadline, due at 10s
+      mc.registerTool(tool('first'));
+      await vi.advanceTimersByTimeAsync(10_000); // A's deadline fires; A is still outstanding (never released yet)
+      window.postMessage.mockClear();
+      mc.registerTool(tool('second'));
+      mc.waitForToolsUntil(new Promise(() => {})); // hold B at 10s: starts a fresh deadline, due at 20s
+      resolveA(); // A's own release, arriving late, must only affect A's (already-cleared) deadline
+      await Promise.resolve();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(1_000); // total 11s: nowhere near B's 20s deadline
+      expect(window.postMessage).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(9_000); // total 20s: B's own deadline fires
       expect(window.postMessage).toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

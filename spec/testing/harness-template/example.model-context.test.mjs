@@ -178,6 +178,83 @@ describe('document.modelContext in the mock', () => {
     expect(() => globalThis.document.modelContext.waitForToolsUntil()).toThrow(TypeError);
   });
 
+  it('title is a USVString: a lone surrogate is replaced with U+FFFD, and a non-string is converted with String(), not dropped to ""', async () => {
+    await globalThis.document.modelContext.registerTool({
+      name: 'lone_tool', description: 'd', execute: async () => ({}), title: 'x\uD800y',
+    });
+    await globalThis.document.modelContext.registerTool({
+      name: 'num_tool', description: 'd', execute: async () => ({}), title: 42,
+    });
+    const tools = Object.fromEntries((await globalThis.document.modelContext.getTools()).map((t) => [t.name, t]));
+    expect(tools.lone_tool.title).toBe('x�y');
+    expect(tools.num_tool.title).toBe('42');
+  });
+
+  it("registerTool()'s promise settles in a later task, so an abort right after the call still rejects it", async () => {
+    const mc = globalThis.document.modelContext;
+    const controller = new AbortController();
+    const call = mc.registerTool({ name: 'deferred_tool', description: 'd', execute: async () => ({}) }, { signal: controller.signal });
+    controller.abort('why');
+    await expect(call).rejects.toBe('why');
+    expect((await mc.getTools()).some((t) => t.name === 'deferred_tool')).toBe(false);
+  });
+
+  it('executeTool() abort window A: abort, then the callback resolves in the same task — rejects, not resolves; toolcancel still fires', async () => {
+    const mc = globalThis.document.modelContext;
+    let resolveCb;
+    await mc.registerTool({ name: 'win_a', description: 'd', execute: () => new Promise((r) => { resolveCb = r; }) });
+    const [tool] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    const call = mc.executeTool(tool, {}, { signal: controller.signal });
+    controller.abort('caller abort');
+    resolveCb('late');
+    await expect(call).rejects.toBe('caller abort');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(1);
+  });
+
+  it('executeTool() abort window B: a synchronous result, then abort in the same task — rejects, not resolves', async () => {
+    const mc = globalThis.document.modelContext;
+    await mc.registerTool({ name: 'win_b', description: 'd', execute: () => 'sync value' });
+    const [tool] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    const call = mc.executeTool(tool, {}, { signal: controller.signal });
+    controller.abort('caller abort');
+    await expect(call).rejects.toBe('caller abort');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(1);
+  });
+
+  it("executeTool() abort window C: abort right after the call already finished fires neither toolcancel nor the finished callback's own abort", async () => {
+    const mc = globalThis.document.modelContext;
+    let cbSignal;
+    await mc.registerTool({
+      name: 'win_c', description: 'd', execute: async (_input, { signal }) => { cbSignal = signal; return 'done'; },
+    });
+    const [tool] = await mc.getTools();
+    const cancels = [];
+    mc.addEventListener('toolcancel', () => cancels.push(1));
+    const controller = new AbortController();
+    let result;
+    await new Promise((done) => {
+      mc.executeTool(tool, {}, { signal: controller.signal }).then((r) => {
+        result = r;
+        controller.abort('cleanup after completion');
+        done();
+      });
+    });
+    expect(result).toBe('"done"');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(cancels.length).toBe(0);
+    expect(cbSignal.aborted).toBe(false);
+  });
+
   it('keeps only the spec\'s four hints on a registered tool\'s annotations', async () => {
     await globalThis.document.modelContext.registerTool({
       name: 'hinted_tool',

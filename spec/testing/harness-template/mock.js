@@ -637,6 +637,18 @@ export function installWebAgentsMock(global) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
+  /**
+   * WebIDL's USVString conversion, matching the real injected.ts: a missing
+   * (`undefined`) value becomes `""`; a present non-string value (`42`)
+   * still goes through WebIDL's own ToString() first (`"42"`, not dropped);
+   * a string with a lone (unpaired) surrogate gets that code unit replaced
+   * with U+FFFD.
+   */
+  function toUSVString(value) {
+    const asString = typeof value === 'string' ? value : value === undefined ? '' : String(value);
+    return typeof asString.toWellFormed === 'function' ? asString.toWellFormed() : asString;
+  }
+
   // JSON.stringify(undefined) returns undefined rather than throwing; the
   // spec treats both as reasons to reject.
   function checkSerializable(value, label) {
@@ -670,7 +682,7 @@ export function installWebAgentsMock(global) {
   function makeTool(registered) {
     return Object.freeze({
       name: registered.name,
-      title: registered.title ?? '',
+      title: registered.title,
       description: registered.description,
       inputSchema: registered.inputSchema ?? null,
       outputSchema: registered.outputSchema ?? null,
@@ -715,15 +727,33 @@ export function installWebAgentsMock(global) {
    * toolactivated fires right after invoking it, not once it settles; on
    * abort, the returned promise rejects with the caller's reason first,
    * then the callback's own signal aborts with an AbortError DOMException,
-   * then toolcancel fires — all deferred one microtask past the rejection,
-   * so the caller's own .then()/.catch() sees the rejection first.
+   * then toolcancel fires — all deferred a whole task past the rejection,
+   * so the caller's own .then()/.catch() sees the rejection first, and an
+   * abort requested in the same task as a settlement can never lose that
+   * race (see `abortRequested` below).
    */
   function runExecuteTool(dispatch, registered, input, callerSignal) {
     const controller = new AbortController();
     return new Promise((resolve, reject) => {
       let settled = false;
-      const finish = (fn) => { if (!settled) { settled = true; fn(); } };
+      // Set synchronously by onAbort, before anything else, so the
+      // success/failure path below can never settle this promise after an
+      // abort that already happened in the same task — it only checks this
+      // flag, not microtask/macrotask ordering, which differs between
+      // engines (see injected.ts's own version of this fix). `finish`
+      // removes the caller's abort listener as part of settling, in this
+      // same synchronous step, not in a later .finally(): once settled, a
+      // caller that aborts its controller right afterwards (a common
+      // cleanup pattern) must find no listener left to fire.
+      let abortRequested = false;
+      const finish = (fn) => {
+        if (settled) return;
+        settled = true;
+        if (callerSignal) callerSignal.removeEventListener('abort', onAbort);
+        fn();
+      };
       const onAbort = () => {
+        abortRequested = true;
         // Deferred a whole task, not just a microtask: a caller that calls
         // abort() and only attaches its own .catch() afterwards (in a
         // later statement) must still see that reaction queued before
@@ -750,6 +780,7 @@ export function installWebAgentsMock(global) {
 
       Promise.resolve(resultPromise).then(
         (result) => {
+          if (abortRequested) return;
           let serialized;
           try {
             serialized = JSON.stringify(result);
@@ -763,39 +794,47 @@ export function installWebAgentsMock(global) {
           }
           finish(() => resolve(serialized));
         },
-        (e) => finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError'))),
-      ).finally(() => callerSignal?.removeEventListener('abort', onAbort));
+        (e) => {
+          if (abortRequested) return;
+          finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError')));
+        },
+      );
     });
   }
 
   class ModelContext extends EventTarget {
-    async registerTool(tool, options = {}) {
+    registerTool(tool, options = {}) {
       if (!tool || typeof tool.execute !== 'function') {
-        throw new TypeError('registerTool requires an execute callback; there is no "handler" alias');
+        return Promise.reject(new TypeError('registerTool requires an execute callback; there is no "handler" alias'));
       }
-      checkSerializable(tool.inputSchema, 'inputSchema');
-      checkSerializable(tool.outputSchema, 'outputSchema');
-      if (typeof tool.name !== 'string' || !TOOL_NAME_PATTERN.test(tool.name)) {
-        throw new DOMException('registerTool: name must be 1-128 ASCII letters, digits, "_", "-" or "."', 'InvalidStateError');
-      }
-      if (typeof tool.description !== 'string' || ASCII_WHITESPACE_ONLY.test(tool.description)) {
-        throw new DOMException('registerTool: description must not be empty or all whitespace', 'InvalidStateError');
-      }
-      if (modelContextState.tools.has(tool.name)) {
-        throw new DOMException(`registerTool: a tool named "${tool.name}" is already registered`, 'InvalidStateError');
-      }
-      if (options.signal?.aborted) throw options.signal.reason;
-      // Each exposedTo entry is validated the way the spec requires, but
-      // has no effect: Harbor's polyfill runs in the top frame only, so
-      // there's no other frame to expose a tool to.
-      for (const origin of options.exposedTo ?? []) {
-        if (!isPotentiallyTrustworthyOrigin(origin)) {
-          throw new DOMException(`"${origin}" is not a potentially trustworthy origin`, 'SecurityError');
+      try {
+        checkSerializable(tool.inputSchema, 'inputSchema');
+        checkSerializable(tool.outputSchema, 'outputSchema');
+        if (typeof tool.name !== 'string' || !TOOL_NAME_PATTERN.test(tool.name)) {
+          throw new DOMException('registerTool: name must be 1-128 ASCII letters, digits, "_", "-" or "."', 'InvalidStateError');
         }
+        if (typeof tool.description !== 'string' || ASCII_WHITESPACE_ONLY.test(tool.description)) {
+          throw new DOMException('registerTool: description must not be empty or all whitespace', 'InvalidStateError');
+        }
+        if (modelContextState.tools.has(tool.name)) {
+          throw new DOMException(`registerTool: a tool named "${tool.name}" is already registered`, 'InvalidStateError');
+        }
+        if (options.signal?.aborted) throw options.signal.reason;
+        // Each exposedTo entry is validated the way the spec requires, but
+        // has no effect: Harbor's polyfill runs in the top frame only, so
+        // there's no other frame to expose a tool to.
+        for (const origin of options.exposedTo ?? []) {
+          if (!isPotentiallyTrustworthyOrigin(origin)) {
+            throw new DOMException(`"${origin}" is not a potentially trustworthy origin`, 'SecurityError');
+          }
+        }
+      } catch (e) {
+        return Promise.reject(e);
       }
+      const { signal } = options;
       const registered = {
         name: tool.name,
-        title: tool.title,
+        title: toUSVString(tool.title),
         description: tool.description,
         inputSchema: tool.inputSchema,
         outputSchema: tool.outputSchema,
@@ -804,14 +843,25 @@ export function installWebAgentsMock(global) {
       };
       modelContextState.tools.set(tool.name, registered);
       this.dispatchEvent(new Event('toolchange'));
-      if (options.signal) {
-        options.signal.addEventListener('abort', () => {
+      if (signal) {
+        signal.addEventListener('abort', () => {
           if (modelContextState.tools.get(tool.name) === registered) {
             modelContextState.tools.delete(tool.name);
             this.dispatchEvent(new Event('toolchange'));
           }
         }, { once: true });
       }
+      // Everything above is synchronous, matching the real injected.ts's
+      // own synchronous steps; only resolving the promise is deferred to a
+      // later task, so a signal aborted synchronously right after this
+      // call still rejects it — the abort listener's own reject (below)
+      // settles the promise before this deferred resolve can.
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (fn) => { if (!settled) { settled = true; fn(); } };
+        if (signal) signal.addEventListener('abort', () => finish(() => reject(signal.reason)), { once: true });
+        setTimeout(() => finish(() => resolve(undefined)), 0);
+      });
     }
 
     waitForToolsUntil(promise) {

@@ -1,6 +1,6 @@
 # WebMCP web-platform-tests conformance run
 
-Generated 2026-11-30 against [web-platform-tests/wpt@db1f949d93f2](https://github.com/web-platform-tests/wpt/tree/db1f949d93f29c04ae8e7f2c89722c748943cf85/webmcp).
+Generated 2026-12-01 against [web-platform-tests/wpt@db1f949d93f2](https://github.com/web-platform-tests/wpt/tree/db1f949d93f29c04ae8e7f2c89722c748943cf85/webmcp).
 
 Run with `npm run test:wpt-webmcp` from `tests/e2e/`. Add `--gate-on-model-context` to also run the diagnostic pass below. See `README.md` in this directory for what this covers and why.
 
@@ -47,32 +47,32 @@ Run with `npm run test:wpt-webmcp` from `tests/e2e/`. Add `--gate-on-model-conte
 
 | File | Reason |
 | --- | --- |
-| `webmcp/declarative/adopt-form-from-removed-iframe.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/duplicate-tool-name.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-abort.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-detach-toolactivated.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-flexible-types.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-invalid-input.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-navigation.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-no-autosubmit.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-pseudo-classes.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-respondWith-circular-object.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-respondWith-reject.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-respondWith-unserializable.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/executeTool-respondWith.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/execute_tool_change_event.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/execute_tool_submit_from_js.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/form_removal_submit_crash.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/getTools-declarative-schema.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/name-collision-with-imperative-tool.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/no-frame-documents.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/opaque-origin-tools.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/sandboxed-iframe.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/select-multiple-events.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/toolchange-on-attribute-mutation.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/toolchange-on-control-add-remove.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/toolchange-on-name-change.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
-| `webmcp/declarative/unregister-during-executeTool.https.html` | declarative form API: out of scope for HBR-180, filed as HBR-186 |
+| `webmcp/declarative/adopt-form-from-removed-iframe.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/duplicate-tool-name.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-abort.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-detach-toolactivated.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-flexible-types.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-invalid-input.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-navigation.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-no-autosubmit.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-pseudo-classes.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-respondWith-circular-object.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-respondWith-reject.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-respondWith-unserializable.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/executeTool-respondWith.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/execute_tool_change_event.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/execute_tool_submit_from_js.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/form_removal_submit_crash.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/getTools-declarative-schema.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/name-collision-with-imperative-tool.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/no-frame-documents.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/opaque-origin-tools.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/sandboxed-iframe.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/select-multiple-events.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/toolchange-on-attribute-mutation.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/toolchange-on-control-add-remove.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/toolchange-on-name-change.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
+| `webmcp/declarative/unregister-during-executeTool.https.html` | the declarative form API isn't in Harbor's document.modelContext and isn't implemented |
 | `webmcp/imperative/detached-frame-executeTool.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/detached-frame-getTools.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
 | `webmcp/imperative/detached-frame-modelContext.https.html` | needs iframes or cross-frame exposure; Harbor injects only into the top frame |
@@ -122,11 +122,11 @@ Most of a file's subtests are applicable, but these specific ones still need ifr
 
 Most of the failures above share one message: `document.modelContext is undefined`, from the test file's own first line of script. Harbor injects `document.modelContext` via a content script (`run_at: document_start`) that creates a `<script src>` pointing at `page-api/injected.js` (`extension/src/page-api/content-script.ts`, around the `script.src = chrome.runtime.getURL(...)` line). `script.async = false` only orders that script relative to other scripts Harbor itself inserts the same way; it does not block the page's own parser. In Firefox, a dynamically inserted `<script>` like this one runs only once the parser has finished — confirmed directly with a probe page carrying a 1.5-second parser-blocking script before any inline script: Harbor's own script was already in the DOM about 10ms after navigation started, but didn't run until the page reached `readyState: "interactive"`, after the slow script. A page's parse-time scripts — which is what every one of these test files has — never see `document.modelContext`, regardless of network latency.
 
-Reproduced on a cold first load and on two subsequent same-session navigations, all three timing the same way. This is a pre-existing, systemic characteristic of Harbor's page-API injection, not something new to document.modelContext or to HBR-180's work; it matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying injection timing is tracked separately, as defining page APIs before a page's own scripts run.
+Reproduced on a cold first load and on two subsequent same-session navigations, all three timing the same way. This is a pre-existing, systemic characteristic of Harbor's page-API injection, not something new to document.modelContext; it matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying injection timing is tracked separately, as defining page APIs before a page's own scripts run.
 
 ## Diagnostic: with load timing set aside
 
-**Not a measure of what a page sees today.** This pass holds every test behind one extra promise_test that waits for `document.modelContext` to exist (`server.mjs`'s `MODEL_CONTEXT_GATE`, the same approach used to confirm fixes directly against this run during HBR-180's work), so the root cause above cannot hide what these tests otherwise check. Run with `npm run test:wpt-webmcp -- --gate-on-model-context`.
+**Not a measure of what a page sees today.** This pass holds every test behind one extra promise_test that waits for `document.modelContext` to exist (`server.mjs`'s `MODEL_CONTEXT_GATE`, the same approach used during this API's development to confirm fixes directly against this run), so the root cause above cannot hide what these tests otherwise check. Run with `npm run test:wpt-webmcp -- --gate-on-model-context`.
 
 - Applicable files: 26 (23 fully passing)
 - Subtests: 127/131 passed
@@ -134,31 +134,31 @@ Reproduced on a cold first load and on two subsequent same-session navigations, 
 | File | Status | Subtests | Failing subtest messages |
 | --- | --- | --- | --- |
 | `webmcp/idlharness.https.window.js` | ok | 53/53 | — |
-| `webmcp/tool-activated-event.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/tool-cancel-event.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/getTools.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/getTools-imperative-annotations.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/getTools-imperative-schema.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/object-arguments.https.html` | ok | 0/1 | **tool execution requires a JSON Object input argument; and Arrays are Objects** (FAIL): assert_equals: expected "Success" but got "\"Success\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_signal.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_toolchange.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_with_empty_annotation.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_with_schema.https.html` | ok | 4/4 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_no_schema.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_name_validation.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_description_validation.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register_tool_invalid_json_schema.https.html` | ok | 8/8 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register-tool-title.https.html` | ok | 3/3 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/register-tool-input-schema-registers-same-name.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/duplicate_tool_registration.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/tool-re-registration-race.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/executeTool-abort.https.html` | ok | 5/7 | **executeTool() provides a non-aborted default AbortSignal when called without options** (FAIL): assert_equals: expected "success" but got "\"success\""<br>**concurrent executions of the same tool have independent AbortSignals** (FAIL): assert_equals: expected "exec2 result" but got "\"exec2 result\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/executeTool-invalid-dictionary.https.html` | ok | 2/2 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/executeTool-error-window-onerror.https.html` | ok | 6/6 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/executeTool-unregister-resolution-race.https.html` | ok | 1/1 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/exposedTo-invalid-origins.https.html` | ok | 11/12 | **Aborting a signal from a rejected registration must not unregister a later valid tool with the same name** (FAIL): assert_equals: Executing the cached RegisteredTool must run callback2 expected "callback2" but got "\"callback2\""<br>*1 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/model_context.https.html` | ok | 2/2 | *3 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/wait-for-tools-until.https.html` | ok | 3/3 | *2 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/tool-activated-event.https.html` | ok | 4/4 | — |
+| `webmcp/tool-cancel-event.https.html` | ok | 4/4 | — |
+| `webmcp/imperative/getTools.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/getTools-imperative-annotations.https.html` | ok | 4/4 | — |
+| `webmcp/imperative/getTools-imperative-schema.https.html` | ok | 2/2 | — |
+| `webmcp/imperative/object-arguments.https.html` | ok | 0/1 | **tool execution requires a JSON Object input argument; and Arrays are Objects** (FAIL): assert_equals: expected "Success" but got "\"Success\"" |
+| `webmcp/imperative/register_tool_signal.https.html` | ok | 4/4 | — |
+| `webmcp/imperative/register_tool_toolchange.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/register_tool_with_empty_annotation.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/register_tool_with_schema.https.html` | ok | 4/4 | — |
+| `webmcp/imperative/register_tool_no_schema.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/register_tool_name_validation.https.html` | ok | 2/2 | — |
+| `webmcp/imperative/register_tool_description_validation.https.html` | ok | 2/2 | — |
+| `webmcp/imperative/register_tool_invalid_json_schema.https.html` | ok | 8/8 | — |
+| `webmcp/imperative/register-tool-title.https.html` | ok | 3/3 | — |
+| `webmcp/imperative/register-tool-input-schema-registers-same-name.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/duplicate_tool_registration.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/tool-re-registration-race.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/executeTool-abort.https.html` | ok | 5/7 | **executeTool() provides a non-aborted default AbortSignal when called without options** (FAIL): assert_equals: expected "success" but got "\"success\""<br>**concurrent executions of the same tool have independent AbortSignals** (FAIL): assert_equals: expected "exec2 result" but got "\"exec2 result\"" |
+| `webmcp/imperative/executeTool-invalid-dictionary.https.html` | ok | 2/2 | — |
+| `webmcp/imperative/executeTool-error-window-onerror.https.html` | ok | 6/6 | — |
+| `webmcp/imperative/executeTool-unregister-resolution-race.https.html` | ok | 1/1 | — |
+| `webmcp/imperative/exposedTo-invalid-origins.https.html` | ok | 11/12 | **Aborting a signal from a rejected registration must not unregister a later valid tool with the same name** (FAIL): assert_equals: Executing the cached RegisteredTool must run callback2 expected "callback2" but got "\"callback2\"" |
+| `webmcp/imperative/model_context.https.html` | ok | 2/2 | *2 subtest(s) excluded — see "Not applicable subtests" below* |
+| `webmcp/imperative/wait-for-tools-until.https.html` | ok | 3/3 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
 
 ## Spec-versus-WPT: executeTool()'s result
 
