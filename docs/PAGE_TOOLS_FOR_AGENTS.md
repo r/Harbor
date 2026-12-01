@@ -5,9 +5,12 @@ Status: built. This doc records the design and the decisions behind it.
 ## Problem
 
 A page registers tools with `document.modelContext.registerTool()`. Their
-handlers are JavaScript functions in the page. Today only that page's own `window.agent.tools.list`
-and `tools.call` can reach them. Harbor's background never hears about them,
-so neither Harbor's built-in agent nor the person's own ACP agent can call
+handlers are JavaScript functions in the page. At the time this was written,
+only that page's own `window.agent.tools.list` and `tools.call` could reach
+them (those have since been removed with no replacement; a page's own tools
+are read back with `document.modelContext.getTools()`/`executeTool()`
+instead). Harbor's background never heard about them,
+so neither Harbor's built-in agent nor the person's own ACP agent could call
 them.
 
 Site-hosted MCP servers (`agent.mcp.register()`) already reach the agent: the
@@ -193,7 +196,7 @@ A call fails with `ERR_TOOL_FAILED` and is never retried when:
 - no reply arrives within 60 seconds. The call then aborts the page's signal.
 
 The page doesn't see that the agent called a tool, except through its own
-handler running. That matches how `tools.call` works today.
+handler running.
 
 ## 4. Untrusted output
 

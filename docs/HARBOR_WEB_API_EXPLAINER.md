@@ -204,7 +204,7 @@ const session = await agent.requestCapabilities({
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
   ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  budget: { ttlMinutes: 15 },
 });
 
 // Later, when the user takes an action that needs more, ask for the
@@ -274,45 +274,43 @@ agent.run()
 
 ### 3. `mcp:tools.list`
 
-**Purpose**: Allow the origin to enumerate available tools from connected MCP servers.
+**Purpose**: Allow the person's agent, while working for this origin, to see the person's installed MCP tools. The origin itself never gets this list; only the agent does, inside `agent.run()`.
 
 **Capabilities Granted**:
-- List all tools from all connected MCP servers
-- Read tool names, descriptions, and input schemas
-- Discover server IDs providing each tool
+- The built-in `agent.run()` lists the person's installed MCP tools and offers them to the model
+- Read tool names, descriptions, and input schemas (seen by the agent, not the page)
 
-**User-Facing Description**: "List available MCP tools"
+**User-Facing Description**: "Let your agent see your installed tools for this site"
 
 **Risk Level**: Low — Read-only access to tool metadata; no execution capability.
 
 **APIs Gated**:
 ```
-agent.tools.list()
+agent.run()
 ```
 
 ---
 
 ### 4. `mcp:tools.call`
 
-**Purpose**: Allow the origin to execute specific MCP tools.
+**Purpose**: Allow the person's agent, while working for this origin, to call the person's installed MCP tools. A page never calls installed tools directly; only the agent does, inside `agent.run()`.
 
 **Capabilities Granted**:
-- Call tools directly via `agent.tools.call()`
-- Receive tool execution results
+- The built-in `agent.run()` may call the person's installed tools on the person's behalf
 - **Subject to Tool Allowlist**: Only tools explicitly permitted by the user can be called
 
-**User-Facing Description**: "Execute MCP tools on your behalf"
+**User-Facing Description**: "Let your agent use your installed tools on your behalf for this site"
 
 **Risk Level**: High — Tools can perform actions like file system access, API calls, database operations, etc. Risk depends on which tools are allowed.
 
 **Additional Controls**:
-- **Tool Allowlist**: User can restrict which specific tools this origin may call
+- **Tool Allowlist**: User can restrict which specific tools this origin's agent runs may call
 - **Per-Call Validation**: Each tool call is checked against the allowlist
-- **Empty Allowlist = No Access**: If user grants permission but selects no tools, origin cannot call any tools
+- **Empty Allowlist = No Access**: If user grants permission but selects no tools, the agent cannot call any tools for this origin
 
 **APIs Gated**:
 ```
-agent.tools.call()
+agent.run()
 ```
 
 **Tool Allowlist Behavior**:
@@ -583,121 +581,14 @@ if (status.allowedTools) {
 
 ---
 
-#### `agent.tools.list()`
+#### Tools
 
-List all available tools from connected MCP servers.
-
-**Signature:**
-```typescript
-agent.tools.list(): Promise<ToolDescriptor[]>
-```
-
-**Permission Required:** `mcp:tools.list`
-
-**Returns:**
-```typescript
-interface ToolDescriptor {
-  name: string;           // Fully qualified: "serverId/toolName"
-  description?: string;   // Human-readable description
-  inputSchema?: object;   // JSON Schema for arguments
-  serverId?: string;      // The MCP server providing this tool
-}
-```
-
-**Example:**
-```javascript
-const tools = await window.agent.tools.list();
-
-for (const tool of tools) {
-  console.log(`Tool: ${tool.name}`);
-  console.log(`  Description: ${tool.description}`);
-  console.log(`  Input Schema:`, tool.inputSchema);
-}
-```
-
-**Example Output:**
-```javascript
-[
-  {
-    name: 'brave-search/search',
-    description: 'Search the web using Brave Search',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Search query' },
-        count: { type: 'number', description: 'Number of results' }
-      },
-      required: ['query']
-    },
-    serverId: 'brave-search'
-  },
-  {
-    name: 'filesystem/read_file',
-    description: 'Read contents of a file',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path to read' }
-      },
-      required: ['path']
-    },
-    serverId: 'filesystem'
-  }
-]
-```
-
----
-
-#### `agent.tools.call(options)`
-
-Execute a specific MCP tool.
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `tool` | `string` | Fully qualified tool name (`serverId/toolName`) |
-| `args` | `object` | Arguments matching the tool's input schema |
-
-**Permission Required:** `mcp:tools.call` AND tool must be in origin's allowlist
-
-**Returns:** Tool result (type depends on the tool)
-
-**Throws:**
-- `ERR_TOOL_NOT_ALLOWED` — Tool not in allowlist for this origin
-- `ERR_TOOL_FAILED` — Tool execution failed
-
-**Example:**
-```javascript
-// Search the web
-const results = await window.agent.tools.call({
-  tool: 'brave-search/search',
-  args: { query: 'latest AI news', count: 5 }
-});
-
-// Read a file
-const content = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-
-// Save a memory
-await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches its
+own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`). A page cannot list or call the person's
+installed MCP tools directly — only the person's agent does, inside
+`agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus the
+origin's tool allowlist) or `agent.chat.open()` on the person's own agent.
 
 ---
 
@@ -1401,9 +1292,8 @@ return {
         return;
       }
 
-      // List available tools
-      const tools = await window.agent.tools.list();
-      console.log('Available tools:', tools.map(t => t.name));
+      // The agent, not this page, sees and uses the person's installed
+      // tools inside agent.run() — there is no page-facing tool listing.
 
       sendBtn.addEventListener('click', sendMessage);
       input.addEventListener('keypress', (e) => {
@@ -1505,10 +1395,14 @@ ${tab.text.slice(0, 30000)}
 }
 ```
 
-### Example: Tool-Specific Integration
+### Example: Using an Installed Tool Through the Agent
+
+A page cannot call an installed MCP tool directly. It asks the person's
+agent to use it, inside `agent.run()`, and reads the tool's result out of
+the run's events.
 
 ```javascript
-// Memory Tool Integration
+// Memory Tool Integration — routed through the person's agent
 class AIMemory {
   constructor() {
     this.initialized = false;
@@ -1516,33 +1410,41 @@ class AIMemory {
 
   async init() {
     const result = await window.agent.requestPermissions({
-      scopes: ['mcp:tools.call'],
+      scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
       tools: ['memory-server/save_memory', 'memory-server/search_memories']
     });
-    
+
     if (!result.granted) {
       throw new Error('Memory permissions required');
     }
-    
+
     this.initialized = true;
   }
 
   async save(content, metadata = {}) {
     if (!this.initialized) await this.init();
-    
-    return window.agent.tools.call({
-      tool: 'memory-server/save_memory',
-      args: { content, metadata }
-    });
+
+    return this._runAndGetToolResult(
+      `Save this to memory: ${content}`,
+      'memory-server/save_memory'
+    );
   }
 
   async search(query, limit = 10) {
     if (!this.initialized) await this.init();
-    
-    return window.agent.tools.call({
-      tool: 'memory-server/search_memories',
-      args: { query, limit }
-    });
+
+    return this._runAndGetToolResult(
+      `Search memory for: ${query} (limit ${limit})`,
+      'memory-server/search_memories'
+    );
+  }
+
+  async _runAndGetToolResult(task, toolName) {
+    for await (const event of window.agent.run({ task, tools: [toolName] })) {
+      if (event.type === 'tool_result' && event.tool === toolName) return event.result;
+      if (event.type === 'error') throw new Error(event.error);
+    }
+    return null;
   }
 }
 
@@ -1609,11 +1511,13 @@ while (true) {
 
 ### 2. Tool Schema Introspection
 
-Should there be a way to introspect tool schemas before calling them?
+Should there be a way for a page to introspect the schema of its own
+registered tool before calling it? (There is no page-facing way to
+introspect the person's installed tools; only the agent sees those.)
 
 ```javascript
-const schema = await window.agent.tools.describe('brave-search/search');
-// Returns detailed JSON Schema
+const [tool] = await document.modelContext.getTools();
+// tool.inputSchema holds the detailed JSON Schema
 ```
 
 ### 3. Session Persistence
@@ -1662,7 +1566,7 @@ See [docs/WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) fo
 | `ERR_MODEL_FAILED` | LLM request failed | Backend unavailable |
 | `ERR_NOT_IMPLEMENTED` | Feature not available | `web:fetch` in v1 |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed | Operation on destroyed session |
-| `ERR_BUDGET_EXCEEDED` | Session tool budget spent | `session.callTool()` past `maxToolCalls` |
+| `ERR_BUDGET_EXCEEDED` | `agent.run()` tool budget spent | A tool call past the run's `maxToolCalls` |
 | `ERR_TIMEOUT` | Request timed out | Slow backend response |
 | `ERR_INTERNAL` | Internal error | Unexpected failure |
 

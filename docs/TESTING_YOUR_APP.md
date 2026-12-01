@@ -133,9 +133,8 @@ mock.uninstall();
 | `session.prompt()` return value | `mock.languageModel.textSessionResponse = '…'` |
 | `session.promptStreaming()` string chunks | `mock.languageModel.textSessionStreamTokens = ['a', 'b', 'c']` |
 | Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.languageModel.nextError = { code: 'ERR_MODEL_FAILED', message: '…' }` |
-| `agent.tools.list()` | `mock.agent.toolsList = [{ name: '…', description: '…', … }]` |
-| `agent.tools.call()` result | `mock.agent.toolCallResult = { … }` |
-| `agent.tools.call()` error | `mock.agent.toolCallError = { code: 'ERR_TOOL_NOT_FOUND', message: '…' }` |
+| `document.modelContext.getTools()` | Register tools with `document.modelContext.registerTool(...)` before reading them back |
+| `document.modelContext.executeTool()` result/error | Set the tool's own `execute` callback to resolve or throw |
 | `agent.run()` final output | `mock.agent.runOutput = '…'` |
 | `agent.run()` error | `mock.agent.runError = { code: '…', message: '…' }` |
 | Another agent on the site | `mock.agents.addAgent({ name, capabilities }, { onInvoke, onMessage })` |

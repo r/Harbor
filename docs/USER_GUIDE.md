@@ -82,8 +82,8 @@ When you visit a website that uses the Web Agent API, it may request permissions
 2. **Review Scopes**: See what capabilities the site is requesting:
    - `model:prompt` — Generate text with AI
    - `model:tools` — Use AI with tool calling
-   - `mcp:tools.list` — List available tools
-   - `mcp:tools.call` — Execute tools
+   - `mcp:tools.list` — Let your agent see your installed tools for this site
+   - `mcp:tools.call` — Let your agent use your installed tools for this site
    - `browser:activeTab.read` — Read the current page
 3. **Grant or Deny**:
    - **Allow Once** — Temporary permission (expires when you close the tab)
