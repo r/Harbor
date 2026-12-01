@@ -35,11 +35,6 @@ export function installWebAgentsMock(global) {
     textSessionError: null,
     // LanguageModel.availability(): 'available', 'downloadable', 'downloading' or 'unavailable'.
     languageModelAvailability: 'available',
-    toolsList: [
-      { name: 'mock-server/echo', description: 'Echo tool for tests', inputSchema: {}, serverId: 'mock-server' },
-    ],
-    toolCallResult: { result: 'mock result' },
-    toolCallError: null,
     runOutput: 'Mocked agent run output',
     runError: null,
     // A policy refusal every policy-checked call gets, as Harbor's policy
@@ -89,10 +84,12 @@ export function installWebAgentsMock(global) {
   }
 
   // The grants a typed action in requestCapabilities() needs
-  // (extension/src/page-api/injected.ts, scopesForTypedAction).
+  // (extension/src/page-api/injected.ts, scopesForTypedAction). There is no
+  // 'tool.call' action: a session can no longer get tool access at all
+  // (HBR-183) — a page reaches its own tools through document.modelContext,
+  // and the person's installed tools only through agent.run()/agent.chat.open().
   function scopesForTypedAction(action) {
     if (action.startsWith('model.prompt')) return ['model:prompt'];
-    if (action === 'tool.call') return ['mcp:tools.call'];
     if (action === 'browser.read.screenshot') return ['browser:activeTab.read', 'browser:activeTab.screenshot'];
     if (action.startsWith('browser.read.')) return ['browser:activeTab.read'];
     if (action.startsWith('browser.write.')) return ['browser:activeTab.interact'];
@@ -101,33 +98,23 @@ export function installWebAgentsMock(global) {
 
   // Like Harbor: an optional capability the site hasn't been granted is left
   // out; a required one it lacks refuses the whole session. Harbor checks
-  // model:prompt for model access and mcp:tools.call for tools, then its
-  // policy engine. Unlike Harbor, the mock doesn't narrow tools to the site's
-  // tool allowlist or fail on a browser grant the site denied.
+  // model:prompt for model access, then its policy engine. Unlike Harbor,
+  // the mock doesn't fail on a browser grant the site denied.
   async function requestCapabilities(opts = {}) {
     const optional = (opts.optional || []).filter(r => scopesForTypedAction(r.action).every(s => state.granted.has(s)));
     const all = [...(opts.require || []), ...optional];
     const llm = all.some(r => r.action.startsWith('model.prompt'));
-    const tools = [];
-    for (const r of all) {
-      if (r.action === 'tool.call' && r.server && r.toolNames?.length) r.toolNames.forEach(t => tools.push(`${r.server}/${t}`));
-      else if (r.action === 'tool.call' && r.server) tools.push(`${r.server}/*`);
-    }
-    for (const [needed, scope] of [[llm, 'model:prompt'], [tools.length > 0, 'mcp:tools.call']]) {
-      if (needed && !state.granted.has(scope)) {
-        throw createApiError('ERR_PERMISSION_DENIED', `Permission ${scope} required`);
-      }
+    if (llm && !state.granted.has('model:prompt')) {
+      throw createApiError('ERR_PERMISSION_DENIED', 'Permission model:prompt required');
     }
     checkPolicy();
     const capabilities = {
       llm: { allowed: llm },
-      tools: { allowed: tools.length > 0, allowedTools: tools },
       browser: {
         readActiveTab: all.some(r => r.action.startsWith('browser.read.')),
         interact: all.some(r => r.action.startsWith('browser.write.')),
         screenshot: all.some(r => r.action === 'browser.read.screenshot'),
       },
-      ...(opts.budget ? { limits: { maxToolCalls: opts.budget.maxToolCalls } } : {}),
     };
     const sessionId = 'mock-session-' + Math.random().toString(36).slice(2);
     const text = createTextSession();
@@ -142,12 +129,6 @@ export function installWebAgentsMock(global) {
         if (!llm) throw new Error('Session does not have LLM access');
         return text.promptStreaming(input);
       },
-      async callTool(tool, args) {
-        if (!capabilities.tools.allowed) throw new Error('Session does not have tool access');
-        if (!tools.includes(tool)) throw new Error(`Tool ${tool} not allowed in this session`);
-        return agent.tools.call({ tool, args });
-      },
-      listAllowedTools() { return tools; },
       async terminate() {},
     });
   }
@@ -378,17 +359,10 @@ export function installWebAgentsMock(global) {
       list: async () => ({ origin: 'http://localhost', scopes: scopesResult() }),
     },
     agents,
-    tools: {
-      list: async () => state.toolsList,
-      call: async ({ tool, args }) => {
-        checkPolicy();
-        if (state.toolCallError) {
-          const e = createApiError(state.toolCallError.code || 'ERR_TOOL_FAILED', state.toolCallError.message || 'Tool failed');
-          throw e;
-        }
-        return state.toolCallResult;
-      },
-    },
+    // No `tools` namespace: agent.tools.list()/call() are gone, with no
+    // alias (HBR-183). A page reaches its own tools through
+    // document.modelContext; the person's installed tools only through
+    // run() below (or agent.chat.open()).
     run: async function* (options) {
       if (state.policyRefusal) {
         yield { type: 'error', error: { code: state.policyRefusal, message: 'Blocked by policy.' } };
@@ -677,8 +651,8 @@ export function installWebAgentsMock(global) {
     }
   }
 
-  // A registered tool, as getTools() returns it: the Tool interface from the
-  // draft, distinct from the ToolDescriptor agent.tools.list() reports.
+  // A registered tool, as getTools() returns it: the Tool interface from
+  // the WebMCP draft.
   function makeTool(registered) {
     return Object.freeze({
       name: registered.name,
@@ -1033,12 +1007,6 @@ export function installWebAgentsMock(global) {
       set availability(v) { state.languageModelAvailability = v; },
     },
     agent: {
-      get toolsList() { return state.toolsList; },
-      set toolsList(v) { state.toolsList = v; },
-      get toolCallResult() { return state.toolCallResult; },
-      set toolCallResult(v) { state.toolCallResult = v; },
-      get toolCallError() { return state.toolCallError; },
-      set toolCallError(v) { state.toolCallError = v; },
       get runOutput() { return state.runOutput; },
       set runOutput(v) { state.runOutput = v; },
       get runError() { return state.runError; },

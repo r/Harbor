@@ -141,26 +141,13 @@
       <div class="step waiting" data-step="2">
         <div class="step-icon">3</div>
         <div class="step-content">
-          <div class="step-title">Check Available Tools</div>
-          <div class="step-description">List MCP tools from connected servers</div>
-          <pre class="step-code"><span class="keyword">const</span> tools = <span class="keyword">await</span> window.<span class="property">agent</span>.<span class="property">tools</span>.<span class="method">list</span>();
-
-console.<span class="method">log</span>(<span class="string">`Found ${</span>tools.<span class="property">length</span><span class="string">} tools:`</span>);
-tools.<span class="method">forEach</span>(t => console.<span class="method">log</span>(<span class="string">`  • ${</span>t.<span class="property">name</span><span class="string">}`</span>));</pre>
-        </div>
-      </div>
-
-      <div class="step waiting" data-step="3">
-        <div class="step-icon">4</div>
-        <div class="step-content">
           <div class="step-title">Ask "What time is it?"</div>
-          <div class="step-description">Run an AI agent that can use tools to answer</div>
-          <pre class="step-code">// First, ask permission for the discovered time tool:
-const tools = await window.agent.tools.list();
-const time = tools.find(tool =&gt; tool.name === 'time.now');
+          <div class="step-description">Let your agent use its tools to answer — the page never lists or calls them itself</div>
+          <pre class="step-code"><span class="comment">// The page can't list the person's installed tools; it only asks</span>
+<span class="comment">// permission for the one it knows by name, then runs the task.</span>
 await window.agent.requestPermissions({
   scopes: ['mcp:tools.call'],
-  tools: [`${time.serverId}/${time.name}`]
+  tools: ['time-wasm/time.now']
 });
 <span class="keyword">for await</span> (<span class="keyword">const</span> event <span class="keyword">of</span> window.<span class="property">agent</span>.<span class="method">run</span>({
   <span class="property">task</span>: <span class="string">'What is the current time?'</span>,
@@ -176,8 +163,8 @@ await window.agent.requestPermissions({
         </div>
       </div>
 
-      <div class="step waiting" data-step="4">
-        <div class="step-icon">5</div>
+      <div class="step waiting" data-step="3">
+        <div class="step-icon">4</div>
         <div class="step-content">
           <div class="step-title">Display Response</div>
           <div class="step-description">Show the AI's response</div>
@@ -228,25 +215,6 @@ console.<span class="method">log</span>(response);</pre>
         }
       },
       {
-        title: 'Check Available Tools',
-        run: async () => {
-          const tools = await window.agent.tools.list();
-          
-          if (!tools || tools.length === 0) {
-            throw new Error('No MCP tools available.\n\nStart an MCP server first.');
-          }
-          
-          const toolNames = tools.map(t => t.name).slice(0, 8);
-          let output = `Found ${tools.length} tool${tools.length === 1 ? '' : 's'}:\n`;
-          output += toolNames.map(n => `  • ${n}`).join('\n');
-          if (tools.length > 8) {
-            output += `\n  ... and ${tools.length - 8} more`;
-          }
-          
-          return output;
-        }
-      },
-      {
         title: 'Ask "What time is it?"',
         run: async () => {
           // Store the response for the next step
@@ -254,15 +222,14 @@ console.<span class="method">log</span>(response);</pre>
           window._webAgentDemoToolCalls = [];
           window._webAgentDemoThinking = [];
           let tokenText = '';
-          
-          // Listing tools doesn't grant permission to call them. Ask for the
-          // specific tool this walkthrough needs, not every connected server.
-          const tools = await window.agent.tools.list();
-          const time = tools.find(tool => tool.name === 'time.now');
-          if (!time) throw new Error('Start the built-in Time Server in Harbor, then try again.');
+
+          // The page can no longer list the person's installed tools and
+          // call them itself; only the agent behind agent.run() can. Ask
+          // permission for the specific built-in tool this walkthrough
+          // needs, by its known id, not every connected server.
           const permission = await window.agent.requestPermissions({
             scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
-            tools: [`${time.serverId}/${time.name}`],
+            tools: ['time-wasm/time.now'],
             reason: 'Let the walkthrough use the current-time tool.',
           });
           if (!permission.granted) throw new Error('Permission denied for the time tool.');
