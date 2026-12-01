@@ -1139,12 +1139,9 @@ Other implementations may expose their own namespaces as needed.
 enum ApiErrorCode {
   "ERR_PERMISSION_DENIED",
   "ERR_FEATURE_DISABLED",
-  "ERR_TOOL_NOT_ALLOWED",
-  "ERR_TOOL_NOT_FOUND",
   "ERR_TOOL_FAILED",
   "ERR_MODEL_FAILED",
   "ERR_SESSION_NOT_FOUND",
-  "ERR_BUDGET_EXCEEDED",
   "ERR_HARBOR_NOT_FOUND",
   "ERR_TIMEOUT",
   "ERR_INVALID_REQUEST",
@@ -2074,12 +2071,10 @@ See [docs/WEB_AGENTS_API.md#error-handling](../docs/WEB_AGENTS_API.md#error-hand
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call | Tool call, prompt or `agent.run` refused by a user or organization rule |
 | `ERR_QUARANTINED` | The site is quarantined | Any gated call after Harbor's watchdog quarantined the site |
 | `ERR_LABEL_FLOW_BLOCKED` | Data labels can't flow to the destination | A call carries a data label the destination doesn't accept |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist | `tools.call` with blocked tool |
 | `ERR_TOOL_FAILED` | Tool execution failed | MCP tool error, or a page tool whose handler threw or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed | Backend unavailable |
 | `ERR_NOT_IMPLEMENTED` | Feature not available | `web:fetch` in v1 |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed | Operation on destroyed session |
-| `ERR_BUDGET_EXCEEDED` | `agent.run()` tool budget spent | A tool call past the run's `maxToolCalls` |
 | `ERR_TIMEOUT` | Request timed out | Slow backend response |
 | `ERR_INTERNAL` | Internal error | Unexpected failure |
 

@@ -479,9 +479,6 @@ for await (const event of window.agent.run({
   tools: ['time-wasm/time.now'],
 })) {
   if (event.type === 'tool_result') console.log('Current time:', event.result);
-  if (event.type === 'error' && event.code === 'ERR_TOOL_NOT_FOUND') {
-    console.log('Tool not available');
-  }
 }
 ```
 
@@ -1023,12 +1020,6 @@ try {
     case 'ERR_PERMISSION_DENIED':
       console.log('User denied permission');
       break;
-    case 'ERR_TOOL_NOT_FOUND':
-      console.log('Tool does not exist');
-      break;
-    case 'ERR_TOOL_NOT_ALLOWED':
-      console.log('Tool not in allowlist');
-      break;
     case 'ERR_TIMEOUT':
       console.log('Request timed out');
       break;
@@ -1065,12 +1056,9 @@ try {
 
 | Code | Description |
 |------|-------------|
-| `ERR_TOOL_NOT_FOUND` | Tool does not exist |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
 | `ERR_TOOL_FAILED` | Tool execution failed, its handler threw, or it didn't answer within 60 seconds |
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
-| `ERR_BUDGET_EXCEEDED` | An `agent.run()`'s `maxToolCalls` budget is spent |
 | `ERR_NOT_SUPPORTED` | `LanguageModel.create()`: neither Harbor's built-in model nor an agent can answer (`LanguageModel.availability()` would report `"unavailable"`) |
 
 **Agents and multi-agent**

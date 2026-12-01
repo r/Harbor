@@ -915,14 +915,11 @@ All APIs use consistent error codes. See [docs/WEB_AGENTS_API.md#error-handling]
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call |
 | `ERR_QUARANTINED` | Harbor has quarantined the site |
 | `ERR_LABEL_FLOW_BLOCKED` | The call carries a data label the destination doesn't accept |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
-| `ERR_TOOL_NOT_FOUND` | Tool does not exist |
 | `ERR_TOOL_FAILED` | Tool execution failed, or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_NOT_IMPLEMENTED` | Feature not available |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded for run |
 | `ERR_INTERNAL` | Internal error |
 
 **Example:**

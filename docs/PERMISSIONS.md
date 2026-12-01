@@ -600,9 +600,6 @@ try {
     case 'ERR_LABEL_FLOW_BLOCKED':
       // The input carries a data label this action doesn't accept.
       break;
-    case 'ERR_BUDGET_EXCEEDED':
-      // The run used up its maxToolCalls.
-      break;
     case 'ERR_FEATURE_DISABLED':
       // The person switched this family of the API off in the sidebar.
       break;

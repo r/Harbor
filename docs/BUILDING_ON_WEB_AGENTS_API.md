@@ -432,10 +432,6 @@ try {
     case 'ERR_PERMISSION_DENIED':
       // User denied, or a required scope was missing and they declined; show fallback or re-request
       break;
-    case 'ERR_TOOL_NOT_FOUND':
-    case 'ERR_TOOL_NOT_ALLOWED':
-      // Tool missing or not in allowlist
-      break;
     case 'ERR_HARBOR_NOT_FOUND':
       // Harbor extension not installed
       break;
@@ -448,7 +444,7 @@ try {
 }
 ```
 
-**Common codes:** `ERR_FEATURE_DISABLED`, `ERR_PERMISSION_DENIED`, `ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`, `ERR_TOOL_NOT_FOUND`, `ERR_TOOL_NOT_ALLOWED`, `ERR_TOOL_FAILED`, `ERR_MODEL_FAILED`, `ERR_SESSION_NOT_FOUND`, `ERR_BUDGET_EXCEEDED`, `ERR_HARBOR_NOT_FOUND`, `ERR_AGENT_NOT_FOUND`, `ERR_TIMEOUT`, `ERR_INTERNAL`. See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
+**Common codes:** `ERR_FEATURE_DISABLED`, `ERR_PERMISSION_DENIED`, `ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`, `ERR_TOOL_FAILED`, `ERR_MODEL_FAILED`, `ERR_SESSION_NOT_FOUND`, `ERR_HARBOR_NOT_FOUND`, `ERR_AGENT_NOT_FOUND`, `ERR_TIMEOUT`, `ERR_INTERNAL`. See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
 
 ---
 

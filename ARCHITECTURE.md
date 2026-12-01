@@ -865,31 +865,6 @@ Tools available for invocation
 
 ---
 
-## Rate Limiting
-
-| Limit | Default | Purpose |
-|-------|---------|---------|
-| `maxCallsPerRun` | 5 | Prevent runaway agent loops |
-| `maxConcurrentPerOrigin` | 2 | Fair resource sharing |
-| `defaultTimeoutMs` | 30,000 | Prevent hanging calls |
-
-### Budget Tracking
-
-```typescript
-// Create a run with budget
-const run = rateLimiter.createRun(origin, 5);
-
-// Each tool call decrements budget
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → Budget: 5 → 4
-
-// Exceeding budget returns error
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → ERR_BUDGET_EXCEEDED
-```
-
----
-
 ## Server Lifecycle
 
 ```
@@ -946,13 +921,11 @@ A sample of the codes these layers return:
 | `ERR_TIMEOUT` | Request timed out |
 | `ERR_INVALID_REQUEST` | Invalid request format |
 | `ERR_PERMISSION_DENIED` | Permission denied by user or policy |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
 | `ERR_SESSION_NOT_FOUND` | Session not found |
 | `ERR_AGENT_NOT_FOUND` | Agent not found |
 | `ERR_TOOL_FAILED` | Tool execution failed |
 | `ERR_MODEL_FAILED` | Model/LLM execution failed |
 | `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting requests |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded (tool calls, tokens, etc.) |
 | `ERR_INTERNAL` | Internal error |
 
 See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handling) for the full list.

@@ -676,7 +676,6 @@ type ApiErrorCode =
   | 'ERR_BLOCKED_BY_POLICY'    // A policy rule denied the call
   | 'ERR_QUARANTINED'          // Harbor has quarantined the site
   | 'ERR_LABEL_FLOW_BLOCKED'   // A call carries a data label the destination doesn't accept
-  | 'ERR_TOOL_NOT_ALLOWED'     // Tool not in allowlist
   | 'ERR_TOOL_FAILED'          // Tool execution failed, or didn't answer in time
   | 'ERR_MODEL_FAILED'         // LLM request failed
   | 'ERR_NOT_IMPLEMENTED'      // Feature not available

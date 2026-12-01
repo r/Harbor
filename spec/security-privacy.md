@@ -162,20 +162,20 @@ Users can restrict which tools each origin may call:
 
 ### Per-Call Validation
 
-Every tool call is validated:
+A page can't call the person's installed tools itself. When the person's agent calls one while working for a site, in `agent.run()`, every call is checked:
 
 ```
-tool.call("filesystem/read_file", {...})
+agent wants "filesystem/read_file"
         │
         ▼
 ┌─────────────────────────────┐
-│ 1. Check mcp:tools.call     │──▶ ERR_PERMISSION_DENIED
-│    permission               │
+│ 1. Check mcp:tools.call     │──▶ the agent is told tools aren't
+│    permission               │    allowed, and answers without them
 └─────────────────────────────┘
         │ ✓
         ▼
 ┌─────────────────────────────┐
-│ 2. Check tool in allowlist  │──▶ ERR_TOOL_NOT_ALLOWED
+│ 2. Check tool in allowlist  │──▶ not listed: Harbor asks the person
 └─────────────────────────────┘
         │ ✓
         ▼
@@ -279,7 +279,7 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 |-------|----------------|
 | The origin comes from the browser, not from the page. Calls without an origin are refused. | `extension/src/page-api/background.ts` (`originFromSender`), `extension/src/agents/background-router.ts` (`routeAgentMessage`) |
 | `agent.run()` offers the model only the tools the user allowed for that origin. With no allowlist, it offers none. | `extension/src/page-api/background.ts` (the `agent.run` handler) |
-| A direct tool call outside the allowlist is refused with `ERR_TOOL_NOT_ALLOWED`. | `extension/src/page-api/handlers/tool-handlers.ts` |
+| A page has no direct way to call the person's installed tools. Only the person's agent can call them, through `agent.run()`. | `extension/src/page-api/injected.ts` (no `agent.tools`), `extension/src/page-api/agent-backend.ts` |
 | Each session keeps its own history. Every prompt is checked against the origin that created the session, so one origin can't read or extend another's session. | `extension/src/page-api/handlers/ai-handlers.ts` (`resolveTextSession`), `extension/src/sessions/registry.ts` (`getValidatedSession`) |
 | The model sees what the page passes in, the results of granted tools, and page content read through a granted browser API. It doesn't see other sessions, or tabs the site didn't open. | — |
 
