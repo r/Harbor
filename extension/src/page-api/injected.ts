@@ -42,6 +42,22 @@ function dwarn(...args: unknown[]): void {
 // =============================================================================
 // Feature Flags
 // =============================================================================
+//
+// No surface's *shape* depends on these any more (HBR-187): every member
+// below always exists, calls through, and the background refuses the call
+// when its flag is off (policy/feature-flag-set.ts's featureRefusal). This
+// section only has to track the *current* flags for the handful of things
+// that read them locally — window.agent.capabilities(), the `agent-ready`
+// event, and agent.agents.onMessage/onInvoke (which never cross to the
+// background at all, so there's no server-side gate to rely on for them).
+//
+// This script runs at document_start, before the isolated-world content
+// script (page-api/content-script.ts) necessarily has the real flags from
+// chrome.storage, let alone has posted them here — so `liveFlags` starts
+// at these defaults (mirroring policy/feature-flag-set.ts's DEFAULT_FLAGS,
+// which this standalone script can't import) and is updated in place
+// whenever a flags message arrives, including the content script's own
+// first delivery.
 
 interface FeatureFlags {
   textGeneration: boolean;
@@ -52,52 +68,51 @@ interface FeatureFlags {
   multiAgent: boolean;
 }
 
-// Read feature flags from injected JSON element
+const liveFlags: FeatureFlags = {
+  textGeneration: true,
+  toolCalling: true,
+  toolAccess: true,
+  browserInteraction: false,
+  browserControl: false,
+  multiAgent: false,
+};
+
 function getFeatureFlags(): FeatureFlags {
-  const defaults: FeatureFlags = {
-    textGeneration: true,
-    toolCalling: true,
-    toolAccess: true,
-    browserInteraction: false,
-    browserControl: false,
-    multiAgent: false,
-  };
-
-  try {
-    const flagsElement = document.getElementById('harbor-page-api-flags');
-    if (flagsElement?.textContent) {
-      const parsed = JSON.parse(flagsElement.textContent) as Partial<FeatureFlags>;
-      return { ...defaults, ...parsed };
-    }
-  } catch {
-    // Ignore parse errors, use defaults
-  }
-
-  return defaults;
+  return liveFlags;
 }
 
-const FEATURE_FLAGS = getFeatureFlags();
-
-/**
- * Create a function that throws ERR_FEATURE_DISABLED for disabled features.
- */
-function featureDisabled(featureName: string): () => never {
-  return () => {
-    const err = new Error(`Feature "${featureName}" is not enabled. Enable it in Web Agents API settings.`);
-    (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-    throw err;
-  };
+function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
+  return !!value && typeof value === 'object';
 }
 
+/** Whether a native LanguageModel was found at registration time (bottom of this file) — set once, read here. */
+let languageModelAlreadyDetected = false;
+
 /**
- * Create an async function that rejects with ERR_FEATURE_DISABLED for disabled features.
+ * Fires `agent-ready`, reporting the live flags (HBR-187): once at
+ * registration (with whatever's known then — usually still the defaults,
+ * since the content script's own delivery hasn't arrived yet), and again
+ * every time the content script delivers a changed set, so a page that
+ * reads `event.detail.features` doesn't need to guess which firing has
+ * the real values.
  */
-function featureDisabledAsync(featureName: string): () => Promise<never> {
-  return async () => {
-    const err = new Error(`Feature "${featureName}" is not enabled. Enable it in Web Agents API settings.`);
-    (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-    throw err;
-  };
+function dispatchAgentReady(): void {
+  window.dispatchEvent(
+    new CustomEvent('agent-ready', {
+      detail: {
+        version: '1.0.0',
+        languageModelDetected: languageModelAlreadyDetected,
+        features: {
+          textGeneration: liveFlags.textGeneration,
+          toolCalling: liveFlags.toolCalling,
+          toolAccess: liveFlags.toolAccess,
+          browserInteraction: liveFlags.browserInteraction,
+          browserControl: liveFlags.browserControl,
+          multiAgent: liveFlags.multiAgent,
+        },
+      },
+    }),
+  );
 }
 
 // =============================================================================
@@ -456,6 +471,61 @@ const pendingRequests = new Map<
 
 const streamListeners = new Map<string, (event: StreamToken, done: boolean) => void>();
 
+// Whether the isolated-world content script (page-api/content-script.ts)
+// has attached its own message listener yet. The two content scripts run
+// in different worlds at the same run_at ("document_start"); their
+// relative order isn't guaranteed (HBR-187) the way it was under the old
+// mechanism, where this script only ever ran as a <script src> the
+// content script itself appended, well after that script had already
+// finished executing. A request posted here before the content script is
+// listening would otherwise be silently lost — window.postMessage doesn't
+// replay a message nothing was listening for — so outbound traffic is
+// queued until the content script's own readiness ping arrives, then sent
+// in order.
+let contentScriptReady = false;
+const outboundQueue: Array<Record<string, unknown>> = [];
+
+/** Post one message to the content script, queuing it if that script isn't listening yet (see above). */
+function postToContentScript(message: Record<string, unknown>): void {
+  if (contentScriptReady) {
+    window.postMessage({ channel: CHANNEL, ...message }, '*');
+  } else {
+    outboundQueue.push(message);
+  }
+}
+
+// The content script's readiness ping, and its current feature flags —
+// sent once it has them and again whenever they change
+// (content-script.ts's sendCurrentFlags). Never from the page itself,
+// which has no reason to send either and gains nothing by forging them:
+// the background re-checks the real flags for every call that needs one
+// (policy/feature-flag-set.ts's featureRefusal), so a flags message is
+// only ever this script's own best current knowledge, never a grant.
+window.addEventListener('message', (event: MessageEvent) => {
+  if (event.source !== window) return;
+  const data = event.data as { channel?: string; contentScriptReady?: boolean; flags?: unknown };
+  if (data?.channel !== CHANNEL) return;
+
+  if (data.contentScriptReady === true) {
+    if (contentScriptReady) return;
+    contentScriptReady = true;
+    for (const message of outboundQueue) {
+      window.postMessage({ channel: CHANNEL, ...message }, '*');
+    }
+    outboundQueue.length = 0;
+    return;
+  }
+
+  if (isFeatureFlags(data.flags)) {
+    Object.assign(liveFlags, data.flags);
+    // Safe to fire here unconditionally: this listener only ever runs
+    // asynchronously (a posted message), by which time the registration
+    // block at the bottom of this module — itself synchronous — has
+    // already run.
+    dispatchAgentReady();
+  }
+});
+
 // Initialize transport
 window.addEventListener('message', (event: MessageEvent) => {
   if (event.source !== window) return;
@@ -593,7 +663,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
       if (!pendingRequests.has(id)) return;
       pendingRequests.delete(id);
       clearTimeout(timer);
-      window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+      postToContentScript({ abort: { id } });
       reject(externalSignal?.reason);
     };
     if (externalSignal) {
@@ -615,7 +685,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
       },
     });
 
-    window.postMessage({ channel: CHANNEL, request: { id, type, payload } }, '*');
+    postToContentScript({ request: { id, type, payload } });
 
     timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
@@ -624,7 +694,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
         // a hung createTextSession keeps the agent process running
         // unobserved, and a hung session.prompt would block every later
         // prompt still queued behind it on the same session.
-        window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+        postToContentScript({ abort: { id } });
         const err = new Error('Request timeout');
         (err as Error & { code?: string }).code = 'ERR_TIMEOUT';
         reject(err);
@@ -691,7 +761,7 @@ function createStreamIterable<T extends StreamToken>(
       });
 
       // Send the request
-      window.postMessage({ channel: CHANNEL, request: { id, type, payload } }, '*');
+      postToContentScript({ request: { id, type, payload } });
 
       return {
         async next(): Promise<IteratorResult<T>> {
@@ -723,7 +793,7 @@ function createStreamIterable<T extends StreamToken>(
             rejectNext = null;
           }
           // Send abort signal
-          window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+          postToContentScript({ abort: { id } });
           return { done: true, value: undefined };
         },
       };
@@ -1400,175 +1470,148 @@ interface BrowserElement {
   rect?: { x: number; y: number; width: number; height: number };
 }
 
-// Create browser API object
+// Create browser API object. Every member always exists and calls
+// through regardless of browserInteraction/browserControl — the
+// background refuses the call when its flag is off (HBR-187;
+// policy/feature-flag-set.ts's featureRefusal).
 function createBrowserApi() {
   return Object.freeze({
     activeTab: Object.freeze({
       /**
        * Get the active tab's URL, title and main text.
        */
-      readability: FEATURE_FLAGS.browserInteraction || FEATURE_FLAGS.browserControl
-        ? async function(): Promise<ReadabilityContent> {
-            return sendRequest<ReadabilityContent>('agent.browser.activeTab.readability');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async readability(): Promise<ReadabilityContent> {
+        return sendRequest<ReadabilityContent>('agent.browser.activeTab.readability');
+      },
 
       /**
        * Get visible interactive elements on the page.
        */
-      getElements: FEATURE_FLAGS.browserInteraction
-        ? async function(): Promise<BrowserElement[]> {
-            return sendRequest<BrowserElement[]>('agent.browser.activeTab.getElements');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async getElements(): Promise<BrowserElement[]> {
+        return sendRequest<BrowserElement[]>('agent.browser.activeTab.getElements');
+      },
 
       /**
        * Click an element by ref.
        */
-      click: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.click', { ref });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async click(ref: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.click', { ref });
+      },
 
       /**
        * Fill a form field.
        */
-      fill: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string, value: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.fill', { ref, value });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async fill(ref: string, value: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.fill', { ref, value });
+      },
 
       /**
        * Scroll the page.
        */
-      scroll: FEATURE_FLAGS.browserInteraction
-        ? async function(direction: 'up' | 'down' | 'left' | 'right', amount?: number): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.scroll', { direction, amount });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async scroll(direction: 'up' | 'down' | 'left' | 'right', amount?: number): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.scroll', { direction, amount });
+      },
 
       /**
        * Select an option from a dropdown.
        */
-      select: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string, value: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.select', { ref, value });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async select(ref: string, value: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.select', { ref, value });
+      },
 
       /**
        * Take a screenshot.
        */
-      screenshot: FEATURE_FLAGS.browserInteraction
-        ? async function(): Promise<{ dataUrl: string }> {
-            return sendRequest('agent.browser.activeTab.screenshot');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async screenshot(): Promise<{ dataUrl: string }> {
+        return sendRequest('agent.browser.activeTab.screenshot');
+      },
     }),
 
     /**
      * Navigate to a URL.
      */
-    navigate: FEATURE_FLAGS.browserControl
-      ? async function(url: string): Promise<{ success: boolean }> {
-          return sendRequest('agent.browser.navigate', { url });
-        }
-      : featureDisabledAsync('browserControl'),
+    async navigate(url: string): Promise<{ success: boolean }> {
+      return sendRequest('agent.browser.navigate', { url });
+    },
 
     /**
      * Fetch a URL (CORS-bypassing).
      */
-    fetch: FEATURE_FLAGS.browserControl
-      ? async function(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }> {
-          return sendRequest('agent.browser.fetch', { url, options });
-        }
-      : featureDisabledAsync('browserControl'),
+    async fetch(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }> {
+      return sendRequest('agent.browser.fetch', { url, options });
+    },
 
     /**
      * Tab management (browserControl required).
      */
-    tabs: FEATURE_FLAGS.browserControl
-      ? Object.freeze({
-          async list(): Promise<Array<{
-            id: number;
-            url: string;
-            title: string;
-            active: boolean;
-            index: number;
-            windowId: number;
-            favIconUrl?: string;
-            status?: 'loading' | 'complete';
-            canControl: boolean;
-          }>> {
-            return sendRequest('agent.browser.tabs.list');
-          },
-          async create(options: {
-            url: string;
-            active?: boolean;
-            index?: number;
-            windowId?: number;
-          }): Promise<{
-            id: number;
-            url: string;
-            title: string;
-            active: boolean;
-            index: number;
-            windowId: number;
-            canControl: boolean;
-          }> {
-            return sendRequest('agent.browser.tabs.create', options);
-          },
-          async close(tabId: number): Promise<boolean> {
-            return sendRequest('agent.browser.tabs.close', { tabId });
-          },
-        })
-      : {
-          list: featureDisabledAsync('browserControl'),
-          create: featureDisabledAsync('browserControl'),
-          close: featureDisabledAsync('browserControl'),
-        },
+    tabs: Object.freeze({
+      async list(): Promise<Array<{
+        id: number;
+        url: string;
+        title: string;
+        active: boolean;
+        index: number;
+        windowId: number;
+        favIconUrl?: string;
+        status?: 'loading' | 'complete';
+        canControl: boolean;
+      }>> {
+        return sendRequest('agent.browser.tabs.list');
+      },
+      async create(options: {
+        url: string;
+        active?: boolean;
+        index?: number;
+        windowId?: number;
+      }): Promise<{
+        id: number;
+        url: string;
+        title: string;
+        active: boolean;
+        index: number;
+        windowId: number;
+        canControl: boolean;
+      }> {
+        return sendRequest('agent.browser.tabs.create', options);
+      },
+      async close(tabId: number): Promise<boolean> {
+        return sendRequest('agent.browser.tabs.close', { tabId });
+      },
+    }),
 
     /**
      * Spawned tab operations - for tabs this origin created.
      */
-    tab: FEATURE_FLAGS.browserControl
-      ? Object.freeze({
-          /**
-           * Extract readable content from a tab this origin created.
-           */
-          async readability(tabId: number): Promise<ReadabilityContent> {
-            return sendRequest('agent.browser.tab.readability', { tabId });
-          },
+    tab: Object.freeze({
+      /**
+       * Extract readable content from a tab this origin created.
+       */
+      async readability(tabId: number): Promise<ReadabilityContent> {
+        return sendRequest('agent.browser.tab.readability', { tabId });
+      },
 
-          /**
-           * Get HTML content from a tab this origin created.
-           * @param tabId - The tab ID
-           * @param selector - Optional CSS selector to scope the HTML extraction
-           */
-          async getHtml(tabId: number, selector?: string): Promise<{
-            html: string;
-            url: string;
-            title: string;
-          }> {
-            return sendRequest('agent.browser.tab.getHtml', { tabId, selector });
-          },
+      /**
+       * Get HTML content from a tab this origin created.
+       * @param tabId - The tab ID
+       * @param selector - Optional CSS selector to scope the HTML extraction
+       */
+      async getHtml(tabId: number, selector?: string): Promise<{
+        html: string;
+        url: string;
+        title: string;
+      }> {
+        return sendRequest('agent.browser.tab.getHtml', { tabId, selector });
+      },
 
-          /**
-           * Wait for a tab to finish loading.
-           * @param tabId - The tab ID
-           * @param options - Optional timeout in milliseconds (default 30000)
-           */
-          async waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void> {
-            return sendRequest('agent.browser.tab.waitForLoad', { tabId, ...options });
-          },
-        })
-      : {
-          readability: featureDisabledAsync('browserControl'),
-          getHtml: featureDisabledAsync('browserControl'),
-          waitForLoad: featureDisabledAsync('browserControl'),
-        },
+      /**
+       * Wait for a tab to finish loading.
+       * @param tabId - The tab ID
+       * @param options - Optional timeout in milliseconds (default 30000)
+       */
+      async waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void> {
+        return sendRequest('agent.browser.tab.waitForLoad', { tabId, ...options });
+      },
+    }),
   });
 }
 
@@ -2183,7 +2226,7 @@ const agentApi = Object.freeze({
     };
     scopes: PermissionScope[];
   } {
-    const f = FEATURE_FLAGS;
+    const f = liveFlags;
     return {
       apiVersion: API_VERSION,
       features: {
@@ -2221,62 +2264,60 @@ const agentApi = Object.freeze({
     };
   },
 
-  tools: FEATURE_FLAGS.toolAccess
-    ? Object.freeze({
-        async list(): Promise<ToolDescriptor[]> {
-          // 1. Fetch MCP tools from background/Harbor
-          const mcpTools = await sendRequest<ToolDescriptor[]>('agent.tools.list');
+  // Always present and calling through, regardless of toolAccess — the
+  // background refuses agent.tools.list/call itself when it's off
+  // (HBR-187).
+  tools: Object.freeze({
+    async list(): Promise<ToolDescriptor[]> {
+      // 1. Fetch MCP tools from background/Harbor
+      const mcpTools = await sendRequest<ToolDescriptor[]>('agent.tools.list');
 
-          // 2. Build page tool descriptors (serverId: 'page', prefixed name)
-          const pageToolDescriptors: ToolDescriptor[] = Array.from(pageTools.values()).map(pt => ({
-            name: `page/${pt.name}`,
-            description: pt.description,
-            inputSchema: pt.inputSchema,
-            serverId: 'page',
-          }));
+      // 2. Build page tool descriptors (serverId: 'page', prefixed name)
+      const pageToolDescriptors: ToolDescriptor[] = Array.from(pageTools.values()).map(pt => ({
+        name: `page/${pt.name}`,
+        description: pt.description,
+        inputSchema: pt.inputSchema,
+        serverId: 'page',
+      }));
 
-          // 3. Merge: MCP tools first, page tools appended
-          return [...mcpTools, ...pageToolDescriptors];
-        },
+      // 3. Merge: MCP tools first, page tools appended
+      return [...mcpTools, ...pageToolDescriptors];
+    },
 
-        async call(options: { tool: string; args?: Record<string, unknown> }): Promise<unknown> {
-          const { tool, args = {} } = options;
+    async call(options: { tool: string; args?: Record<string, unknown> }): Promise<unknown> {
+      const { tool, args = {} } = options;
 
-          // Check if this is a page tool (serverId 'page' prefix or bare name match)
-          let pageToolName: string | null = null;
-          if (tool.startsWith('page/')) {
-            pageToolName = tool.slice('page/'.length);
-          } else if (pageTools.has(tool)) {
-            // Bare name also works if it matches a registered page tool
-            pageToolName = tool;
-          }
+      // Check if this is a page tool (serverId 'page' prefix or bare name match)
+      let pageToolName: string | null = null;
+      if (tool.startsWith('page/')) {
+        pageToolName = tool.slice('page/'.length);
+      } else if (pageTools.has(tool)) {
+        // Bare name also works if it matches a registered page tool
+        pageToolName = tool;
+      }
 
-          if (pageToolName) {
-            const descriptor = pageTools.get(pageToolName);
-            if (!descriptor) {
-              const err = new Error(`Page tool "${pageToolName}" not found`);
-              (err as Error & { code?: string }).code = 'ERR_TOOL_NOT_FOUND';
-              throw err;
-            }
+      if (pageToolName) {
+        const descriptor = pageTools.get(pageToolName);
+        if (!descriptor) {
+          const err = new Error(`Page tool "${pageToolName}" not found`);
+          (err as Error & { code?: string }).code = 'ERR_TOOL_NOT_FOUND';
+          throw err;
+        }
 
-            // Execute the handler in page context
-            try {
-              return await Promise.resolve(descriptor.execute(args, { signal: new AbortController().signal }));
-            } catch (e) {
-              const err = new Error(e instanceof Error ? e.message : 'Page tool failed');
-              (err as Error & { code?: string }).code = 'ERR_TOOL_FAILED';
-              throw err;
-            }
-          }
+        // Execute the handler in page context
+        try {
+          return await Promise.resolve(descriptor.execute(args, { signal: new AbortController().signal }));
+        } catch (e) {
+          const err = new Error(e instanceof Error ? e.message : 'Page tool failed');
+          (err as Error & { code?: string }).code = 'ERR_TOOL_FAILED';
+          throw err;
+        }
+      }
 
-          // Not a page tool — forward to background (MCP) as before
-          return sendRequest('agent.tools.call', options);
-        },
-      })
-    : {
-        list: featureDisabledAsync('toolAccess'),
-        call: featureDisabledAsync('toolAccess'),
-      },
+      // Not a page tool — forward to background (MCP) as before
+      return sendRequest('agent.tools.call', options);
+    },
+  }),
 
   browser: createBrowserApi(),
 
@@ -2318,15 +2359,15 @@ const agentApi = Object.freeze({
      *   transport: 'streamable-http',
      * });
      */
-    register: FEATURE_FLAGS.toolAccess
-      ? async (options: McpRegisterOptions): Promise<McpRegisterResult> => {
-        const result = await sendRequest<McpRegisterResult>('agent.mcp.register', options);
-        // Kept to register it again if the page comes back from the
-        // back/forward cache.
-        if (result?.success && typeof result.serverId === 'string') pageMcpServers.set(result.serverId, options);
-        return result;
-      }
-      : featureDisabledAsync('toolAccess'),
+    // Always present and calling through, regardless of toolAccess — the
+    // background refuses agent.mcp.register itself when it's off (HBR-187).
+    async register(options: McpRegisterOptions): Promise<McpRegisterResult> {
+      const result = await sendRequest<McpRegisterResult>('agent.mcp.register', options);
+      // Kept to register it again if the page comes back from the
+      // back/forward cache.
+      if (result?.success && typeof result.serverId === 'string') pageMcpServers.set(result.serverId, options);
+      return result;
+    },
 
     /**
      * Unregister a previously registered MCP server.
@@ -2398,90 +2439,90 @@ const agentApi = Object.freeze({
    *   }
    * }
    */
-  run: FEATURE_FLAGS.toolCalling
-    ? function(options: {
-        task: string;
-        maxToolCalls?: number;
-        systemPrompt?: string;
-      }): AsyncIterable<
-        | { type: 'thinking'; content: string }
-        | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
-        | { type: 'tool_result'; tool: string; result: unknown }
-        | { type: 'final'; output: string }
-        | { type: 'error'; error: { code: string; message: string } }
-      > {
-        type AgentEvent =
-          | { type: 'thinking'; content: string }
-          | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
-          | { type: 'tool_result'; tool: string; result: unknown }
-          | { type: 'final'; output: string }
-          | { type: 'error'; error: { code: string; message: string } };
+  // Always present and calling through, regardless of toolCalling — the
+  // background refuses agent.run itself when it's off (HBR-187).
+  run(options: {
+    task: string;
+    maxToolCalls?: number;
+    systemPrompt?: string;
+  }): AsyncIterable<
+    | { type: 'thinking'; content: string }
+    | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+    | { type: 'tool_result'; tool: string; result: unknown }
+    | { type: 'final'; output: string }
+    | { type: 'error'; error: { code: string; message: string } }
+  > {
+    type AgentEvent =
+      | { type: 'thinking'; content: string }
+      | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+      | { type: 'tool_result'; tool: string; result: unknown }
+      | { type: 'final'; output: string }
+      | { type: 'error'; error: { code: string; message: string } };
 
-        // The background needs the page's current tools before the run starts.
-        flushPageToolSync();
-        const tokenStream = createStreamIterable<StreamToken>('agent.run', options);
+    // The background needs the page's current tools before the run starts.
+    flushPageToolSync();
+    const tokenStream = createStreamIterable<StreamToken>('agent.run', options);
+
+    return {
+      [Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
+        const tokenIterator = tokenStream[Symbol.asyncIterator]();
+        // After an error event the run is over: later reads report done.
+        let ended = false;
 
         return {
-          [Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
-            const tokenIterator = tokenStream[Symbol.asyncIterator]();
-            // After an error event the run is over: later reads report done.
-            let ended = false;
-
-            return {
-              async next(): Promise<IteratorResult<AgentEvent>> {
-                while (true) {
-                  if (ended) {
-                    return { done: true, value: undefined };
-                  }
-
-                  // Every failure reaches the page the same way: as an `error`
-                  // event carrying Harbor's code and message, then the end of
-                  // the run. That includes refusals (a missing permission, a
-                  // disabled feature) and failures partway through.
-                  let result: IteratorResult<StreamToken>;
-                  try {
-                    result = await tokenIterator.next();
-                  } catch (e) {
-                    ended = true;
-                    const err = e as Error & { code?: string };
-                    return {
-                      done: false,
-                      value: { type: 'error', error: { code: err.code || 'ERR_INTERNAL', message: err.message || 'Agent run failed' } },
-                    };
-                  }
-
-                  if (result.done) {
-                    return { done: true, value: undefined };
-                  }
-
-                  const token = result.value;
-                  
-                  if (token.type === 'done') {
-                    return { done: true, value: undefined };
-                  }
-
-                  if (token.type === 'token' && token.token) {
-                    try {
-                      // Parse the JSON event from the token
-                      const event = JSON.parse(token.token) as AgentEvent;
-                      return { done: false, value: event };
-                    } catch {
-                      // If it's not JSON, skip this token
-                      continue;
-                    }
-                  }
-                }
-              },
-
-              async return(): Promise<IteratorResult<AgentEvent>> {
-                await tokenIterator.return?.();
+          async next(): Promise<IteratorResult<AgentEvent>> {
+            while (true) {
+              if (ended) {
                 return { done: true, value: undefined };
-              },
-            };
+              }
+
+              // Every failure reaches the page the same way: as an `error`
+              // event carrying Harbor's code and message, then the end of
+              // the run. That includes refusals (a missing permission, a
+              // disabled feature) and failures partway through.
+              let result: IteratorResult<StreamToken>;
+              try {
+                result = await tokenIterator.next();
+              } catch (e) {
+                ended = true;
+                const err = e as Error & { code?: string };
+                return {
+                  done: false,
+                  value: { type: 'error', error: { code: err.code || 'ERR_INTERNAL', message: err.message || 'Agent run failed' } },
+                };
+              }
+
+              if (result.done) {
+                return { done: true, value: undefined };
+              }
+
+              const token = result.value;
+
+              if (token.type === 'done') {
+                return { done: true, value: undefined };
+              }
+
+              if (token.type === 'token' && token.token) {
+                try {
+                  // Parse the JSON event from the token
+                  const event = JSON.parse(token.token) as AgentEvent;
+                  return { done: false, value: event };
+                } catch {
+                  // If it's not JSON, skip this token
+                  continue;
+                }
+              }
+            }
+          },
+
+          async return(): Promise<IteratorResult<AgentEvent>> {
+            await tokenIterator.return?.();
+            return { done: true, value: undefined };
           },
         };
-      }
-    : featureDisabled('toolCalling'),
+      },
+    };
+  },
 
   // Session management API (explicit sessions)
   sessions: Object.freeze({
@@ -3336,15 +3377,16 @@ function defineInterfaceGlobal(name: string, value: unknown): void {
 
 try {
   // A native LanguageModel (a browser's own Prompt API implementation)
-  // already present means Harbor leaves it alone.
+  // already present means Harbor leaves it alone. Otherwise LanguageModel
+  // is always registered (HBR-187) — a turned-off Text Generation flag no
+  // longer hides it; availability()/create() report it unavailable
+  // instead (handlers/language-model-handlers.ts).
   const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;
   const languageModelDetected = existingLanguageModel !== undefined && existingLanguageModel !== null;
+  languageModelAlreadyDetected = languageModelDetected;
 
-  // Register LanguageModel only when textGeneration is on and none exists already.
-  if (FEATURE_FLAGS.textGeneration && !languageModelDetected) {
+  if (!languageModelDetected) {
     safeDefineProperty('LanguageModel', LanguageModelImpl);
-  } else if (!FEATURE_FLAGS.textGeneration) {
-    console.debug('[Web Agents API] Text generation disabled, LanguageModel not registered.');
   } else {
     console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
   }
@@ -3403,25 +3445,9 @@ try {
   defineInterfaceGlobal('ToolActivatedEvent', ToolActivatedEvent);
   defineInterfaceGlobal('ToolCancelEvent', ToolCancelEvent);
 
-  // Dispatch ready event with feature flags info
-  window.dispatchEvent(
-    new CustomEvent('agent-ready', {
-      detail: {
-        version: '1.0.0',
-        languageModelDetected,
-        features: {
-          textGeneration: FEATURE_FLAGS.textGeneration,
-          toolCalling: FEATURE_FLAGS.toolCalling,
-          toolAccess: FEATURE_FLAGS.toolAccess,
-          browserInteraction: FEATURE_FLAGS.browserInteraction,
-          browserControl: FEATURE_FLAGS.browserControl,
-          multiAgent: FEATURE_FLAGS.multiAgent,
-        },
-      },
-    }),
-  );
-  
-  console.debug('[Web Agents API] Registered with features:', FEATURE_FLAGS);
+  dispatchAgentReady();
+
+  console.debug('[Web Agents API] Registered with features:', liveFlags);
 } catch (error) {
   console.warn('[Web Agents API] Failed to register API', error);
 }

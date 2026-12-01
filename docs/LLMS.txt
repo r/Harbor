@@ -477,7 +477,7 @@ try {
 
 ## Feature Flags
 
-Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`.
+Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`. A turned-off flag leaves its surface present but refusing (`ERR_FEATURE_DISABLED`) — the surface itself always exists, whatever the flags say. The one exception is `LanguageModel.availability()`, which resolves `"unavailable"` with `textGeneration` off rather than throwing, matching the Prompt API's own contract that `availability()` never rejects.
 
 | Flag | Default | Surfaces |
 |------|---------|----------|

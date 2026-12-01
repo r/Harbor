@@ -147,6 +147,10 @@ window.addEventListener('pageshow', (event: PageTransitionEvent) => {
     getBackgroundPort().postMessage({ type: 'page_shown', token: documentToken });
   }
   window.postMessage({ channel: CHANNEL, pageRestored: true }, '*');
+  // Flags may have changed while this page was cached; injected.ts's own
+  // state (including its live flags copy) survives the cache, so this is
+  // a refresh, not a first delivery.
+  void sendCurrentFlags();
 });
 
 /**
@@ -165,74 +169,33 @@ async function getFeatureFlags(): Promise<FeatureFlags> {
   });
 }
 
-let injected = false;
-
-function appendInjectedScripts(flags: FeatureFlags): boolean {
-  if (injected) return true;
-  const root = document.head || document.documentElement;
-  if (!root) return false;
-
-  // First, inject the feature flags as a JSON element
-  const flagsScript = document.createElement('script');
-  flagsScript.type = 'application/json';
-  flagsScript.id = 'harbor-page-api-flags';
-  flagsScript.textContent = JSON.stringify(flags);
-  root.appendChild(flagsScript);
-
-  // Then inject the main script
-  const script = document.createElement('script');
-  // Harbor's build keeps page-api/ as a subdirectory under dist/, unlike
-  // the old extension's flat dist/injected.js.
-  script.src = chrome.runtime.getURL('page-api/injected.js');
-  script.async = false;
-  script.onload = () => {
-    script.remove();
-  };
-  script.onerror = () => {
-    script.remove();
-  };
-  root.appendChild(script);
-  injected = true;
-  return true;
-}
-
 /**
- * Inject the Web Agents API script into the page with feature flags.
+ * injected.js (page-api/injected.ts) now runs as its own main-world
+ * content script, declared directly in the manifest (Firefox, Chrome) or
+ * registered at runtime (Safari — see background.ts) — not injected by
+ * this script via a `<script src>` tag. That tag only ran once the page
+ * had finished parsing (Firefox doesn't run a dynamically inserted
+ * classic script earlier than that), so LanguageModel/agent/modelContext
+ * were never visible to a page's own parse-time scripts (HBR-187). This
+ * script's remaining job for the page API is just the feature flags:
+ * fetch them once and post them to the page, then post again whenever
+ * they change — the one thing injected.ts can't read for itself, since it
+ * has no access to chrome.storage.
  */
-async function injectAgentsAPI(): Promise<void> {
-  // Mark content script presence for debugging.
-  document.documentElement?.setAttribute('data-harbor-page-api-content-script', 'true');
-
-  // Get feature flags from background
-  const flags = await getFeatureFlags();
-
-  if (appendInjectedScripts(flags)) return;
-
-  const retry = () => {
-    if (appendInjectedScripts(flags)) {
-      document.removeEventListener('readystatechange', retry);
-      window.removeEventListener('DOMContentLoaded', retry);
-    }
-  };
-
-  document.addEventListener('readystatechange', retry);
-  window.addEventListener('DOMContentLoaded', retry);
+function postFlagsToPage(flags: FeatureFlags): void {
+  window.postMessage({ channel: CHANNEL, flags }, '*');
 }
 
-/** Update the flags JSON element in the page so the injected script sees new flags without refresh. */
-async function updatePageFlags(): Promise<void> {
-  const flags = await getFeatureFlags();
-  const el = document.getElementById('harbor-page-api-flags');
-  if (el) {
-    el.textContent = JSON.stringify(flags);
-  }
+async function sendCurrentFlags(): Promise<void> {
+  postFlagsToPage(await getFeatureFlags());
 }
 
-// When user toggles flags in the sidebar, update the page so the injected API sees them without refresh.
+// When the person toggles a flag in the sidebar, tell the page so
+// injected.ts's live copy follows it without a reload.
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   if (changes[STORAGE_KEY]) {
-    updatePageFlags();
+    void sendCurrentFlags();
   }
 });
 
@@ -442,5 +405,17 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // received it either), so it's removed here rather than carried forward.
 
 // Initialize
-injectAgentsAPI().catch(console.error);
 setupAgentEventForwarding();
+
+// Tell injected.ts (now a separate, main-world content script — HBR-187)
+// that this isolated-world script's own message listener is attached. The
+// two scripts' relative injection order across worlds isn't guaranteed, so
+// injected.ts queues any request it needs to send until it sees this, then
+// flushes the queue — otherwise a request posted before this listener
+// existed would be silently lost (window.postMessage doesn't replay).
+window.postMessage({ channel: CHANNEL, contentScriptReady: true }, '*');
+
+// The page's starting flags, as soon as this script has them. Sent after
+// the readiness ping above so injected.ts, if it queued anything ahead of
+// seeing that ping, flushes the queue before it also gets fresh flags.
+void sendCurrentFlags();

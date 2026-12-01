@@ -101,12 +101,17 @@ try {
     throw new Error(`Tab ${prefix} not found among: ${lastSeen.join(', ')}`);
   }
 
-  // Evaluates in the tab's page once Harbor's page API is there: a fresh
-  // tab can be found before its content script has injected it.
+  // Evaluates in the tab's page. window.agent runs as a main-world
+  // content script at document_start (HBR-187), so it's already present
+  // the moment a tab exists at all; waitForApi just lets the sidebar
+  // (not a content-script target) opt out of the check.
   async function pageEval(prefix, { waitForApi = true } = {}) {
     const frame = await target((await findTab(prefix)).actor);
     const run = text => evaluate(frame.consoleActor, text);
-    for (let i = 0; waitForApi && i < 50 && (await run('typeof window.agent')) !== 'object'; i++) await sleep(200);
+    if (waitForApi) {
+      const type = await run('typeof window.agent');
+      if (type !== 'object') throw new Error(`window.agent not present in ${prefix} (typeof window.agent === ${type})`);
+    }
     return run;
   }
 

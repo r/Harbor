@@ -161,10 +161,10 @@ try {
 
   assert.equal(await value('document.title'), 'Page Tools — Web Agent API');
 
-  // Harbor injects the page API after an async round trip, so the demo
-  // often finds no document.modelContext while loading. It then registers
-  // its tools on the `agent-ready` event; waiting for them here checks that
-  // path as well as the round trip below.
+  // document.modelContext is present from document_start (HBR-187), but the
+  // demo's own registerTool() calls still happen in its own script, which
+  // can finish after this evaluation starts; this polls for that, not for
+  // Harbor's API to appear.
   //
   // The demo (demo/web-agents/page-tools/) registers reading_position,
   // go_to and count_words, all with document.modelContext.registerTool

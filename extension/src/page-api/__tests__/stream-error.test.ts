@@ -13,7 +13,6 @@ import { describe, expect, it } from 'vitest';
 import { resolveFromModule, ALL_FLAGS_TRUE } from './support/api-shape';
 
 const CHANNEL = 'harbor_page_api';
-const FLAGS_ELEMENT_ID = 'harbor-page-api-flags';
 
 type Message = { channel: string; request?: { id: string; type: string; payload?: unknown } };
 type PageApi = {
@@ -43,7 +42,7 @@ function loadPage() {
   const sandbox = {
     window: win,
     document: {
-      getElementById: (id: string) => (id === FLAGS_ELEMENT_ID ? { textContent: JSON.stringify(ALL_FLAGS_TRUE) } : null),
+      getElementById: () => null,
       querySelector: () => null,
     },
     navigator: {},
@@ -65,6 +64,12 @@ function loadPage() {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
+
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it (HBR-187), then every flag on
+  // — this file's own concern is stream errors, not flags.
+  deliver({ channel: CHANNEL, contentScriptReady: true });
+  deliver({ channel: CHANNEL, flags: ALL_FLAGS_TRUE });
 
   const respond = (type: string, result: unknown) => {
     const req = requests.find((r) => r.type === type)!;

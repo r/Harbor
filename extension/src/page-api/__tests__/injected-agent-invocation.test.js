@@ -31,7 +31,7 @@ function page() {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn(), error: vi.fn() },
     document: {
       querySelector: () => null,
-      getElementById: () => ({ textContent: JSON.stringify({ multiAgent: true }) }),
+      getElementById: () => null,
     },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math, AbortController,
@@ -40,6 +40,12 @@ function page() {
     EventTarget, Event, DOMException,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
+  // The content script's readiness ping (so injected.ts flushes any
+  // request it queued while waiting for it — HBR-187), then multiAgent
+  // on, the way content-script.ts delivers flags, not the old
+  // `harbor-page-api-flags` DOM element injected.ts no longer reads.
+  deliver({ contentScriptReady: true });
+  deliver({ flags: { multiAgent: true } });
   const requests = (type) => window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type);
   const invocationResponses = () => window.postMessage.mock.calls.map(([m]) => m.agentInvocationResponse).filter(Boolean);
   return { window, deliver, requests, invocationResponses };

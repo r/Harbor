@@ -236,9 +236,11 @@ try {
   const readyStatus = await waitForAgentReady();
   console.log(`PASS: selected Claude Code as the agent backend (${readyStatus}).`);
 
-  // --- Wait for Harbor's page API to be ready on the demo tab (its own
-  // page tools register on agent-ready, same wait as test-page-tools-agent.mjs).
-  // The demo registers 3 tools, all with document.modelContext.registerTool
+  // --- Wait for the demo's own page tools to register (document.modelContext
+  // is present from document_start — HBR-187 — but the demo's own
+  // registerTool() calls still happen in its own script), same wait as
+  // test-page-tools-agent.mjs. The demo registers 3 tools, all with
+  // document.modelContext.registerTool
   // (reading_position, go_to, count_words — the WebMCP draft's surface,
   // HBR-180).
   // evaluateJSAsync hands back a grip for a returned promise, not its

@@ -91,14 +91,16 @@ export interface InjectedApi {
 
 /**
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
- * sandbox with `flags` injected at `flagsElementId`, and return the live
- * objects it registered on window.LanguageModel / window.agent /
- * document.modelContext.
+ * sandbox, deliver `flags` the way content-script.ts does post-HBR-187 (a
+ * message on the page channel, not a `flagsElementId` DOM element — kept
+ * as a parameter so call sites don't need to change, but otherwise
+ * unused), and return the live objects it registered on
+ * window.LanguageModel / window.agent / document.modelContext.
  */
 export function loadInjectedApi(
   filePath: string,
   flags: Record<string, boolean>,
-  flagsElementId: string,
+  _flagsElementId: string,
 ): InjectedApi {
   const source = readFileSync(filePath, 'utf-8');
   const { code } = transformSync(source, { loader: 'ts', format: 'iife', target: 'es2022' });
@@ -109,16 +111,19 @@ export function loadInjectedApi(
   // a shared class across calls would make the second call see the
   // first's modelContext instance.
   class Doc {
-    getElementById(id: string) {
-      return id === flagsElementId ? { textContent: JSON.stringify(flags) } : null;
+    getElementById() {
+      return null;
     }
     querySelector() {
       return null;
     }
   }
   const doc: Doc & Record<string, unknown> = new Doc() as Doc & Record<string, unknown>;
+  const messageListeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
   const win: Record<string, unknown> = {
-    addEventListener() {},
+    addEventListener(type: string, listener: (event: { source: unknown; data: unknown }) => void) {
+      if (type === 'message') messageListeners.push(listener);
+    },
     removeEventListener() {},
     dispatchEvent() {
       return true;
@@ -158,6 +163,14 @@ export function loadInjectedApi(
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });
+
+  // The content script's readiness ping, then the flags this call wants —
+  // exactly as content-script.ts delivers them post-HBR-187 (a message on
+  // 'harbor_page_api', not a DOM element injected.ts no longer reads).
+  const deliver = (data: Record<string, unknown>) =>
+    messageListeners.forEach((l) => l({ source: win, data: { channel: 'harbor_page_api', ...data } }));
+  deliver({ contentScriptReady: true });
+  deliver({ flags });
 
   return { languageModel: win.LanguageModel, agent: win.agent, modelContext: doc.modelContext };
 }

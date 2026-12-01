@@ -443,23 +443,17 @@ async function runIntegrationTests(bridgePath) {
     async function checkHarbor() {
       log('harbor', '>>> Starting Harbor check');
 
-      // Harbor serves window.agent/LanguageModel itself now; there is no
-      // separate discovery object to poll for.
-      for (let i = 0; i < 25; i++) { // 5 seconds max
-        await new Promise(r => setTimeout(r, 200));
-
-        if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
-          log('harbor', '>>> SUCCESS: window.agent and LanguageModel are present');
-          setStatus('harbor', 'pass');
-          return true;
-        }
-
-        if (i % 5 === 0) {
-          log('harbor', 'Poll ' + i + '/25: window.agent=' + (typeof window.agent !== 'undefined' ? 'exists' : 'undefined'));
-        }
+      // Both window.agent and LanguageModel run as main-world content
+      // scripts at document_start (HBR-187), so they're already defined
+      // by the time this script — the page's own — runs at all; no
+      // load-timing poll is needed any more.
+      if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
+        log('harbor', '>>> SUCCESS: window.agent and LanguageModel are present');
+        setStatus('harbor', 'pass');
+        return true;
       }
 
-      log('harbor', '>>> TIMEOUT after 25 polls');
+      log('harbor', '>>> window.agent/LanguageModel not found');
       setStatus('harbor', 'fail');
       return false;
     }

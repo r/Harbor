@@ -59,6 +59,44 @@ cleanupExpiredGrants();
 initializeHandlers();
 
 // =============================================================================
+// Safari: register injected.js as a main-world content script at runtime
+// =============================================================================
+//
+// Firefox and Chrome declare this directly in the manifest
+// ("world": "MAIN" in manifest.json / manifest.chrome.json's own
+// content_scripts entry for dist/page-api/injected.js — HBR-187). Whether
+// Safari 17.5 (this extension's floor, browser_specific_settings.safari.
+// strict_min_version) accepts that manifest key for a declarative content
+// script isn't something this checkout can verify: there's no Safari to
+// test against here, and the fallback the maintainer settled on doesn't
+// need an answer either way. So Safari never declares injected.js in
+// manifest.safari.json's content_scripts (nor in web_accessible_resources,
+// which a programmatically registered script doesn't need) — it's
+// registered the way documented to work since Safari 16.4,
+// scripting.registerContentScripts with world: "MAIN", here instead.
+if (isSafari()) {
+  const INJECTED_MAIN_WORLD_SCRIPT_ID = 'harbor-injected-main-world';
+  void browserAPI.scripting?.registerContentScripts?.([
+    {
+      id: INJECTED_MAIN_WORLD_SCRIPT_ID,
+      js: ['page-api/injected.js'],
+      matches: ['http://*/*', 'https://*/*', 'file://*/*'],
+      runAt: 'document_start',
+      world: 'MAIN',
+      allFrames: false,
+    },
+  ]).catch((err: unknown) => {
+    // A service worker/background restart re-runs this module; Safari
+    // rejects re-registering the same id rather than no-oping, which
+    // isn't a failure worth logging.
+    const message = err instanceof Error ? err.message : String(err);
+    if (!message.includes(INJECTED_MAIN_WORLD_SCRIPT_ID)) {
+      console.error('[Harbor:Safari] Could not register the main-world page API script:', err);
+    }
+  });
+}
+
+// =============================================================================
 // Safari: Poll for pending tool calls from bridge (WASM servers run in extension)
 // =============================================================================
 

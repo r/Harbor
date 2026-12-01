@@ -18,7 +18,12 @@ const source = readFileSync(new URL('../injected.ts', import.meta.url), 'utf8');
 const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
 
 function page({ origin = 'https://tale.example' } = {}) {
-  const window = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
+  const listeners = [];
+  const window = {
+    addEventListener: (type, l) => { if (type === 'message') listeners.push(l); },
+    dispatchEvent: vi.fn(),
+    postMessage: vi.fn(),
+  };
   const navigator = {};
   // A fresh class each call (not a plain object, and not shared across
   // tests): document.modelContext resolves through Document.prototype, the
@@ -46,6 +51,10 @@ function page({ origin = 'https://tale.example' } = {}) {
     EventTarget, Event, DOMException,
     URL, location: { origin },
   });
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it (HBR-187) — waitForToolsUntil's
+  // flush below posts page_tools.sync through this same transport.
+  listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', contentScriptReady: true } }));
   return { window, navigator, document, Document, mc: document.modelContext };
 }
 
