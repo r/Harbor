@@ -253,6 +253,15 @@ async function main() {
     const dPassed = diagnosticResults.reduce((n, r) => n + r.tests.filter(t => t.status === 'PASS').length, 0);
     console.log(`[wpt-webmcp] diagnostic (load timing set aside): ${dPassed}/${dTotal} subtests passed across ${diagnosticResults.length} applicable files`);
   }
+
+  // A file that produced no subtests at all never ran: a missing file, a
+  // harness that didn't load, or a crash. That's a broken run, not a result.
+  const neverRan = [...todayResults, ...(diagnosticResults ?? [])]
+    .filter(r => r.tests.length === 0 && (r.excludedSubtests?.length ?? 0) === 0);
+  if (neverRan.length > 0) {
+    console.error(`[wpt-webmcp] ${neverRan.length} applicable file run(s) produced no subtests: ${[...new Set(neverRan.map(r => `${r.path} (${r.status})`))].join(', ')}`);
+    process.exitCode = 1;
+  }
 }
 
 function countsFor(results) {

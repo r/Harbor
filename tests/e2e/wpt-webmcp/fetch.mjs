@@ -59,6 +59,18 @@ export async function ensureCache({ log = console.log } = {}) {
     const recordedFiles = Array.isArray(recorded?.files) ? recorded.files : null;
     stale = recordedFiles === null || recordedFiles.length !== files.length
       || recordedFiles.some((f, i) => f !== files[i]);
+    // A matching marker isn't enough: a file deleted from the cache would
+    // otherwise be served as a 404 and show up as a silent timeout.
+    if (!stale) {
+      for (const file of files) {
+        try {
+          await fs.access(path.join(CACHE_ROOT, file));
+        } catch {
+          stale = true;
+          break;
+        }
+      }
+    }
   } catch {
     // Missing, or from before this marker format existed — stale either way.
     stale = true;
