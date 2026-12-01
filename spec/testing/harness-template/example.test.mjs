@@ -74,17 +74,7 @@ describe('Web Agent API mock', () => {
     expect(final.output).toBe('Task completed.');
   });
 
-  it('tools.list() returns configured tools', async () => {
-    const tools = await globalThis.agent.tools.list();
-    expect(tools.length).toBeGreaterThan(0);
-    expect(tools[0].name).toBe('mock-server/echo');
-  });
-
-  it('tools.call() returns configured result', async () => {
-    const result = await globalThis.agent.tools.call({
-      tool: 'mock-server/echo',
-      args: { message: 'hi' },
-    });
-    expect(result).toEqual({ result: 'mock result' });
+  it('window.agent.tools is gone, with no alias', async () => {
+    expect(globalThis.agent.tools).toBeUndefined();
   });
 });

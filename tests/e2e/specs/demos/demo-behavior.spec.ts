@@ -39,17 +39,15 @@ async function installApi(page: Page, failure = '') {
           grantedTools = options.tools ?? grantedTools;
           return { granted: true, allowedTools: grantedTools };
         },
-        tools: {
-          list: async () => [{ serverId: 'time-wasm', name: 'time.now' }],
-          call: async (options: any) => {
-            calls.push({ type: 'tool', payload: options });
-            if (!grantedTools.includes(options.tool)) throw new Error('Tool not granted');
-            return { content: [{ type: 'text', text: '2026-11-24T00:00:00Z' }] };
-          },
-        },
+        // No `tools` namespace: the page can no longer list or call the
+        // person's installed MCP tools itself (HBR-183). Both Time Agent
+        // and Getting Started now reach the same built-in time tool only
+        // through run(), below.
         run: async function* () {
           if (!grantedTools.includes('time-wasm/time.now')) throw new Error('Time tool not granted');
-          yield { type: 'tool_call', tool: 'time-wasm/time.now' };
+          calls.push({ type: 'tool', payload: { tool: 'time-wasm/time.now' } });
+          yield { type: 'tool_call', tool: 'time-wasm/time.now', args: {} };
+          yield { type: 'tool_result', tool: 'time-wasm/time.now', result: { content: [{ type: 'text', text: '2026-11-24T00:00:00Z' }] } };
           yield { type: 'final', output: 'The time is midnight UTC.' };
         },
         browser: {
@@ -96,15 +94,15 @@ for (const failure of ['', 'permission']) {
   });
 }
 
-test('Getting Started explicitly grants its discovered time tool before running', async ({ page, demoServer }) => {
+test('Getting Started explicitly grants the time tool it asks agent.run() to use', async ({ page, demoServer }) => {
   await installApi(page);
   await page.goto(demoServer.url + '/web-agents/getting-started/');
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.locator('#next-btn').click();
-    if (i < 4) await expect(page.locator('#next-btn')).toBeEnabled();
+    if (i < 3) await expect(page.locator('#next-btn')).toBeEnabled();
   }
   await expect(page.locator('#next-btn')).toHaveText(/Complete/);
-  await expect(page.locator('[data-step="4"]')).toContainText('midnight UTC');
+  await expect(page.locator('[data-step="3"]')).toContainText('midnight UTC');
   const calls = await page.evaluate(() => (window as any).__demoCalls);
   expect(calls.some((c: any) => c.type === 'grant' && c.payload.tools?.includes('time-wasm/time.now'))).toBe(true);
 });

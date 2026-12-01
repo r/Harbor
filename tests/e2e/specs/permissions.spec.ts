@@ -24,21 +24,24 @@ test.describe('Permission System', () => {
     expect(hasAI).toBe(true);
   });
 
-  test.skip('permission prompt appears when accessing tools (requires extension)', async ({ extensionContext, demoServer }) => {
+  test.skip('permission prompt appears when running an agent task that can use tools (requires extension)', async ({ extensionContext, demoServer }) => {
     const page = await extensionContext.newPage();
     await page.goto(`${demoServer.url}/web-agents/getting-started/`);
     await page.waitForLoadState('domcontentloaded');
-    
+
     await page.waitForTimeout(2000);
-    
+
+    // A page can no longer list or call the person's installed MCP tools
+    // itself (HBR-183); only agent.run() can, and that's what should
+    // trigger the prompt.
     await page.evaluate(async () => {
       try {
-        await (window as any).ai.tools.list();
+        for await (const _ of (window as any).agent.run({ task: 'test' })) { /* drain */ }
       } catch (e) {
         // Expected to trigger prompt
       }
     });
-    
+
     const dialog = page.locator('[data-testid="permission-dialog"], .permission-prompt, [role="dialog"]');
     await expect(dialog).toBeVisible({ timeout: 5000 });
   });

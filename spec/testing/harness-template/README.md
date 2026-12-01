@@ -39,9 +39,9 @@ Like Harbor, `requestPermissions()` grants exactly the scopes it names. `grantAl
 
 Set `mock.languageModel.textSessionStreamTokens` to the text chunks your app should receive. A `for await` loop over `session.promptStreaming()` (a `ReadableStream` of deltas) yields each nonempty string and ends after the last chunk. Setting `mock.languageModel.nextError` makes `prompt()` reject and the stream error with a `DOMException` carrying the configured `message`. Set `mock.languageModel.availability` to `'unavailable'` to make `LanguageModel.availability()` and `.create()` behave as if no model is configured.
 
-`agent.requestCapabilities()` makes a session from the scopes the site holds, as Harbor does: an optional capability it lacks is left out, a required model or tool capability fails the request. It doesn't narrow tools to the site's tool allowlist or fail on a denied browser grant, as Harbor does. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail the way Harbor's policy engine would, until `mock.policy.reset()`. `example.capabilities.test.mjs` shows both.
+`agent.requestCapabilities()` makes a session from the scopes the site holds, as Harbor does: an optional capability it lacks is left out, a required model capability fails the request. There's no tool capability to request: a session can no longer call tools at all (`session.callTool()`, `listAllowedTools()` and the `tools` capability are gone — HBR-183). A page reaches its own tools through `document.modelContext`, and the person's installed tools only through `agent.run()` or `agent.chat.open()`, below. It doesn't fail on a denied browser grant, as Harbor does. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, session and agent calls fail the way Harbor's policy engine would, until `mock.policy.reset()`. `example.capabilities.test.mjs` shows both.
 
-See `mock.js` for the full control API (e.g. `mock.agent.toolsList`, `mock.agent.toolCallResult`).
+See `mock.js` for the full control API (e.g. `mock.agent.runOutput`, `mock.agent.runError`).
 
 ### Page tools (`document.modelContext`)
 

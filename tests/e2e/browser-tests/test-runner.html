@@ -234,39 +234,16 @@
           'LanguageModel.create should be a function');
       });
 
-      await test('Extension Detection', 'window.agent has tools', async () => {
-        assert(typeof window.agent.tools === 'object',
-          'window.agent.tools should be an object');
-        assert(typeof window.agent.tools.list === 'function',
-          'window.agent.tools.list should be a function');
-      });
-      
       await test('Extension Detection', 'window.agent has run', async () => {
         assert(typeof window.agent.run === 'function',
           'window.agent.run should be a function');
       });
-      
+
       await test('Extension Detection', 'window.agent has requestPermissions', async () => {
         assert(typeof window.agent.requestPermissions === 'function',
           'window.agent.requestPermissions should be a function');
       });
-      
-      // ---- Tools API ----
-      await test('Tools API', 'can list tools (may need permission)', async () => {
-        try {
-          const tools = await window.agent.tools.list();
-          assert(Array.isArray(tools), 'tools.list() should return an array');
-          log(`Found ${tools.length} tools`);
-        } catch (err) {
-          // Permission denied is expected if not granted in test environment
-          if (err.message && (err.message.includes('ermission') || err.message.includes('denied'))) {
-            log('Permission required for tools.list() - this is expected without user grant');
-          } else {
-            throw err;
-          }
-        }
-      });
-      
+
       // ---- LanguageModel session ----
       await test('LanguageModel session', 'can create a session (may need permission)', async () => {
         try {
@@ -337,112 +314,11 @@
         assert(!found, 'Tool should not appear after its registration signal aborts');
       });
 
-      await test('Page Tools', 'page tool appears in agent.tools.list()', async () => {
-        const controller = new AbortController();
-        await document.modelContext.registerTool({
-          name: 'list_integration_test',
-          description: 'Tests list integration',
-          execute: () => 'hello',
-        }, { signal: controller.signal });
-        try {
-          const tools = await window.agent.tools.list();
-          assert(Array.isArray(tools), 'tools.list() should return an array');
-          const found = tools.find(t => t.name === 'page/list_integration_test');
-          assert(found, 'page/list_integration_test should appear in tools list');
-          assert(found.serverId === 'page', 'serverId should be "page"');
-          assert(found.description === 'Tests list integration', 'description should match');
-        } catch (err) {
-          if (err.message && err.message.includes('ermission')) {
-            log('Permission required for tools.list() - page tool registered but cannot verify via list');
-          } else {
-            throw err;
-          }
-        } finally {
-          controller.abort();
-        }
-      });
-
-      await test('Page Tools', 'agent.tools.call() executes page tool handler', async () => {
-        const controller = new AbortController();
-        await document.modelContext.registerTool({
-          name: 'call_test',
-          description: 'Returns a known value',
-          execute: (args) => ({ answer: 42, received: args }),
-        }, { signal: controller.signal });
-        try {
-          const result = await window.agent.tools.call({
-            tool: 'page/call_test',
-            args: { input: 'test' },
-          });
-          assert(result && result.answer === 42, 'Handler should return { answer: 42 }');
-          assert(result.received && result.received.input === 'test', 'Args should be passed through');
-        } finally {
-          controller.abort();
-        }
-      });
-
-      await test('Page Tools', 'agent.tools.call() page tool error produces ERR_TOOL_FAILED', async () => {
-        const controller = new AbortController();
-        await document.modelContext.registerTool({
-          name: 'error_test',
-          description: 'Always throws',
-          execute: () => { throw new Error('Intentional test error'); },
-        }, { signal: controller.signal });
-        try {
-          await window.agent.tools.call({ tool: 'page/error_test', args: {} });
-          assert(false, 'Should have thrown');
-        } catch (err) {
-          assert(err.code === 'ERR_TOOL_FAILED', 'Error code should be ERR_TOOL_FAILED, got: ' + err.code);
-          assert(err.message.includes('Intentional test error'), 'Error message should contain original message');
-        } finally {
-          controller.abort();
-        }
-      });
-
-      await test('Page Tools', 'agent.tools.call() supports bare name for page tools', async () => {
-        const controller = new AbortController();
-        await document.modelContext.registerTool({
-          name: 'bare_name_test',
-          description: 'Test bare name resolution',
-          execute: () => ({ bare: true }),
-        }, { signal: controller.signal });
-        try {
-          const result = await window.agent.tools.call({
-            tool: 'bare_name_test',
-            args: {},
-          });
-          assert(result && result.bare === true, 'Bare name should resolve to page tool');
-        } finally {
-          controller.abort();
-        }
-      });
-
-      await test('Page Tools', 'MCP tools still returned alongside page tools', async () => {
-        const controller = new AbortController();
-        await document.modelContext.registerTool({
-          name: 'coexistence_test',
-          description: 'Test MCP coexistence',
-          execute: () => null,
-        }, { signal: controller.signal });
-        try {
-          const tools = await window.agent.tools.list();
-          assert(Array.isArray(tools), 'tools.list() should return an array');
-          const pageToolFound = tools.find(t => t.name === 'page/coexistence_test');
-          assert(pageToolFound, 'Page tool should be in the list');
-          // Verify there are no duplicate page entries
-          const pageEntries = tools.filter(t => t.serverId === 'page' && t.name === 'page/coexistence_test');
-          assert(pageEntries.length === 1, 'Should have exactly one entry for the page tool');
-          log(`Total tools: ${tools.length} (MCP: ${tools.filter(t => t.serverId !== 'page').length}, Page: ${tools.filter(t => t.serverId === 'page').length})`);
-        } catch (err) {
-          if (err.message && err.message.includes('ermission')) {
-            log('Permission required for tools.list() - skipping coexistence check');
-          } else {
-            throw err;
-          }
-        } finally {
-          controller.abort();
-        }
-      });
+      // window.agent.tools.list()/call() are removed with no alias
+      // (HBR-183); a dedicated assertion that window.agent.tools is gone
+      // lives in test-webmcp-page-tools.mjs, since it only passes once the
+      // extension change (HBR-183 U1) lands — this suite should stay green
+      // against today's build.
 
       await test('Page Tools', 'executeTool runs the page\'s own callback, with no Harbor permission', async () => {
         const controller = new AbortController();

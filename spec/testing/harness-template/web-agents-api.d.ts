@@ -37,13 +37,6 @@ interface PermissionStatus {
   scopes: Record<string, PermissionGrant>;
 }
 
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  serverId?: string;
-}
-
 // The Prompt API's LanguageModel (https://webmachinelearning.github.io/prompt-api/),
 // which replaced window.ai. See the class declaration near the bottom of this file.
 
@@ -142,7 +135,7 @@ interface ModelContextExecuteToolOptions {
   signal?: AbortSignal;
 }
 
-/** A registered page tool, as getTools() returns it. Distinct from ToolDescriptor, which is agent.tools.list()'s shape. */
+/** A registered page tool, as getTools() returns it. */
 interface Tool {
   readonly name: string;
   readonly title: string;
@@ -314,18 +307,20 @@ interface AgentsApi {
   };
 }
 
-/** One typed action in agent.requestCapabilities(). */
+/**
+ * One typed action in agent.requestCapabilities(). There is no 'tool.call'
+ * action: a session can no longer get tool access (HBR-183). A page reaches
+ * its own tools through document.modelContext, and the person's installed
+ * tools only through agent.run() or agent.chat.open().
+ */
 interface CapabilityRequest {
   action: string;
-  server?: string;
-  toolNames?: string[];
 }
 
 interface SessionCapabilities {
   llm: { allowed: boolean; provider?: string; model?: string };
-  tools: { allowed: boolean; allowedTools: string[] };
   browser: { readActiveTab: boolean; interact: boolean; screenshot: boolean };
-  limits?: { maxToolCalls?: number; expiresAt?: number };
+  limits?: { expiresAt?: number };
 }
 
 interface AgentSession {
@@ -333,8 +328,6 @@ interface AgentSession {
   readonly capabilities: SessionCapabilities;
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
-  callTool(tool: string, args?: Record<string, unknown>): Promise<unknown>;
-  listAllowedTools(): string[];
   terminate(): Promise<void>;
 }
 
@@ -404,15 +397,13 @@ declare global {
       requestCapabilities(options: {
         require: CapabilityRequest[];
         optional?: CapabilityRequest[];
-        budget?: { maxToolCalls?: number; ttlMinutes?: number };
+        budget?: { ttlMinutes?: number };
         name?: string;
         reason?: string;
       }): Promise<AgentSession>;
       permissions: { list(): Promise<PermissionStatus> };
-      tools: {
-        list(): Promise<ToolDescriptor[]>;
-        call(options: { tool: string; args: Record<string, unknown> }): Promise<unknown>;
-      };
+      // No `tools` namespace: agent.tools.list()/call() are gone, with no
+      // alias (HBR-183).
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
       browser?: unknown;
       sessions?: unknown;
