@@ -19,7 +19,7 @@ import type { TypedAction } from '../policy/actions';
 import { routeAgentMessage } from '../agents/background-router';
 import { forgetTabAgents, forgetTabAgentsOffOrigin } from '../agents/handlers/multi-agent';
 export { invocationTimeoutMs } from '../multi-agent/messaging';
-import { callSiteTool, forgetTabServers, forgetTabServersIfOriginChanged, isSiteServerId, listSiteTools, type SiteMcpServerDescriptor } from '../mcp/site-servers';
+import { callSiteTool, forgetTabServers, forgetTabServersIfOriginChanged, isSiteServerId, listSiteTools, type SiteMcpServerDescriptor, type SiteMcpToolListing } from '../mcp/site-servers';
 // The page's own tools (document.modelContext), relayed to its port: see
 // docs/PAGE_TOOLS_FOR_AGENTS.md.
 export {
@@ -717,7 +717,7 @@ export function __resetPageToolEndpointsForTests(): void {
 export async function siteToolsForAgent(
   origin: string,
   tabId: number | undefined,
-): Promise<Array<{ serverId: string; name: string; description?: string; inputSchema?: unknown }>> {
+): Promise<SiteMcpToolListing[]> {
   if (tabId === undefined) return [];
   const tools = listSiteTools(origin, tabId);
   const allowed = new Map<string, boolean>();
@@ -840,8 +840,12 @@ async function endpointToolListing(endpoint: PageToolEndpoint) {
     siteNames.set(name, { serverId: t.serverId, tool: t.name });
     siteEntries.push({
       name,
+      ...(t.title !== undefined ? { title: t.title } : {}),
       description: describedBySite(endpoint.origin, t.description),
       inputSchema: (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object' }) as Record<string, unknown>,
+      ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
+      // The server's own MCP hints, for the agent. Calls are gated the same either way.
+      ...(t.annotations !== undefined ? { annotations: t.annotations } : {}),
       _meta: toolProvenance(endpoint.origin, 'site-server', t.serverId),
     });
   }

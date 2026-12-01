@@ -94,12 +94,17 @@ function byteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/** Whether `title` is a tool title Harbor passes on: a string of at most `maxTitleBytes`. Shared with `site-servers.ts`. */
+export function isToolTitleWithinLimit(title: unknown): title is string {
+  return typeof title === 'string' && byteLength(title) <= PAGE_TOOL_LIMITS.maxTitleBytes;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A fresh copy of a page-supplied schema within the size cap, or null. */
-function copySchema(schema: unknown): Record<string, unknown> | null {
+/** A fresh copy of a page- or site-supplied schema within the size cap, or null. Shared with `site-servers.ts`. */
+export function copySchema(schema: unknown): Record<string, unknown> | null {
   if (!isPlainObject(schema)) return null;
   let serialized: string;
   try {
@@ -148,7 +153,7 @@ function validateTools(payload: unknown): PageToolDescriptor[] | null {
     }
     const tool: PageToolDescriptor = { name, description, inputSchema: schema };
     if (title !== undefined) {
-      if (typeof title !== 'string' || byteLength(title) > PAGE_TOOL_LIMITS.maxTitleBytes) return null;
+      if (!isToolTitleWithinLimit(title)) return null;
       if (title !== '') tool.title = title;
     }
     if (outputSchema !== undefined) {
