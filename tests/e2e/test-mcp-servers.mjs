@@ -360,7 +360,7 @@ function createTestServer() {
     }
     
     // Test 1: Check for Harbor's page API (window.agent/LanguageModel).
-    // Both run as main-world content scripts at document_start (HBR-187),
+    // Both run as main-world content scripts at document_start,
     // so they're already defined by the time this script — the page's
     // own — runs at all; no load-timing poll is needed any more.
     async function checkHarbor() {

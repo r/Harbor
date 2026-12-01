@@ -161,7 +161,7 @@ try {
 
   assert.equal(await value('document.title'), 'Page Tools — Web Agent API');
 
-  // document.modelContext is present from document_start (HBR-187), but the
+  // document.modelContext is present from document_start, but the
   // demo's own registerTool() calls still happen in its own script, which
   // can finish after this evaluation starts; this polls for that, not for
   // Harbor's API to appear.

@@ -211,7 +211,7 @@ export async function routeMessage(ctx: RequestContext): HandlerResponse {
   // Enforce the setting at the receiver: a page can send transport messages
   // directly, without going through the injected API's disabled wrapper.
   //
-  // languageModel.availability() is the one exception (HBR-187): it must
+  // languageModel.availability() is the one exception: it must
   // always *resolve*, "unavailable" when Text Generation is off rather
   // than a refusal, so handleLanguageModelAvailability checks the flag
   // itself and reports that outcome through its normal return value

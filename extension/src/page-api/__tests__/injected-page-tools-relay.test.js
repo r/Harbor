@@ -48,7 +48,7 @@ function page() {
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', ...data } }));
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187).
+  // request it queued while waiting for it.
   deliver({ contentScriptReady: true });
   const requests = (type) => posted.filter((m) => m.request?.type === type).map((m) => m.request);
   const results = () => posted.filter((m) => m.pageToolResult).map((m) => m.pageToolResult);

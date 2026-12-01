@@ -32,14 +32,9 @@ function wrapperHtml(sourcePath, { scripts }) {
 /**
  * Starts the static server. Returns { server, port, close }.
  *
- * Before HBR-187, this took a `gateOnModelContext` diagnostic option that
- * held every test behind one extra promise_test waiting for
- * `document.modelContext`, to measure conformance with the (then
- * deterministic) load-timing limit set aside. injected.ts now runs as a
- * main-world content script at document_start, so `document.modelContext`
- * is already there before any of these test files' own first script runs
- * — the diagnostic pass and the plain run report the same thing — so that
- * option is gone rather than carried forward as dead weight.
+ * injected.ts runs as a main-world content script at document_start, so
+ * `document.modelContext` is already there before any of these test
+ * files' own first script runs.
  */
 export async function startServer({ cacheRoot, host = '127.0.0.1', port = 8793 }) {
   const server = http.createServer(async (req, res) => {

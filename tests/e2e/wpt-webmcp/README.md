@@ -67,14 +67,9 @@ leave the result Firefox window open for inspection; otherwise the browser,
 the local server, and the temporary profile are all cleaned up when the run
 ends.
 
-Before HBR-187, this also took a `--gate-on-model-context` flag that ran a
-second, diagnostic pass holding every test behind one extra check waiting
-for `document.modelContext` to exist, so the load-timing limit that existed
-back then couldn't hide what the rest of a test otherwise checked.
-injected.ts now runs as a main-world content script at `document_start`,
-so `document.modelContext` is already there before any of these test
-files' own first script runs — the diagnostic pass and the plain run would
-report the same thing — so that flag is gone.
+injected.ts runs as a main-world content script at `document_start`, so
+`document.modelContext` is already there before any of these test files'
+own first script runs.
 
 ## Updating the pinned commit
 

@@ -186,7 +186,7 @@
     }
     
     // LanguageModel and window.agent run as main-world content scripts at
-    // document_start (HBR-187), so they're already defined by the time
+    // document_start, so they're already defined by the time
     // this page's own script — including this check — runs at all; no
     // load-timing poll is needed any more.
     function hasAPIs() {

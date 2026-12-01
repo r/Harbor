@@ -102,7 +102,7 @@ try {
   }
 
   // Evaluates in the tab's page. window.agent runs as a main-world
-  // content script at document_start (HBR-187), so it's already present
+  // content script at document_start, so it's already present
   // the moment a tab exists at all; waitForApi just lets the sidebar
   // (not a content-script target) opt out of the check.
   async function pageEval(prefix, { waitForApi = true } = {}) {

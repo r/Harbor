@@ -115,7 +115,7 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
-  // languageModel.availability is deliberately not in this list (HBR-187):
+  // languageModel.availability is deliberately not in this list:
   // it always resolves, "unavailable" when textGeneration is off, never a
   // refusal — see the dedicated describe block below.
   ['textGeneration', 'languageModel.create', {}],
@@ -174,7 +174,7 @@ describe('a disabled feature is refused at the receiver', () => {
   });
 });
 
-describe('languageModel.availability always resolves, never refuses (HBR-187)', () => {
+describe('languageModel.availability always resolves, never refuses', () => {
   it('textGeneration off resolves "unavailable" rather than ERR_FEATURE_DISABLED', async () => {
     await setFlags({ textGeneration: false });
     const reply = await send('languageModel.availability');
@@ -203,7 +203,7 @@ describe('languageModel.availability always resolves, never refuses (HBR-187)', 
   });
 });
 
-describe('Tool Access flips back on without a reload (HBR-187)', () => {
+describe('Tool Access flips back on without a reload', () => {
   it('agent.tools.call rejects while off, then succeeds (its own checks) once back on — no reload in between', async () => {
     await setFlags({ toolAccess: false });
     expect(errorCode(await send('agent.tools.call', { tool: 'time/now', args: {} }))).toBe('ERR_FEATURE_DISABLED');

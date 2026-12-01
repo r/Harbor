@@ -1,4 +1,4 @@
-// HBR-187: Harbor's page APIs must exist before the page's own scripts run.
+// Harbor's page APIs must exist before the page's own scripts run.
 //
 // A page's FIRST <head> inline script — the earliest a page can possibly
 // run its own code, during HTML parsing — records whether LanguageModel,
@@ -9,12 +9,8 @@
 // classic inline script does), and before anything else on the page: it
 // is the first element in <head>, before even <title>.
 //
-// On the old content-script.js-injects-a-<script src> mechanism, Firefox
-// doesn't run that script until parsing has already finished, so this
-// must be red against an unmodified build (see
-// /Users/sam/.harbor-dev/evidence/HBR-187/red.txt) and green once
-// injected.js runs as a main-world content script at document_start
-// instead.
+// injected.js runs as a main-world content script at document_start, so
+// this passes against the current build.
 //
 // Requires: the Firefox extension built (npm run build from extension/).
 // No native bridge or model needed — this never calls into Harbor, it

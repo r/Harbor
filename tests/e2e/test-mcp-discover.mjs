@@ -92,8 +92,8 @@ try {
   const { frame } = await remote.client.request({ to: tab.actor, type: 'getTarget' });
   const inPage = text => evaluate(frame.consoleActor, text);
 
-  // window.agent runs as a main-world content script at document_start
-  // (HBR-187), so it's already present by the time this tab's own scripts
+  // window.agent runs as a main-world content script at document_start,
+  // so it's already present by the time this tab's own scripts
   // — including this evaluation — can run; no load-timing wait needed.
   assert.equal(await inPage('typeof window.agent?.mcp?.discover'), 'function', 'window.agent.mcp.discover must already be defined');
 

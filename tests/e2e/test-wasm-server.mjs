@@ -444,7 +444,7 @@ async function runIntegrationTests(bridgePath) {
       log('harbor', '>>> Starting Harbor check');
 
       // Both window.agent and LanguageModel run as main-world content
-      // scripts at document_start (HBR-187), so they're already defined
+      // scripts at document_start, so they're already defined
       // by the time this script — the page's own — runs at all; no
       // load-timing poll is needed any more.
       if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {

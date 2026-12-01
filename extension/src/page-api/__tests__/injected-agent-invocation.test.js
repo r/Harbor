@@ -41,7 +41,7 @@ function page() {
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   // The content script's readiness ping (so injected.ts flushes any
-  // request it queued while waiting for it — HBR-187), then multiAgent
+  // request it queued while waiting for it), then multiAgent
   // on, the way content-script.ts delivers flags, not the old
   // `harbor-page-api-flags` DOM element injected.ts no longer reads.
   deliver({ contentScriptReady: true });

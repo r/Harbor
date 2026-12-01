@@ -36,7 +36,7 @@ function page() {
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187).
+  // request it queued while waiting for it.
   deliver({ contentScriptReady: true });
   const lastRequest = (type) => window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type).at(-1);
   return { window, deliver, lastRequest };

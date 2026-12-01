@@ -35,7 +35,7 @@ function page() {
   /** Deliver a message from Harbor's side of the channel. */
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187).
+  // request it queued while waiting for it.
   deliver({ contentScriptReady: true });
   /** The id of the most recent request of `type` the page sent. */
   const lastRequestId = (type) =>

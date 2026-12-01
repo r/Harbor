@@ -9,15 +9,9 @@
 //
 // Usage: node wpt-webmcp/run.mjs [--keep-open]
 //
-// Before HBR-187, this also took a `--gate-on-model-context` diagnostic
-// flag that ran a second pass holding every test behind one extra
-// promise_test waiting for document.modelContext, to measure conformance
-// with the (then deterministic) load-timing limit set aside. injected.ts
-// now runs as a main-world content script at document_start, so
+// injected.ts runs as a main-world content script at document_start, so
 // document.modelContext is already there before any of these test files'
-// own first script runs — the diagnostic pass and the plain run report
-// the same thing — so that flag is gone rather than carried forward as
-// dead weight.
+// own first script runs.
 //
 // Follows docs/agent-workflow.md's "Known pitfalls": the RDP client's
 // evaluateJSAsync returns a grip for the returned promise, not its value, so

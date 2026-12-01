@@ -64,7 +64,7 @@ initializeHandlers();
 //
 // Firefox and Chrome declare this directly in the manifest
 // ("world": "MAIN" in manifest.json / manifest.chrome.json's own
-// content_scripts entry for dist/page-api/injected.js — HBR-187). Whether
+// content_scripts entry for dist/page-api/injected.js). Whether
 // Safari 17.5 (this extension's floor, browser_specific_settings.safari.
 // strict_min_version) accepts that manifest key for a declarative content
 // script isn't something this checkout can verify: there's no Safari to

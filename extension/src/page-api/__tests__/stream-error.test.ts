@@ -66,7 +66,7 @@ function loadPage() {
   vm.runInContext(code, sandbox);
 
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187), then every flag on
+  // request it queued while waiting for it, then every flag on
   // — this file's own concern is stream errors, not flags.
   deliver({ channel: CHANNEL, contentScriptReady: true });
   deliver({ channel: CHANNEL, flags: ALL_FLAGS_TRUE });

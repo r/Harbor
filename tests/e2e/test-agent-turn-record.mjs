@@ -293,8 +293,8 @@ try {
     return { frameActor: frame.actor, dval: text => evaluate(frame.consoleActor, text) };
   }
 
-  // window.agent runs as a main-world content script at document_start
-  // (HBR-187), so it's already present the moment the fixture tab is
+  // window.agent runs as a main-world content script at document_start,
+  // so it's already present the moment the fixture tab is
   // found at all; a single check replaces the old load-timing poll.
   async function waitForPageApiReady(dval) {
     const ready = await dval(`typeof window.agent !== 'undefined' && typeof window.agent.run === 'function'`);

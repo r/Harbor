@@ -62,7 +62,7 @@ function loadPage(answer: Answer) {
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: INJECTED_PATH });
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187).
+  // request it queued while waiting for it.
   for (const listener of listeners) {
     listener({ source: win, data: { channel: CHANNEL, contentScriptReady: true } });
   }

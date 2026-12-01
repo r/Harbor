@@ -44,8 +44,8 @@ function page(flags) {
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187), then any flags this
-  // test wants (none means the defaults) — now delivered as a message,
+  // request it queued while waiting for it, then any flags this
+  // test wants (none means the defaults) — delivered as a message,
   // not read from a `harbor-page-api-flags` DOM element (see
   // injected-flags.test.js).
   deliver({ contentScriptReady: true });

@@ -43,7 +43,7 @@ function dwarn(...args: unknown[]): void {
 // Feature Flags
 // =============================================================================
 //
-// No surface's *shape* depends on these any more (HBR-187): every member
+// No surface's *shape* depends on these: every member
 // below always exists, calls through, and the background refuses the call
 // when its flag is off (policy/feature-flag-set.ts's featureRefusal). This
 // section only has to track the *current* flags for the handful of things
@@ -89,7 +89,7 @@ function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
 let languageModelAlreadyDetected = false;
 
 /**
- * Fires `agent-ready`, reporting the live flags (HBR-187): once at
+ * Fires `agent-ready`, reporting the live flags: once at
  * registration (with whatever's known then — usually still the defaults,
  * since the content script's own delivery hasn't arrived yet), and again
  * every time the content script delivers a changed set, so a page that
@@ -473,15 +473,12 @@ const streamListeners = new Map<string, (event: StreamToken, done: boolean) => v
 
 // Whether the isolated-world content script (page-api/content-script.ts)
 // has attached its own message listener yet. The two content scripts run
-// in different worlds at the same run_at ("document_start"); their
-// relative order isn't guaranteed (HBR-187) the way it was under the old
-// mechanism, where this script only ever ran as a <script src> the
-// content script itself appended, well after that script had already
-// finished executing. A request posted here before the content script is
-// listening would otherwise be silently lost — window.postMessage doesn't
-// replay a message nothing was listening for — so outbound traffic is
-// queued until the content script's own readiness ping arrives, then sent
-// in order.
+// in different worlds at the same run_at ("document_start"), so their
+// relative order isn't guaranteed. A request posted here before the
+// content script is listening would otherwise be silently lost —
+// window.postMessage doesn't replay a message nothing was listening for —
+// so outbound traffic is queued until the content script's own readiness
+// ping arrives, then sent in order.
 let contentScriptReady = false;
 const outboundQueue: Array<Record<string, unknown>> = [];
 
@@ -1472,8 +1469,8 @@ interface BrowserElement {
 
 // Create browser API object. Every member always exists and calls
 // through regardless of browserInteraction/browserControl — the
-// background refuses the call when its flag is off (HBR-187;
-// policy/feature-flag-set.ts's featureRefusal).
+// background refuses the call when its flag is off
+// (policy/feature-flag-set.ts's featureRefusal).
 function createBrowserApi() {
   return Object.freeze({
     activeTab: Object.freeze({
@@ -2265,8 +2262,7 @@ const agentApi = Object.freeze({
   },
 
   // Always present and calling through, regardless of toolAccess — the
-  // background refuses agent.tools.list/call itself when it's off
-  // (HBR-187).
+  // background refuses agent.tools.list/call itself when it's off.
   tools: Object.freeze({
     async list(): Promise<ToolDescriptor[]> {
       // 1. Fetch MCP tools from background/Harbor
@@ -2360,7 +2356,7 @@ const agentApi = Object.freeze({
      * });
      */
     // Always present and calling through, regardless of toolAccess — the
-    // background refuses agent.mcp.register itself when it's off (HBR-187).
+    // background refuses agent.mcp.register itself when it's off.
     async register(options: McpRegisterOptions): Promise<McpRegisterResult> {
       const result = await sendRequest<McpRegisterResult>('agent.mcp.register', options);
       // Kept to register it again if the page comes back from the
@@ -2440,7 +2436,7 @@ const agentApi = Object.freeze({
    * }
    */
   // Always present and calling through, regardless of toolCalling — the
-  // background refuses agent.run itself when it's off (HBR-187).
+  // background refuses agent.run itself when it's off.
   run(options: {
     task: string;
     maxToolCalls?: number;
@@ -3378,7 +3374,7 @@ function defineInterfaceGlobal(name: string, value: unknown): void {
 try {
   // A native LanguageModel (a browser's own Prompt API implementation)
   // already present means Harbor leaves it alone. Otherwise LanguageModel
-  // is always registered (HBR-187) — a turned-off Text Generation flag no
+  // is always registered — a turned-off Text Generation flag no
   // longer hides it; availability()/create() report it unavailable
   // instead (handlers/language-model-handlers.ts).
   const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;

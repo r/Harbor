@@ -170,17 +170,14 @@ async function getFeatureFlags(): Promise<FeatureFlags> {
 }
 
 /**
- * injected.js (page-api/injected.ts) now runs as its own main-world
- * content script, declared directly in the manifest (Firefox, Chrome) or
- * registered at runtime (Safari — see background.ts) — not injected by
- * this script via a `<script src>` tag. That tag only ran once the page
- * had finished parsing (Firefox doesn't run a dynamically inserted
- * classic script earlier than that), so LanguageModel/agent/modelContext
- * were never visible to a page's own parse-time scripts (HBR-187). This
- * script's remaining job for the page API is just the feature flags:
- * fetch them once and post them to the page, then post again whenever
- * they change — the one thing injected.ts can't read for itself, since it
- * has no access to chrome.storage.
+ * injected.js (page-api/injected.ts) runs as its own main-world content
+ * script, declared directly in the manifest (Firefox, Chrome) or
+ * registered at runtime (Safari — see background.ts), so
+ * LanguageModel/agent/modelContext are visible to a page's own parse-time
+ * scripts. This script's remaining job for the page API is just the
+ * feature flags: fetch them once and post them to the page, then post
+ * again whenever they change — the one thing injected.ts can't read for
+ * itself, since it has no access to chrome.storage.
  */
 function postFlagsToPage(flags: FeatureFlags): void {
   window.postMessage({ channel: CHANNEL, flags }, '*');
@@ -407,8 +404,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Initialize
 setupAgentEventForwarding();
 
-// Tell injected.ts (now a separate, main-world content script — HBR-187)
-// that this isolated-world script's own message listener is attached. The
+// Tell injected.ts (a separate, main-world content script) that this
+// isolated-world script's own message listener is attached. The
 // two scripts' relative injection order across worlds isn't guaranteed, so
 // injected.ts queues any request it needs to send until it sees this, then
 // flushes the queue — otherwise a request posted before this listener

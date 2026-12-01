@@ -220,7 +220,7 @@ export async function handleLanguageModelAvailability(ctx: RequestContext): Hand
   if (hasUnsupportedOptions(payload)) return successResponse(ctx.id, 'unavailable');
   // routeMessage (handlers/index.ts) deliberately skips the generic
   // featureRefusal gate for this one message type, so this is the only
-  // place Text Generation is checked for it (HBR-187): "unavailable" is a
+  // place Text Generation is checked for it: "unavailable" is a
   // normal, successful answer — never a refusal — matching the Prompt
   // API's own availability() contract (it never rejects).
   if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');

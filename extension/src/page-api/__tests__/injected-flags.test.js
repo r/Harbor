@@ -1,5 +1,5 @@
 /**
- * HBR-187: no surface's *shape* depends on the feature flags any more.
+ * No surface's *shape* depends on the feature flags.
  * `window.agent.run`, `window.agent.browser.*` etc. always exist and
  * always call through, whatever their flag is — the background is what
  * refuses the call (handlers/index.ts's featureRefusal), not this script.
@@ -39,7 +39,7 @@ function page() {
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187).
+  // request it queued while waiting for it.
   deliver({ contentScriptReady: true });
   return { window, deliver };
 }

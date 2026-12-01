@@ -237,7 +237,7 @@ try {
   console.log(`PASS: selected Claude Code as the agent backend (${readyStatus}).`);
 
   // --- Wait for the demo's own page tools to register (document.modelContext
-  // is present from document_start — HBR-187 — but the demo's own
+  // is present from document_start, but the demo's own
   // registerTool() calls still happen in its own script), same wait as
   // test-page-tools-agent.mjs. The demo registers 3 tools, all with
   // document.modelContext.registerTool

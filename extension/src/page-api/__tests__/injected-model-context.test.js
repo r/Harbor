@@ -52,7 +52,7 @@ function page({ origin = 'https://tale.example' } = {}) {
     URL, location: { origin },
   });
   // The content script's readiness ping, so injected.ts flushes any
-  // request it queued while waiting for it (HBR-187) — waitForToolsUntil's
+  // request it queued while waiting for it — waitForToolsUntil's
   // flush below posts page_tools.sync through this same transport.
   listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', contentScriptReady: true } }));
   return { window, navigator, document, Document, mc: document.modelContext };

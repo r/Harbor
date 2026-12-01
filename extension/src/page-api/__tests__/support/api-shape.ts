@@ -91,7 +91,7 @@ export interface InjectedApi {
 
 /**
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
- * sandbox, deliver `flags` the way content-script.ts does post-HBR-187 (a
+ * sandbox, deliver `flags` the way content-script.ts does (a
  * message on the page channel, not a `flagsElementId` DOM element — kept
  * as a parameter so call sites don't need to change, but otherwise
  * unused), and return the live objects it registered on
@@ -165,7 +165,7 @@ export function loadInjectedApi(
   vm.runInContext(code, sandbox, { filename: filePath });
 
   // The content script's readiness ping, then the flags this call wants —
-  // exactly as content-script.ts delivers them post-HBR-187 (a message on
+  // exactly as content-script.ts delivers them (a message on
   // 'harbor_page_api', not a DOM element injected.ts no longer reads).
   const deliver = (data: Record<string, unknown>) =>
     messageListeners.forEach((l) => l({ source: win, data: { channel: 'harbor_page_api', ...data } }));
