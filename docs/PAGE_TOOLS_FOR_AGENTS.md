@@ -78,7 +78,9 @@ behavior is unchanged.
 - a `title`, if present, is a string of at most 1 KB, and an `outputSchema`
   follows the `inputSchema` rules. An `outputSchema` whose `type` isn't
   `"object"` is left out (the tool stays), because MCP allows no other and an
-  MCP SDK client rejects a whole tool list that has one;
+  MCP SDK client rejects a whole tool list that has one. For the same
+  reason, the ACP endpoint gives a tool whose `inputSchema` `type` isn't
+  `"object"` the empty object schema instead (WebMCP allows any object);
 - `annotations`, if present, must be a plain object. Harbor keeps only the
   spec's four hints, each a boolean (`readOnlyHint`, `untrustedContentHint`,
   `consequentialHint`, `debugging`), and drops anything else, including MCP's

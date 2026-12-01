@@ -289,6 +289,24 @@ describe("the site's own MCP server tools, through the same endpoint", () => {
   });
 });
 
+describe("the endpoint's inputSchema, as MCP's Tool requires", () => {
+  it("gives a page tool whose inputSchema isn't object-typed the empty object schema, keeping the rest of the list", async () => {
+    registry.syncPageTools(
+      { tabId: TAB, origin: ORIGIN, connection: 1, port: { postMessage: (m) => { posted.push(m); } } },
+      { tools: [
+        { name: 'count', description: 'Count', inputSchema: { type: 'string' } },
+        { name: 'go_to', description: 'Scroll', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+      ] },
+    );
+    const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB))!;
+    const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId }) as { tools: Array<{ name: string; inputSchema: unknown }> };
+    expect(listed.tools.map((t) => [t.name, t.inputSchema])).toEqual([
+      ['count', { type: 'object' }],
+      ['go_to', { type: 'object', properties: { id: { type: 'string' } } }],
+    ]);
+  });
+});
+
 describe('names, provenance and audit on the endpoint', () => {
   it('prefixes every description with the host and stamps provenance on every tool', async () => {
     syncPage();
