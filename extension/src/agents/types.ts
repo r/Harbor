@@ -472,8 +472,6 @@ export type MessageType =
   | 'agent.requestPermissions'
   | 'agent.permissions.list'
   | 'agent.capabilities'
-  | 'agent.tools.list'
-  | 'agent.tools.call'
   | 'agent.browser.activeTab.readability'
   | 'agent.browser.activeTab.click'
   | 'agent.browser.activeTab.fill'

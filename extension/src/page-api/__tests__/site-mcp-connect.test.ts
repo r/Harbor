@@ -8,9 +8,12 @@
  * router and the real policy gate, as `listener-origin-and-gate.test.ts`
  * and `late-agent-call.test.ts` do (not the router directly — see
  * docs/agent-workflow.md's "Known pitfalls"). `agent.mcp.register` reaches
- * `agents/handlers/mcp-website.ts` directly; `agent.tools.list`/
- * `agent.tools.call` go through `mcp.listTools`/`mcp.callTool` on
- * `extension-api.ts`. Only the bridge, the person's own installed MCP
+ * `agents/handlers/mcp-website.ts` directly. There is no page-facing way
+ * to list or call a tool directly (`agent.tools.list`/`agent.tools.call`
+ * were removed in favor of WebMCP — HBR-183); visibility/callability here
+ * is exercised through `mcp.listTools`/`mcp.callTool` on
+ * `extension-api.ts`, the same internal route `agent.run` and the sidebar
+ * use. Only the bridge, the person's own installed MCP
  * servers (`mcp/host.ts`) and the prompt window are stubbed — the site's
  * own MCP server is a fake one (stub `fetch`/`EventSource`/`WebSocket`,
  * see `../../mcp/__tests__/support/fake-mcp-server.ts`), not mocked away.
@@ -312,8 +315,24 @@ describe('registering without a grant', () => {
   });
 });
 
+/**
+ * There is no page-facing way to list or call a tool directly. These
+ * checks instead drive `mcp.listTools`/`mcp.callTool` through the real
+ * `harborRequest`, the same internal route `agent.run` and the sidebar
+ * use (see `late-page-call.test.ts`'s "Harbor's own request timer" for
+ * the same pattern) — not through the page port, which has no handler
+ * for these extension-api-only message types.
+ */
+async function listTools(origin: string, tabId: number): Promise<Array<{ serverId: string; name: string }>> {
+  const { harborRequest } = await import('../harbor-core');
+  const result = await harborRequest<{ tools: Array<{ serverId: string; name: string }> }>(
+    'mcp.listTools', { origin, tabId },
+  );
+  return result.tools;
+}
+
 describe('a granted registration connects for real and offers its tools only to the registering origin and tab', () => {
-  it('lists the real tools for that origin/tab via agent.tools.list, and the server denies none of the gate', async () => {
+  it('lists the real tools for that origin/tab via mcp.listTools, and the server denies none of the gate', async () => {
     const serverId = siteServerId(SHOP, 'Shop');
     await grantToolAccess(SHOP, TAB, [`${serverId}/search`]);
 
@@ -322,22 +341,23 @@ describe('a granted registration connects for real and offers its tools only to 
     expect(registered.ok, registered.error?.message).toBe(true);
     expect(registered.result).toMatchObject({ success: true, serverId, tools: ['search'] });
 
-    const listed = await page.request('agent.tools.list', {});
-    expect(listed.ok, listed.error?.message).toBe(true);
-    expect(listed.result).toEqual(expect.arrayContaining([
+    const tools = await listTools(SHOP, TAB);
+    expect(tools).toEqual(expect.arrayContaining([
       expect.objectContaining({ serverId, name: 'search' }),
     ]));
   });
 
-  it('calling the tool through agent.tools.call routes to the site server', async () => {
+  it('calling the tool through mcp.callTool routes to the site server', async () => {
     const serverId = siteServerId(SHOP, 'Shop');
     await grantToolAccess(SHOP, TAB, [`${serverId}/search`]);
 
     const page = connectPort(`${SHOP}/page`, TAB);
     await page.request('agent.mcp.register', { url: `${SHOP}/mcp`, name: 'Shop', transport: 'sse' });
 
-    const called = await page.request('agent.tools.call', { tool: `${serverId}/search`, args: { q: 'shoes' } });
-    expect(called.ok, called.error?.message).toBe(true);
+    const { harborRequest } = await import('../harbor-core');
+    await expect(harborRequest('mcp.callTool', {
+      serverId, toolName: 'search', args: { q: 'shoes' }, origin: SHOP, tabId: TAB,
+    })).resolves.toBeDefined();
   });
 
   it("is invisible to a different tab in the same origin", async () => {
@@ -348,10 +368,7 @@ describe('a granted registration connects for real and offers its tools only to 
     const registering = connectPort(`${SHOP}/page`, TAB);
     await registering.request('agent.mcp.register', { url: `${SHOP}/mcp`, name: 'Shop', transport: 'sse' });
 
-    const otherTab = connectPort(`${SHOP}/page`, TAB + 1);
-    const listed = await otherTab.request('agent.tools.list', {});
-    expect(listed.ok).toBe(true);
-    expect(listed.result).toEqual([]);
+    expect(await listTools(SHOP, TAB + 1)).toEqual([]);
   });
 
   it('is invisible to a different origin, even in the same tab', async () => {
@@ -362,10 +379,7 @@ describe('a granted registration connects for real and offers its tools only to 
     const registering = connectPort(`${SHOP}/page`, TAB);
     await registering.request('agent.mcp.register', { url: `${SHOP}/mcp`, name: 'Shop', transport: 'sse' });
 
-    const other = connectPort('https://other.example/page', TAB);
-    const listed = await other.request('agent.tools.list', {});
-    expect(listed.ok).toBe(true);
-    expect(listed.result).toEqual([]);
+    expect(await listTools('https://other.example', TAB)).toEqual([]);
   });
 });
 
@@ -380,9 +394,7 @@ describe('per-tab lifetime', () => {
     expect(tabsOnRemovedListener).toBeDefined();
     await tabsOnRemovedListener!(TAB);
 
-    const after = connectPort(`${SHOP}/page`, TAB);
-    const listed = await after.request('agent.tools.list', {});
-    expect(listed.result).toEqual([]);
+    expect(await listTools(SHOP, TAB)).toEqual([]);
   });
 
   it('navigating the tab to a different origin drops its registered server', async () => {
@@ -395,8 +407,7 @@ describe('per-tab lifetime', () => {
     expect(tabsOnUpdatedListener).toBeDefined();
     tabsOnUpdatedListener!(TAB, { url: 'https://elsewhere.example/page' });
 
-    const listed = await page.request('agent.tools.list', {});
-    expect(listed.result).toEqual([]);
+    expect(await listTools(SHOP, TAB)).toEqual([]);
   });
 
   it('a same-origin URL change (hash/pushState) does not drop it', async () => {
@@ -408,7 +419,6 @@ describe('per-tab lifetime', () => {
 
     tabsOnUpdatedListener!(TAB, { url: `${SHOP}/page#section` });
 
-    const listed = await page.request('agent.tools.list', {});
-    expect(listed.result).not.toEqual([]);
+    expect(await listTools(SHOP, TAB)).not.toEqual([]);
   });
 });

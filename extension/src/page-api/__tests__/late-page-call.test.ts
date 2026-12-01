@@ -135,18 +135,6 @@ function allowAfter(giveUp: () => void) {
 const chatCalls = () => bridgeChat.mock.calls.length;
 
 describe('a page call the page gave up on is not performed after a late Allow', () => {
-  it('agent.tools.call', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
-    const page = connectPort(`${ORIGIN}/page`);
-    let id = '';
-    allowAfter(() => page.abort(id));
-    id = page.send('agent.tools.call', { tool: TOOL, args: {} });
-    const reply = await page.reply(id);
-    expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
-    expect(reply.ok).toBe(false);
-    expect(host.callTool).not.toHaveBeenCalled();
-  });
-
   it("a LanguageModel session's prompt()", async () => {
     const page = connectPort(`${ORIGIN}/page`);
     // languageModel.create checks availability itself;
@@ -165,15 +153,6 @@ describe('a page call the page gave up on is not performed after a late Allow', 
     expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
     expect(reply.ok).toBe(false);
     expect(chatCalls()).toBe(0);
-  });
-
-  it('an Allow in time still runs the tool', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
-    showPermissionPrompt.mockResolvedValueOnce({ granted: true, grantType: 'granted-once' });
-    const page = connectPort(`${ORIGIN}/page`);
-    const reply = await page.request('agent.tools.call', { tool: TOOL, args: {} });
-    expect(reply.ok, reply.error?.message).toBe(true);
-    expect(host.callTool).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -216,11 +195,11 @@ describe('a streaming prompt the page cancelled while Harbor asked', () => {
 
 describe('creating a session the page gave up on', () => {
   it('creates no session after a late Allow', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
+    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'browser.read.activeTab' }]);
     const page = connectPort(`${ORIGIN}/page`);
     let id = '';
     allowAfter(() => page.abort(id));
-    id = page.send('agent.sessions.create', { capabilities: { tools: [TOOL] } });
+    id = page.send('agent.sessions.create', { capabilities: { browser: ['read'] } });
     const reply = await page.reply(id);
     expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
     expect(reply.ok).toBe(false);

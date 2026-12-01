@@ -70,7 +70,7 @@ async function createPageSession(name: string): Promise<string> {
     id: 'req-create',
     type: 'agent.sessions.create',
     origin: ORIGIN,
-    payload: { name, capabilities: { tools: [], browser: [] } },
+    payload: { name, capabilities: { browser: [] } },
   } as never)) as { ok: boolean; result: { sessionId: string } };
   expect(res.ok).toBe(true);
   return res.result.sessionId;

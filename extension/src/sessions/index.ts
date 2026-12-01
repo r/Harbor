@@ -18,7 +18,6 @@ export type {
 
 export type {
   LLMCapabilities,
-  ToolCapabilities,
   BrowserCapabilities,
   SessionLimits,
   SessionStatus,

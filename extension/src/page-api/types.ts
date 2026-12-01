@@ -150,14 +150,6 @@ export interface LLMCapabilities {
 }
 
 /**
- * Capabilities for tool access in a session.
- */
-export interface ToolCapabilities {
-  allowed: boolean;
-  allowedTools: string[];
-}
-
-/**
  * Capabilities for browser API access in a session.
  */
 export interface BrowserCapabilities {
@@ -170,16 +162,16 @@ export interface BrowserCapabilities {
  * Session limits and budgets.
  */
 export interface SessionLimits {
-  maxToolCalls?: number;
   expiresAt?: number;
 }
 
 /**
- * Full capability set for a session.
+ * Full capability set for a session. Sessions have no tool-call capability
+ * of their own (maintainer decision, 2026-12-01) — a site reaches tools
+ * through WebMCP (`document.modelContext`) or `agent.run()`, not a session.
  */
 export interface SessionCapabilities {
   llm: LLMCapabilities;
-  tools: ToolCapabilities;
   browser: BrowserCapabilities;
   limits?: SessionLimits;
 }
@@ -206,7 +198,6 @@ export interface SessionSummary {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: SessionUsage;
@@ -226,12 +217,10 @@ export interface CreateSessionOptions {
       provider?: string;
       model?: string;
     };
-    tools?: string[];
     browser?: ('read' | 'interact' | 'screenshot')[];
   };
   /** Session limits */
   limits?: {
-    maxToolCalls?: number;
     ttlMinutes?: number;
   };
   /** Session options */
@@ -265,11 +254,7 @@ export interface AgentSessionHandle {
   /** LLM operations (if llm.allowed) */
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
-  
-  /** Tool operations (if tools.allowed) */
-  callTool(tool: string, args?: Record<string, unknown>): Promise<unknown>;
-  listAllowedTools(): string[];
-  
+
   /** Session management */
   terminate(): Promise<void>;
 }
@@ -338,12 +323,9 @@ export interface ApiError {
 export const ErrorCodes = {
   PERMISSION_DENIED: 'ERR_PERMISSION_DENIED',
   FEATURE_DISABLED: 'ERR_FEATURE_DISABLED',
-  TOOL_NOT_ALLOWED: 'ERR_TOOL_NOT_ALLOWED',
-  TOOL_NOT_FOUND: 'ERR_TOOL_NOT_FOUND',
   TOOL_FAILED: 'ERR_TOOL_FAILED',
   MODEL_FAILED: 'ERR_MODEL_FAILED',
   SESSION_NOT_FOUND: 'ERR_SESSION_NOT_FOUND',
-  BUDGET_EXCEEDED: 'ERR_BUDGET_EXCEEDED',
   HARBOR_NOT_FOUND: 'ERR_HARBOR_NOT_FOUND',
   TIMEOUT: 'ERR_TIMEOUT',
   INVALID_REQUEST: 'ERR_INVALID_REQUEST',

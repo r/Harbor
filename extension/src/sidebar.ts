@@ -2616,7 +2616,6 @@ type SessionSummary = {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: {
@@ -2699,9 +2698,6 @@ function renderSessions(sessions: SessionSummary[]): void {
     const capBadges: string[] = [];
     if (session.capabilities.hasLLM) {
       capBadges.push('<span class="session-cap-badge llm">LLM</span>');
-    }
-    if (session.capabilities.toolCount > 0) {
-      capBadges.push(`<span class="session-cap-badge tools">${session.capabilities.toolCount} Tools</span>`);
     }
     if (session.capabilities.hasBrowserAccess) {
       capBadges.push('<span class="session-cap-badge browser">Browser</span>');

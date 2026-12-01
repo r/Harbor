@@ -40,10 +40,6 @@ vi.mock('../../sessions', () => ({
     listSessions: vi.fn(() => []),
     terminateSession: vi.fn(),
     recordPrompt: vi.fn(),
-    // As the real registry does for a session without maxToolCalls.
-    reserveToolCall: vi.fn(() => true),
-    releaseToolCall: vi.fn(),
-    commitToolCall: vi.fn(),
     touchSession: vi.fn(),
   },
 }));
@@ -122,11 +118,6 @@ const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
   ['textGeneration', 'languageModel.append', { sessionId: 'x', input: 'hi' }],
   ['textGeneration', 'languageModel.clone', { sessionId: 'x' }],
   ['textGeneration', 'languageModel.destroy', { sessionId: 'x' }],
-  ['toolAccess', 'agent.tools.list'],
-  ['toolAccess', 'agent.tools.call', { tool: 'time/now', args: {} }],
-  // An explicit session's callTool sends the same message with a sessionId,
-  // which the handler doesn't validate, so it can't be an exemption.
-  ['toolAccess', 'agent.tools.call', { tool: 'time/now', args: {}, sessionId: 'made-up' }],
   ['browserInteraction', 'agent.browser.activeTab.click', { ref: 'e1' }],
   ['browserInteraction', 'agent.browser.activeTab.fill', { ref: 'e1', value: 'x' }],
   ['browserInteraction', 'agent.browser.activeTab.select', { ref: 'e1', value: 'x' }],

@@ -1108,8 +1108,8 @@
           <div class="feature-flag-item">
             <div class="feature-flag-info">
               <div class="feature-flag-name">Tool access</div>
-              <div class="feature-flag-desc">The site's code can call specific tools directly—e.g., "call the Gmail tool to fetch inbox." The developer decides exactly which tools run and when.</div>
-              <div class="feature-flag-api"><code>agent.tools.list()</code> <code>agent.tools.call()</code></div>
+              <div class="feature-flag-desc">The site's code can register its own tool server, giving your agent tools scoped to that site. The developer decides what the server offers; your agent's own tools stay under your settings.</div>
+              <div class="feature-flag-api"><code>agent.mcp.register()</code></div>
             </div>
             <label class="toggle-switch">
               <input type="checkbox" id="flag-toolAccess" checked />
