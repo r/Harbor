@@ -32,7 +32,7 @@ function page(flags) {
   };
   runInNewContext(script, {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
-    document: { querySelector: () => null, getElementById: () => null },
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     // The real global timer functions — captured here, not read lazily, so
     // that vi.useFakeTimers() (which replaces them on `globalThis`, see

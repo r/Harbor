@@ -74,13 +74,18 @@ initializeHandlers();
 // which a programmatically registered script doesn't need) — it's
 // registered the way documented to work since Safari 16.4,
 // scripting.registerContentScripts with world: "MAIN", here instead.
+// `matches` is exactly manifest.safari.json's own host_permissions, not
+// wider: Safari may reject the whole registration if it asks for a host
+// the manifest never requested, which would leave Safari with no page
+// API at all rather than a merely narrower one. Unverified at runtime —
+// there's no Safari here to confirm Safari accepts even this.
 if (isSafari()) {
   const INJECTED_MAIN_WORLD_SCRIPT_ID = 'harbor-injected-main-world';
   void browserAPI.scripting?.registerContentScripts?.([
     {
       id: INJECTED_MAIN_WORLD_SCRIPT_ID,
       js: ['page-api/injected.js'],
-      matches: ['http://*/*', 'https://*/*', 'file://*/*'],
+      matches: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
       runAt: 'document_start',
       world: 'MAIN',
       allFrames: false,

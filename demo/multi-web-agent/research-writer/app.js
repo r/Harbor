@@ -34,36 +34,12 @@ function getWebAgent() {
 }
 
 /**
- * Wait for the Web Agent API to be available.
+ * The Web Agent API is there before this script runs; a visitor without
+ * Harbor (or an equivalent) installed just never gets window.agent.
  */
-function waitForWebAgent(timeoutMs = 5000) {
-  return new Promise((resolve, reject) => {
-    const agent = getWebAgent();
-    if (agent) {
-      resolve(agent);
-      return;
-    }
-
-    const timeoutId = setTimeout(() => {
-      cleanup();
-      reject(new Error('Web Agent API not detected (timeout)'));
-    }, timeoutMs);
-
-    const onReady = () => {
-      const agent = getWebAgent();
-      if (agent) {
-        cleanup();
-        resolve(agent);
-      }
-    };
-
-    const cleanup = () => {
-      clearTimeout(timeoutId);
-      window.removeEventListener('agent-ready', onReady);
-    };
-
-    window.addEventListener('agent-ready', onReady);
-  });
+function waitForWebAgent() {
+  const agent = getWebAgent();
+  return agent ? Promise.resolve(agent) : Promise.reject(new Error('Web Agent API not detected'));
 }
 
 import { summarizeResearch } from '../../shared/research.js';
@@ -296,11 +272,11 @@ async function checkApiAvailability() {
   state.multiAgentAvailable = false;
   elements.startBtn.disabled = true;
   
-  // Wait for Web Agent API
-  console.log('[Init] Waiting for Web Agent API...');
-  
+  // Check for the Web Agent API
+  console.log('[Init] Checking for the Web Agent API...');
+
   try {
-    await waitForWebAgent(3000);
+    await waitForWebAgent();
   } catch (e) {
     statusEl.className = 'api-status error';
     statusEl.querySelector('.status-text').textContent = 'Web Agent API not found';
@@ -1151,15 +1127,7 @@ elements.topicInput.addEventListener('keydown', (e) => {
 
 async function init() {
   elements.topicInput.focus();
-  
-  // Wait for agent-ready event
-  window.addEventListener('agent-ready', () => {
-    checkApiAvailability();
-  });
-  
-  // Also check immediately and after delay
-  checkApiAvailability();
-  setTimeout(checkApiAvailability, 1000);
+  await checkApiAvailability();
 }
 
 init();

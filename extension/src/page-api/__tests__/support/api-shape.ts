@@ -91,16 +91,13 @@ export interface InjectedApi {
 
 /**
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
- * sandbox, deliver `flags` the way content-script.ts does (a
- * message on the page channel, not a `flagsElementId` DOM element — kept
- * as a parameter so call sites don't need to change, but otherwise
- * unused), and return the live objects it registered on
+ * sandbox, deliver `flags` the way content-script.ts does (a message on
+ * the page channel), and return the live objects it registered on
  * window.LanguageModel / window.agent / document.modelContext.
  */
 export function loadInjectedApi(
   filePath: string,
   flags: Record<string, boolean>,
-  _flagsElementId: string,
 ): InjectedApi {
   const source = readFileSync(filePath, 'utf-8');
   const { code } = transformSync(source, { loader: 'ts', format: 'iife', target: 'es2022' });
@@ -111,12 +108,19 @@ export function loadInjectedApi(
   // a shared class across calls would make the second call see the
   // first's modelContext instance.
   class Doc {
+    readyState = 'complete';
     getElementById() {
       return null;
     }
     querySelector() {
       return null;
     }
+    addEventListener() {
+      // no-op: this harness delivers flags synchronously, with the
+      // document already "complete", so injected.ts's own
+      // DOMContentLoaded wait never actually needs to fire.
+    }
+    removeEventListener() {}
   }
   const doc: Doc & Record<string, unknown> = new Doc() as Doc & Record<string, unknown>;
   const messageListeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
@@ -179,9 +183,8 @@ export function loadInjectedApi(
 export function loadInjectedApiShape(
   filePath: string,
   flags: Record<string, boolean>,
-  flagsElementId: string,
 ): ApiShape {
-  const api = loadInjectedApi(filePath, flags, flagsElementId);
+  const api = loadInjectedApi(filePath, flags);
   return {
     languageModel: shapeOf(api.languageModel),
     agent: shapeOf(api.agent),

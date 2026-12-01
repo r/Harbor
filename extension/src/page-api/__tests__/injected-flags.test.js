@@ -30,7 +30,7 @@ function page() {
   };
   runInNewContext(script, {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn() },
-    document: { querySelector: () => null, getElementById: () => null },
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class

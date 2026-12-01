@@ -20,6 +20,11 @@ import { DEFAULT_FLAGS, STORAGE_KEY, type FeatureFlags } from './policy/feature-
 
 const CHANNEL = 'harbor_page_api';
 
+/** Tells injected.ts (a separate, main-world content script) this script's own message listener is attached. */
+function sendContentScriptReady(): void {
+  window.postMessage({ channel: CHANNEL, contentScriptReady: true }, '*');
+}
+
 type PageToolPortMessage =
   | { type: 'page_tools.call'; callId: string; name: string; input: unknown }
   | { type: 'page_tools.cancel'; callId: string };
@@ -260,6 +265,27 @@ window.addEventListener('message', async (event: MessageEvent) => {
   });
 });
 
+// Tell injected.ts this script's own message listener (just above) is
+// attached, right away — not contingent on anything later in this
+// module, so a throw further down doesn't leave every page call queued
+// behind a ping that never arrives. The two content scripts run in
+// different worlds at the same run_at, so their relative order isn't
+// guaranteed: this is one half of a two-way handshake. If injected.ts
+// was already listening, it hears this now; if it starts later, it
+// announces itself with pageScriptReady (handled below), and gets this
+// ping — and the current flags — again then, in case this one went
+// unheard. A page forging pageScriptReady only gets Harbor's real ping
+// and flags sent back to it again, nothing it couldn't already ask for.
+sendContentScriptReady();
+
+window.addEventListener('message', (event: MessageEvent) => {
+  if (event.source !== window) return;
+  const data = event.data as { channel?: string; pageScriptReady?: boolean };
+  if (data?.channel !== CHANNEL || data.pageScriptReady !== true) return;
+  sendContentScriptReady();
+  void sendCurrentFlags();
+});
+
 /**
  * Set up forwarding of agent events from background to the page.
  * This enables the multi-agent messaging system.
@@ -404,15 +430,5 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Initialize
 setupAgentEventForwarding();
 
-// Tell injected.ts (a separate, main-world content script) that this
-// isolated-world script's own message listener is attached. The
-// two scripts' relative injection order across worlds isn't guaranteed, so
-// injected.ts queues any request it needs to send until it sees this, then
-// flushes the queue — otherwise a request posted before this listener
-// existed would be silently lost (window.postMessage doesn't replay).
-window.postMessage({ channel: CHANNEL, contentScriptReady: true }, '*');
-
-// The page's starting flags, as soon as this script has them. Sent after
-// the readiness ping above so injected.ts, if it queued anything ahead of
-// seeing that ping, flushes the queue before it also gets fresh flags.
+// The page's starting flags, as soon as this script has them.
 void sendCurrentFlags();

@@ -428,17 +428,29 @@ The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of 
 
 ### How Injection Works
 
+`injected.js` is declared as its own content script, in the page's main
+world (`"world": "MAIN"` in the Firefox and Chrome manifests; registered
+at runtime with `scripting.registerContentScripts` on Safari), at
+`document_start` — the same point the isolated-world content script
+(`content-script.ts`) runs at. Running in the main world, not injected via
+a `<script>` element the isolated-world script creates, is what makes
+`LanguageModel`/`window.agent`/`document.modelContext` visible to a page's
+own parse-time scripts: a dynamically inserted `<script>` only runs once
+the page's own parser has already finished.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         CONTENT SCRIPT                           │
+│                  ISOLATED-WORLD CONTENT SCRIPT                  │
 │                                                                  │
-│  1. Create <script> element with injected.ts code               │
-│  2. Inject feature flags via <script id="harbor-page-api-flags">│
-│  3. Insert script at document_start (before page scripts)       │
-│  4. Set up postMessage listener for bidirectional communication │
+│  1. Runs at document_start, same as the main-world script below │
+│     (their relative order across worlds isn't guaranteed)       │
+│  2. Fetches feature flags from the background (chrome.storage)  │
+│  3. Posts them to the page as a message, once known and again   │
+│     on change — the one thing injected.ts can't read itself     │
+│  4. Relays postMessage traffic to/from the background           │
 └───────────────────────────────────────────────────────────────────┘
          │                                           ▲
-         │ Injects script                            │ postMessage
+         │ postMessage (flags, responses)            │ postMessage (requests)
          ▼                                           │
 ┌─────────────────────────────────────────────────────────────────┐
 │                         WEB PAGE CONTEXT                         │

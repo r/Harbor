@@ -18,8 +18,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sourcePath = process.argv[2]
   ?? path.join(here, '../../injected.ts');
 
-const allTrue = loadInjectedApiShape(sourcePath, ALL_FLAGS_TRUE, 'harbor-page-api-flags');
-const allFalse = loadInjectedApiShape(sourcePath, ALL_FLAGS_FALSE, 'harbor-page-api-flags');
+const allTrue = loadInjectedApiShape(sourcePath, ALL_FLAGS_TRUE);
+const allFalse = loadInjectedApiShape(sourcePath, ALL_FLAGS_FALSE);
 
 writeFileSync(path.join(here, 'api-surface.all-true.json'), JSON.stringify(allTrue, null, 2) + '\n');
 writeFileSync(path.join(here, 'api-surface.all-false.json'), JSON.stringify(allFalse, null, 2) + '\n');

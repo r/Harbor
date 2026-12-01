@@ -32,8 +32,11 @@ function page({ origin = 'https://tale.example' } = {}) {
   // tests would make every test after the first see the previous test's
   // modelContext instance.
   class Document {
+    readyState = 'complete';
     querySelector() { return null; }
     getElementById() { return null; }
+    addEventListener() {}
+    removeEventListener() {}
     get implementation() {
       return { createHTMLDocument: () => new Document() };
     }
@@ -55,6 +58,9 @@ function page({ origin = 'https://tale.example' } = {}) {
   // request it queued while waiting for it — waitForToolsUntil's
   // flush below posts page_tools.sync through this same transport.
   listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', contentScriptReady: true } }));
+  // Module load also posts its own pageScriptReady announcement; clear it
+  // so a test's own postMessage assertions start from a clean spy.
+  window.postMessage.mockClear();
   return { window, navigator, document, Document, mc: document.modelContext };
 }
 
@@ -581,7 +587,13 @@ describe('IDL conformance (idlharness-style checks)', () => {
       const code = result.outputFiles[0].text;
       expect(code).not.toContain(`class _${name}`);
       const win = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
-      class Document { querySelector() { return null; } getElementById() { return null; } }
+      class Document {
+        readyState = 'complete';
+        querySelector() { return null; }
+        getElementById() { return null; }
+        addEventListener() {}
+        removeEventListener() {}
+      }
       const doc = new Document();
       runInNewContext(code, {
         window: win, navigator: {}, document: doc, Document, crypto: webcrypto,

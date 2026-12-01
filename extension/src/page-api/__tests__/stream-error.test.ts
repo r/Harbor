@@ -42,8 +42,11 @@ function loadPage() {
   const sandbox = {
     window: win,
     document: {
+      readyState: 'complete',
       getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     navigator: {},
     crypto: { randomUUID: () => `id-${++n}` },

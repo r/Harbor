@@ -27,7 +27,7 @@ This guide covers:
 | **Node.js 18+** | [nodejs.org](https://nodejs.org) | Build the extensions |
 | **Rust** | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | Build the native bridge |
 | **Ollama** | [ollama.com](https://ollama.com) or `brew install ollama` | Optional local LLM provider |
-| **Browser** | Firefox 109+ (recommended) or Chrome 120+ | Run the extensions |
+| **Browser** | Firefox 128+ (recommended) or Chrome 120+ | Run the extensions |
 
 ---
 

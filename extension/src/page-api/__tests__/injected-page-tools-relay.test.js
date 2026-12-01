@@ -30,8 +30,11 @@ function page() {
   // a shared class across tests would make every test after the first see
   // the previous test's modelContext instance.
   class Document {
+    readyState = 'complete';
     querySelector() { return null; }
     getElementById() { return null; }
+    addEventListener() {}
+    removeEventListener() {}
   }
   const document = new Document();
   runInNewContext(script, {

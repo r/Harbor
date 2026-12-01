@@ -77,10 +77,6 @@ const liveFlags: FeatureFlags = {
   multiAgent: false,
 };
 
-function getFeatureFlags(): FeatureFlags {
-  return liveFlags;
-}
-
 function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
   return !!value && typeof value === 'object';
 }
@@ -114,6 +110,31 @@ function dispatchAgentReady(): void {
     }),
   );
 }
+
+// The first `agent-ready` has to both carry the person's real settings
+// (not these module-load defaults) and actually reach a listener the page
+// adds in its own first script. A page's first <head> script runs before
+// the parser reaches anything later, so firing at registration — before
+// that script has even had a chance to call addEventListener — would be
+// missed entirely; waiting until parsing finishes (DOMContentLoaded, if it
+// hasn't already) guarantees every classic script has already run and had
+// its chance to listen. So the first firing waits for both: the content
+// script's real flags, and the document done parsing. Every later firing
+// (a flag change) has neither condition, since both already held once.
+let flagsKnown = false;
+let firstAgentReadyFired = false;
+
+function documentDoneParsing(): boolean {
+  return document.readyState !== 'loading';
+}
+
+function maybeFireFirstAgentReady(): void {
+  if (firstAgentReadyFired || !flagsKnown || !documentDoneParsing()) return;
+  firstAgentReadyFired = true;
+  dispatchAgentReady();
+}
+
+document.addEventListener('DOMContentLoaded', maybeFireFirstAgentReady, { once: true });
 
 // =============================================================================
 // Types
@@ -515,11 +536,15 @@ window.addEventListener('message', (event: MessageEvent) => {
 
   if (isFeatureFlags(data.flags)) {
     Object.assign(liveFlags, data.flags);
-    // Safe to fire here unconditionally: this listener only ever runs
-    // asynchronously (a posted message), by which time the registration
-    // block at the bottom of this module — itself synchronous — has
-    // already run.
-    dispatchAgentReady();
+    flagsKnown = true;
+    // The first agent-ready waits for parsing to finish too (see
+    // maybeFireFirstAgentReady); every later one — a flag change once
+    // that's already fired — goes out right away, as before.
+    if (firstAgentReadyFired) {
+      dispatchAgentReady();
+    } else {
+      maybeFireFirstAgentReady();
+    }
   }
 });
 
@@ -591,6 +616,18 @@ window.addEventListener('message', (event: MessageEvent) => {
     }
   }
 });
+
+// Tell the content script this script is listening, right away — not
+// contingent on anything later in this module. The two content scripts
+// run in different worlds at the same run_at, so their relative order
+// isn't guaranteed: if the content script's own readiness ping went out
+// before this listener existed, it's gone (window.postMessage doesn't
+// replay), so this is the other half of a two-way handshake — the content
+// script answers a `pageScriptReady` with its own ping and the current
+// flags again, in case its first one went unheard. A page forging this
+// message only gets Harbor's real ping and flags sent back to it again,
+// nothing it couldn't already ask for.
+window.postMessage({ channel: CHANNEL, pageScriptReady: true }, '*');
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
@@ -2654,92 +2691,15 @@ const agentApi = Object.freeze({
     return createAgentSessionObject(result.sessionId, result.capabilities);
   },
 
-  // Multi-agent API (Extension 3) — re-reads feature flags at call time so toggling in the sidebar takes effect without refresh.
-  agents: (() => {
-    const real = createMultiAgentApi();
-    const check = () => {
-      if (!getFeatureFlags().multiAgent) {
-        const err = new Error('Feature "multiAgent" is not enabled. Enable it in Web Agents API settings.');
-        (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-        throw err;
-      }
-    };
-    const checkAsync = async () => {
-      if (!getFeatureFlags().multiAgent) {
-        const err = new Error('Feature "multiAgent" is not enabled. Enable it in Web Agents API settings.');
-        (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-        throw err;
-      }
-    };
-    return Object.freeze({
-      register: async (options: AgentRegisterOptions) => {
-        await checkAsync();
-        return real.register(options);
-      },
-      unregister: async (agentId?: string) => {
-        await checkAsync();
-        return real.unregister(agentId);
-      },
-      getInfo: async (agentId: string) => {
-        await checkAsync();
-        return real.getInfo(agentId);
-      },
-      discover: async (query?: AgentDiscoveryQuery) => {
-        await checkAsync();
-        return real.discover(query);
-      },
-      list: async () => {
-        await checkAsync();
-        return real.list();
-      },
-      invoke: async (agentId: string, request: AgentInvocationRequest) => {
-        await checkAsync();
-        return real.invoke(agentId, request);
-      },
-      send: async (agentId: string, payload: unknown) => {
-        await checkAsync();
-        return real.send(agentId, payload);
-      },
-      onMessage: (handler: (message: AgentMessage) => void) => {
-        check();
-        return real.onMessage(handler);
-      },
-      onInvoke: (handler: (request: IncomingInvocation) => Promise<unknown>) => {
-        check();
-        return real.onInvoke(handler);
-      },
-      subscribe: async (eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void) => {
-        await checkAsync();
-        return real.subscribe(eventType, handler);
-      },
-      unsubscribe: async (eventType: string, handler?: (event: { type: string; data: unknown; source: string }) => void) => {
-        await checkAsync();
-        return real.unsubscribe(eventType, handler);
-      },
-      broadcast: async (eventType: string, data: unknown) => {
-        await checkAsync();
-        return real.broadcast(eventType, data);
-      },
-      orchestrate: Object.freeze({
-        pipeline: async (config: { steps: PipelineStep[] }, initialInput: unknown) => {
-          await checkAsync();
-          return real.orchestrate.pipeline(config, initialInput);
-        },
-        parallel: async (config: { tasks: ParallelTask[]; combineStrategy?: 'array' | 'merge' | 'first' }) => {
-          await checkAsync();
-          return real.orchestrate.parallel(config);
-        },
-        route: async (
-          config: { routes: Array<{ condition: string; agentId: string }>; defaultAgentId?: string },
-          input: unknown,
-          task: string
-        ) => {
-          await checkAsync();
-          return real.orchestrate.route(config, input, task);
-        },
-      }),
-    });
-  })(),
+  // Multi-agent API (Extension 3). Always present and calling through,
+  // regardless of multiAgent — the background refuses the agent.agents.*
+  // message itself when it's off (policy/feature-flag-set.ts's
+  // featureRefusal). onMessage/onInvoke register a local handler only
+  // (there's no message for the background to gate), but that's fine:
+  // the background already refused this page's own register() call when
+  // the flag was off, so it's never routed an invocation or message to
+  // an agent id this page never successfully registered.
+  agents: createMultiAgentApi(),
 });
 
 // =============================================================================
@@ -3441,7 +3401,11 @@ try {
   defineInterfaceGlobal('ToolActivatedEvent', ToolActivatedEvent);
   defineInterfaceGlobal('ToolCancelEvent', ToolCancelEvent);
 
-  dispatchAgentReady();
+  // No agent-ready dispatch here: at this point the real flags haven't
+  // arrived yet (this registration block is synchronous, at
+  // document_start), so firing now would carry only the module-load
+  // defaults above, not the person's real settings. maybeFireFirstAgentReady
+  // fires it once both that and parsing are done.
 
   console.debug('[Web Agents API] Registered with features:', liveFlags);
 } catch (error) {

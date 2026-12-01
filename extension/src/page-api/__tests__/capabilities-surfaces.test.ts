@@ -12,7 +12,6 @@ import { featureRefusal, type FeatureFlags } from '../policy/feature-flag-set';
 import { loadInjectedApi, ALL_FLAGS_TRUE, ALL_FLAGS_FALSE, resolveFromModule } from './support/api-shape';
 
 const INJECTED_PATH = resolveFromModule(import.meta.url, '../injected.ts');
-const FLAGS_ELEMENT_ID = 'harbor-page-api-flags';
 
 /** The toggles, as a plain record (`loadInjectedApi` takes one). */
 type Flags = Record<keyof FeatureFlags, boolean>;
@@ -49,7 +48,7 @@ const SETTINGS: Array<[label: string, flags: Flags]> = [
 ];
 
 function surfacesUnder(flags: Flags): Surfaces {
-  const { agent } = loadInjectedApi(INJECTED_PATH, flags, FLAGS_ELEMENT_ID);
+  const { agent } = loadInjectedApi(INJECTED_PATH, flags);
   return (agent as { capabilities(): { surfaces: Surfaces } }).capabilities().surfaces;
 }
 
