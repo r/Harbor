@@ -21,7 +21,7 @@ function page(flags) {
     setTimeout, clearTimeout, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
-    EventTarget, DOMException,
+    EventTarget, Event, DOMException,
   });
   return window;
 }

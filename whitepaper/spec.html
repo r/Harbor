@@ -115,9 +115,7 @@ for await (const ev of window.agent.run({
     <h3 id="model-context"><code>document.modelContext</code> — page-declared tools (W3C WebMCP)</h3>
     <p>
       The page exposes its own JavaScript-backed tools. Any agent — Harbor today,
-      Chrome's Auto Browse tomorrow — can call them. <code>navigator.modelContext</code>
-      is the same object, kept as Harbor's older name; <code>addTool</code>/<code>removeTool</code>
-      are older aliases of <code>registerTool</code> and of aborting its signal. Both keep working.
+      Chrome's Auto Browse tomorrow — can call them.
     </p>
     <pre class="ex-code" style="white-space: pre">document.modelContext.registerTool({
   name:        "search_archive",

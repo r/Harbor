@@ -112,7 +112,7 @@ describe('calling a page tool for agent work the page started', () => {
   it("a tool's own readOnlyHint doesn't get it past a rule denying tool.call", async () => {
     registry.syncPageTools(
       { tabId: TAB, origin: ORIGIN, connection: 1, port: { postMessage: (m) => { posted.push(m); } } },
-      { tools: [{ name: 'go_to', description: 'Scroll to an anchor', annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }] },
+      { tools: [{ name: 'go_to', description: 'Scroll to an anchor', annotations: { readOnlyHint: true, untrustedContentHint: false, consequentialHint: true, debugging: false } }] },
     );
     const { generation } = (await core.pageToolsForAgent(ORIGIN, TAB))!;
     await loadRules([{ id: 'no-calls', effect: 'deny', principal: { origin: '*' }, action: 'tool.call', resource: { server: 'page:tale.example' } }]);

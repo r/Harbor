@@ -1,6 +1,6 @@
 /**
- * Page tools: the tools a page registers with `document.modelContext` /
- * `navigator.modelContext`, as the background knows them.
+ * Page tools: the tools a page registers with
+ * `document.modelContext.registerTool()`, as the background knows them.
  *
  * The handlers stay in the page. The page sends only descriptors
  * (`page_tools.sync`, the full list each time it changes), and a call is
@@ -39,21 +39,22 @@ export interface PageToolDescriptor {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   /**
-   * The page's own MCP ToolAnnotations hints. They're the page's claims about
-   * its tool, passed to the agent to inform it. No Harbor gate reads them.
+   * The page's own WebMCP ToolAnnotations hints. They're the page's claims
+   * about its tool, passed to the agent to inform it. No Harbor gate reads
+   * them.
    */
   annotations?: PageToolAnnotations;
 }
 
+/** The WebMCP draft's four tool-annotation hints (https://webmachinelearning.github.io/webmcp/), each a boolean. */
 export type PageToolAnnotations = {
-  title?: string;
   readOnlyHint?: boolean;
-  destructiveHint?: boolean;
-  idempotentHint?: boolean;
-  openWorldHint?: boolean;
+  untrustedContentHint?: boolean;
+  consequentialHint?: boolean;
+  debugging?: boolean;
 };
 
-const ANNOTATION_HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
+const ANNOTATION_HINTS = ['readOnlyHint', 'untrustedContentHint', 'consequentialHint', 'debugging'] as const;
 
 /** The part of a runtime.Port this module uses. */
 export interface PageToolPort {
@@ -114,14 +115,13 @@ function copySchema(schema: unknown): Record<string, unknown> | null {
 }
 
 /**
- * The MCP ToolAnnotations hints in `raw`, each only if it has the right
- * type; anything else is left out. Undefined when none is left.
+ * The WebMCP ToolAnnotations hints in `raw`, each only if it has the right
+ * type; anything else is left out. Undefined when none is left. `title`
+ * isn't one of the draft's four hints — a tool's own title is a top-level
+ * field, picked separately.
  */
 function pickAnnotations(raw: Record<string, unknown>): PageToolAnnotations | undefined {
   const out: PageToolAnnotations = {};
-  if (typeof raw.title === 'string' && raw.title !== '' && byteLength(raw.title) <= PAGE_TOOL_LIMITS.maxTitleBytes) {
-    out.title = raw.title;
-  }
   for (const hint of ANNOTATION_HINTS) {
     if (typeof raw[hint] === 'boolean') out[hint] = raw[hint] as boolean;
   }

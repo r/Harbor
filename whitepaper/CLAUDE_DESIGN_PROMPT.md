@@ -115,7 +115,7 @@ for await (const ev of window.agent.run({ task: "find recent press on quantum ch
 
 ```js
 // 3) A page declares its own tool (W3C WebMCP)
-navigator.modelContext.registerTool({
+document.modelContext.registerTool({
   name:        "search_archive",
   description: "Search our 20-year archive",
   inputSchema: { type: "object", properties: { query: { type: "string" } } },

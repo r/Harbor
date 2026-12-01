@@ -2,11 +2,11 @@
  * API-surface parity test.
  *
  * The page-facing contract (window.LanguageModel, window.agent,
- * navigator.modelContext) must not change shape by accident. The fixtures
+ * document.modelContext) must not change shape by accident. The fixtures
  * in __tests__/fixtures/ are generated from page-api/injected.ts itself
  * (see generate-api-surface-fixture.mjs) and reviewed as the contract
- * whenever they're regenerated — most recently when window.ai was replaced
- * with window.LanguageModel (the Prompt API). This test asserts
+ * whenever they're regenerated — most recently when document.modelContext
+ * was brought in line with the WebMCP draft (HBR-180). This test asserts
  * the live script still matches that fixture, with all feature flags on
  * and all off.
  */

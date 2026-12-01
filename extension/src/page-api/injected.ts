@@ -155,27 +155,50 @@ interface ToolDescriptor {
   serverId?: string;
 }
 
-interface PageToolDescriptor {
-  name: string;
-  title?: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  outputSchema?: Record<string, unknown>;
-  /** The page's own hints (readOnlyHint and the like). They inform the agent; Harbor's gates never read them. */
-  annotations?: Record<string, unknown>;
-  handler: (args: Record<string, unknown>, options?: { signal: AbortSignal }) => unknown | Promise<unknown>;
+/**
+ * The spec's four tool-annotation hints
+ * (https://webmachinelearning.github.io/webmcp/). When a `PageToolRecord`
+ * has `annotations` at all, all four are present (registerTool() fills in
+ * any the page didn't give with their `false` default — see
+ * `toToolAnnotations`); there's no partial form. Mirrors
+ * `extension/src/mcp/page-tools.ts`'s `PageToolAnnotations` /
+ * `ANNOTATION_HINTS` on the background side (which, unlike this page-side
+ * registry, does keep a partial set, since it validates a wire payload it
+ * can't fully trust).
+ */
+interface PageToolAnnotations {
+  readOnlyHint: boolean;
+  untrustedContentHint: boolean;
+  consequentialHint: boolean;
+  debugging: boolean;
 }
 
-/** A tool as the WebMCP draft's registerTool() takes it. `handler` is Harbor's older name for `execute`. */
-interface ModelContextTool {
+const ANNOTATION_HINT_NAMES = ['readOnlyHint', 'untrustedContentHint', 'consequentialHint', 'debugging'] as const;
+
+/** A tool registered with `document.modelContext.registerTool()`, as this page's own registry keeps it. */
+interface PageToolRecord {
   name: string;
   title?: string;
   description: string;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
-  annotations?: Record<string, unknown>;
-  execute?: (input: Record<string, unknown>, options: { signal: AbortSignal }) => unknown | Promise<unknown>;
-  handler?: (input: Record<string, unknown>, options: { signal: AbortSignal }) => unknown | Promise<unknown>;
+  annotations?: PageToolAnnotations;
+  execute: (input: Record<string, unknown>, options: { signal: AbortSignal }) => unknown | Promise<unknown>;
+}
+
+/**
+ * A tool as the WebMCP draft's `registerTool()` takes it
+ * (https://webmachinelearning.github.io/webmcp/). `execute` is required;
+ * Harbor's older `handler` name is gone.
+ */
+interface ModelContextTool {
+  name: string;
+  title?: string;
+  description: string;
+  inputSchema?: unknown;
+  outputSchema?: unknown;
+  annotations?: unknown;
+  execute: (input: Record<string, unknown>, options: { signal: AbortSignal }) => unknown | Promise<unknown>;
 }
 
 interface ModelContextRegisterToolOptions {
@@ -183,17 +206,39 @@ interface ModelContextRegisterToolOptions {
   exposedTo?: string[];
 }
 
-/** Registry of page-provided tools, keyed by name. */
-const pageTools = new Map<string, PageToolDescriptor>();
+interface ModelContextGetToolOptions {
+  fromOrigins?: string[];
+}
+
+interface ModelContextExecuteToolOptions {
+  signal?: AbortSignal;
+}
+
+/** Registry of page-provided tools, keyed by name. Shared by document.modelContext, window.agent.tools (this page's own convenience call) and the agent-call relay below. */
+const pageTools = new Map<string, PageToolRecord>();
+
+const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 
 // The background hears about page tools so the person's agent can call them
 // (docs/PAGE_TOOLS_FOR_AGENTS.md). Only descriptors leave the page; the
 // handlers stay here and run when the background relays a call. Changes
 // made together are sent as one `page_tools.sync` with the whole list. A
 // page that never registers a tool sends nothing.
-const PAGE_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+// `waitForToolsUntil()` can hold this flush open past its usual microtask
+// debounce (`pageToolSyncHoldTokens`).
 let pageToolSyncPending = false;
 let pageToolsEverSynced = false;
+/**
+ * One token per outstanding `waitForToolsUntil()` hold, not just a count:
+ * when the shared deadline below fires, it clears every token in this set,
+ * and a hold's own `release()` only ever removes its own token. A hold
+ * whose promise settles long after the deadline already fired — its token
+ * already gone — finds nothing to remove, so it can't shrink a later,
+ * unrelated hold's count to zero and cut that one's deadline short.
+ */
+const pageToolSyncHoldTokens = new Set<object>();
+/** The single 10-second deadline for every outstanding `waitForToolsUntil()` hold; starts with the first, and later calls can't push it out. */
+let pageToolSyncDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
 function schedulePageToolSync(): void {
   if (pageToolSyncPending) return;
@@ -201,22 +246,22 @@ function schedulePageToolSync(): void {
   void Promise.resolve().then(flushPageToolSync);
 }
 
-/** Send a pending tool-list change now, ahead of a request that needs it. */
+/**
+ * Send a pending tool-list change now, ahead of a request that needs it —
+ * unless a `waitForToolsUntil()` call is still holding it open, in which case
+ * this no-ops and the hold's own release calls it again.
+ */
 function flushPageToolSync(): void {
-  if (!pageToolSyncPending) return;
+  if (!pageToolSyncPending || pageToolSyncHoldTokens.size > 0) return;
   pageToolSyncPending = false;
   if (pageTools.size === 0 && !pageToolsEverSynced) return;
   pageToolsEverSynced = true;
-  const tools = Array.from(pageTools.values())
-    // addTool never checked names; a name the agent can't be offered stays
-    // usable through window.agent.tools on this page only.
-    .filter(t => PAGE_TOOL_NAME_PATTERN.test(t.name))
-    .map(t => ({
-      name: t.name,
-      description: typeof t.description === 'string' && t.description ? t.description : t.name,
-      ...(isPlainToolObject(t.inputSchema) ? { inputSchema: t.inputSchema } : {}),
-      ...pageToolMetadata(t),
-    }));
+  const tools = Array.from(pageTools.values()).map(t => ({
+    name: t.name,
+    description: t.description,
+    ...(isPlainToolObject(t.inputSchema) ? { inputSchema: t.inputSchema } : {}),
+    ...pageToolMetadata(t),
+  }));
   sendRequest('page_tools.sync', { tools }).catch(() => {
     // The background refused or isn't there; the page's own tools still work.
   });
@@ -227,34 +272,68 @@ function isPlainToolObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * `ToolAnnotations`'s four hints, as `getTools()` must return them:
+ * `undefined` (so the record has no `annotations` at all, and `Tool.
+ * annotations` reads `null`) when `annotations` was omitted at
+ * registration; an object with all four present, each converted with
+ * WebIDL boolean conversion (`"yes"` becomes `true`; a hint not given
+ * defaults to `false`) when it was given, even as `{}`. `null` is treated
+ * the same as omitted, matching WebIDL dictionary conversion.
+ */
+function toToolAnnotations(raw: unknown): PageToolAnnotations | undefined {
+  // Omitted, null, or not a usable object: leave annotations out entirely,
+  // the same as if never given — lenient, like title/outputSchema's wrong
+  // type, rather than failing the whole registerTool call.
+  if (!isEcmaObject(raw)) return undefined;
+  const source = raw as Record<string, unknown>;
+  const out = {} as PageToolAnnotations;
+  for (const hint of ANNOTATION_HINT_NAMES) {
+    out[hint] = Boolean(source[hint]);
+  }
+  return out;
+}
+
+/**
  * The optional WebMCP fields a tool carries, those of the right type only.
  * The background validates them again; a wrong type here is left out rather
- * than failing the page's registerTool.
+ * than failing the page's registerTool. Called both on the page's raw
+ * input (via `registerPageTool`) and, when flushing a sync, on an
+ * already-stored `PageToolRecord` — whose `title`/`outputSchema`/
+ * `annotations` are already clean, so this is a pass-through for those.
  */
 function pageToolMetadata(tool: { title?: unknown; outputSchema?: unknown; annotations?: unknown }): {
   title?: string;
   outputSchema?: Record<string, unknown>;
-  annotations?: Record<string, unknown>;
+  annotations?: PageToolAnnotations;
 } {
-  // Only the MCP hints, so nothing else in the page's object (a function, a
-  // Proxy) can make postMessage fail and drop every tool from the sync.
-  let annotations: Record<string, unknown> | undefined;
-  if (isPlainToolObject(tool.annotations)) {
-    const raw = tool.annotations;
-    annotations = {};
-    if (typeof raw.title === 'string') annotations.title = raw.title;
-    for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
-      if (typeof raw[hint] === 'boolean') annotations[hint] = raw[hint];
-    }
-  }
   return {
     ...(typeof tool.title === 'string' && tool.title ? { title: tool.title } : {}),
     ...(isPlainToolObject(tool.outputSchema) ? { outputSchema: tool.outputSchema } : {}),
-    ...(annotations && Object.keys(annotations).length > 0 ? { annotations } : {}),
+    ...(isPlainToolObject(tool.annotations) ? { annotations: tool.annotations as unknown as PageToolAnnotations } : {}),
   };
 }
 
 const pageToolCallControllers = new Map<string, AbortController>();
+
+/**
+ * Fires `toolcancel` on `document.modelContext`: when the person's agent's
+ * call to a page tool is aborted (here), and on an `executeTool()` abort
+ * (inside the `ModelContext` class below).
+ */
+function dispatchToolCancel(toolName: string): void {
+  modelContext.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName }));
+}
+
+/**
+ * Fires `toolactivated` on `document.modelContext`: for every execution of
+ * an imperative tool, agent calls (here) and `executeTool()` alike, right
+ * after the execute callback is invoked — not once it settles. Belongs to
+ * declarative forms, but the spec's "invoke the execute callback"
+ * algorithm fires it for every execution, imperative tools included.
+ */
+function dispatchToolActivated(toolName: string): void {
+  modelContext.dispatchEvent(new ToolActivatedEvent('toolactivated', { toolName }));
+}
 
 async function runPageToolCall(callId: string, name: string, input: unknown): Promise<void> {
   const reply = (body: { ok: true; result: unknown } | { ok: false; error: { message: string } }) => {
@@ -267,16 +346,24 @@ async function runPageToolCall(callId: string, name: string, input: unknown): Pr
       }, '*');
     }
   };
-  const descriptor = pageTools.get(name);
-  if (!descriptor) {
+  const record = pageTools.get(name);
+  if (!record) {
     reply({ ok: false, error: { message: `Page tool "${name}" not found` } });
     return;
   }
   const controller = new AbortController();
   pageToolCallControllers.set(callId, controller);
+  controller.signal.addEventListener('abort', () => dispatchToolCancel(name), { once: true });
   const args = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  let resultPromise: unknown;
   try {
-    const result = await Promise.resolve(descriptor.handler(args, { signal: controller.signal }));
+    resultPromise = record.execute(args, { signal: controller.signal });
+  } catch (e) {
+    resultPromise = Promise.reject(e);
+  }
+  dispatchToolActivated(name);
+  try {
+    const result = await resultPromise;
     reply({ ok: true, result });
   } catch (e) {
     const message = e && typeof (e as { message?: unknown }).message === 'string' ? (e as { message: string }).message : String(e);
@@ -2174,7 +2261,7 @@ const agentApi = Object.freeze({
 
             // Execute the handler in page context
             try {
-              return await Promise.resolve(descriptor.handler(args, { signal: new AbortController().signal }));
+              return await Promise.resolve(descriptor.execute(args, { signal: new AbortController().signal }));
             } catch (e) {
               const err = new Error(e instanceof Error ? e.message : 'Page tool failed');
               (err as Error & { code?: string }).code = 'ERR_TOOL_FAILED';
@@ -2624,39 +2711,114 @@ const agentApi = Object.freeze({
 
 /**
  * document.modelContext — the WebMCP surface
- * (https://webmachinelearning.github.io/webmcp/), as the draft puts it on
- * `document`. `navigator.modelContext` is the same object, kept as Harbor's
- * older name, from before the draft settled on `document`.
+ * (https://webmachinelearning.github.io/webmcp/), an EventTarget that is a
+ * `[SameObject]`: the same instance every time the page reads the property.
  *
  * Pages call:
  *   await document.modelContext.registerTool(
  *     { name, description, inputSchema, execute(input, { signal }) },
  *     { signal },             // abort to unregister
  *   )
- *   navigator.modelContext.addTool({ name, description, inputSchema, handler })  // older alias of registerTool
- *   navigator.modelContext.removeTool(name)                                       // older alias of aborting the signal
- *   navigator.modelContext.tools  // current snapshot (same as document.modelContext.tools)
+ *   const tools = await document.modelContext.getTools();
+ *   const result = await document.modelContext.executeTool(tools[0], input);
+ *   document.modelContext.waitForToolsUntil(promise);  // hold the sync open
+ *   document.modelContext.ontoolchange = () => { ... };
  */
-const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+
+// WebIDL's `object` type accepts any ECMAScript object — including arrays
+// and functions, whose `typeof` isn't "object" — but not `null` or a
+// primitive (string, number, boolean, bigint, symbol).
+function isEcmaObject(value: unknown): boolean {
+  return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+/**
+ * WebIDL's USVString conversion: a missing (`undefined`) value becomes
+ * `""` — this is how `registerTool` represents an omitted `title`, which
+ * has no other default to fall back on. A value that's present but not a
+ * string still goes through WebIDL's own `ToString()` coercion (so `42`
+ * becomes `"42"`, not `""`) before the USVString step. A string with a
+ * lone (unpaired) surrogate gets that code unit replaced with U+FFFD, so
+ * the result is always a valid sequence of Unicode scalar values.
+ */
+function toUSVString(value: unknown): string {
+  const asString = typeof value === 'string' ? value : value === undefined ? '' : String(value);
+  // `String.prototype.toWellFormed` (ES2024) is exactly WebIDL's USVString
+  // conversion; this project's TS lib predates it, so reach it dynamically.
+  const toWellFormed = (asString as unknown as { toWellFormed?: () => string }).toWellFormed;
+  return typeof toWellFormed === 'function' ? toWellFormed.call(asString) : asString;
+}
+
+function checkToolSchema(value: unknown, label: string): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
+  if (!isEcmaObject(value)) {
+    throw new TypeError(`registerTool: ${label} must be an object`);
+  }
+  // Deliberately uncaught: if JSON.stringify throws (a circular structure,
+  // a BigInt), registerTool rejects with that exact exception.
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) {
+    throw new TypeError(`registerTool: ${label} could not be serialized`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/**
+ * `executeTool()`'s `inputObject`: an omitted or explicit `undefined`
+ * argument means `{}`. A non-object (a string, number, boolean, `null`, a
+ * bigint) is a `TypeError` — the WebIDL `object` type's own argument
+ * conversion failure, which this hand-rolled check replicates. An array is
+ * an ECMAScript object, so it's kept as-is. An object that can't be
+ * serialized to JSON (a circular structure, a `toJSON()` returning
+ * `undefined`, a `BigInt` property) is also a `TypeError`, matching the
+ * WebMCP draft's web-platform-tests (`object-arguments.https.html`,
+ * `executeTool-invalid-dictionary.https.html`) rather than the spec's own
+ * "invalid input" `DataError`, which is for a narrower case this
+ * same-document polyfill never reaches: a value whose JSON form, once
+ * re-parsed, isn't an object at all (for example a boxed `new Number(1)`,
+ * which serializes to `"1"`).
+ */
+function toExecuteInput(inputObject: unknown): Record<string, unknown> {
+  if (inputObject === undefined) return {};
+  if (!isEcmaObject(inputObject)) {
+    throw new TypeError('executeTool: inputObject must be an object');
+  }
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(inputObject);
+  } catch (e) {
+    throw new TypeError(e instanceof Error ? e.message : 'executeTool: inputObject could not be serialized');
+  }
+  if (serialized === undefined) {
+    throw new TypeError('executeTool: inputObject could not be serialized');
+  }
+  const parsed: unknown = JSON.parse(serialized);
+  if (parsed === null || typeof parsed !== 'object') {
+    throw new DOMException('executeTool: inputObject did not serialize to a JSON object', 'DataError');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+// The Infra standard's ASCII whitespace: tab, line feed, form feed, carriage
+// return, space. Not U+000B (vertical tab) or U+00A0 (no-break space).
+const ASCII_WHITESPACE_ONLY = /^[\t\n\f\r ]*$/;
 
 function registerPageTool(tool: ModelContextTool, options: ModelContextRegisterToolOptions = {}): void {
-  const execute = tool?.execute ?? tool?.handler;
-  if (!tool || typeof execute !== 'function') {
+  if (!tool || typeof tool.execute !== 'function') {
     throw new TypeError('registerTool requires { name, description, execute }');
   }
+  const inputSchema = checkToolSchema(tool.inputSchema, 'inputSchema');
+  const outputSchema = checkToolSchema(tool.outputSchema, 'outputSchema');
+  const annotations = toToolAnnotations(tool.annotations);
   const { signal, exposedTo } = options ?? {};
-  if (exposedTo !== undefined && (!Array.isArray(exposedTo) || exposedTo.length > 0)) {
-    // Harbor offers a page's tools only to agent work that page starts.
-    throw new DOMException('registerTool: exposedTo is not supported', 'NotSupportedError');
-  }
   if (typeof tool.name !== 'string' || !TOOL_NAME_PATTERN.test(tool.name)) {
     throw new DOMException(
       'registerTool: name must be 1-128 ASCII letters, digits, "_", "-" or "."',
       'InvalidStateError',
     );
   }
-  if (typeof tool.description !== 'string' || tool.description === '') {
-    throw new DOMException('registerTool: description must not be empty', 'InvalidStateError');
+  if (typeof tool.description !== 'string' || ASCII_WHITESPACE_ONLY.test(tool.description)) {
+    throw new DOMException('registerTool: description must not be empty or all whitespace', 'InvalidStateError');
   }
   if (pageTools.has(tool.name)) {
     throw new DOMException(`registerTool: a tool named "${tool.name}" is already registered`, 'InvalidStateError');
@@ -2664,55 +2826,459 @@ function registerPageTool(tool: ModelContextTool, options: ModelContextRegisterT
   if (signal?.aborted) {
     throw signal.reason;
   }
-  const entry: PageToolDescriptor = {
+  // Validated the way the spec requires (an invalid URL, or an origin
+  // that isn't potentially trustworthy, rejects with SecurityError), but a
+  // valid entry has no effect: Harbor offers a page's tools only to agent
+  // work that page starts, and there are no other frames for exposedTo to
+  // reach.
+  if (exposedTo !== undefined) {
+    if (!Array.isArray(exposedTo)) {
+      throw new TypeError('registerTool: exposedTo must be a sequence of strings');
+    }
+    for (const origin of exposedTo) {
+      if (typeof origin !== 'string') {
+        throw new TypeError('registerTool: exposedTo must be a sequence of strings');
+      }
+      assertPotentiallyTrustworthyOrigin(origin, 'registerTool');
+    }
+  }
+  // `title` is a USVString: an invalid lone surrogate is replaced with
+  // U+FFFD, same as any other USVString-typed field, and a present
+  // non-string value (`42`) goes through WebIDL's own ToString() first
+  // (`"42"`, not dropped). Missing is left out of the record; `Tool.title`
+  // then defaults to `""`.
+  const title = toUSVString(tool.title);
+  const record: PageToolRecord = {
     name: tool.name,
     description: tool.description,
-    inputSchema: tool.inputSchema,
-    ...pageToolMetadata(tool),
-    handler: (args, callOptions) => execute.call(tool, args, callOptions ?? { signal: new AbortController().signal }),
+    execute: tool.execute,
+    ...(title ? { title } : {}),
+    ...(inputSchema !== undefined ? { inputSchema } : {}),
+    ...(outputSchema !== undefined ? { outputSchema } : {}),
+    ...(annotations ? { annotations } : {}),
   };
-  pageTools.set(tool.name, entry);
+  pageTools.set(tool.name, record);
   schedulePageToolSync();
+  fireToolChange();
   signal?.addEventListener('abort', () => {
     // Only this registration: a same-named tool registered later stays.
-    if (pageTools.get(entry.name) === entry) {
-      pageTools.delete(entry.name);
+    if (pageTools.get(record.name) === record) {
+      pageTools.delete(record.name);
       schedulePageToolSync();
+      fireToolChange();
     }
   }, { once: true });
 }
 
-const modelContext = Object.freeze({
-  registerTool(tool: ModelContextTool, options?: ModelContextRegisterToolOptions): Promise<undefined> {
+function fireToolChange(): void {
+  modelContext.dispatchEvent(new Event('toolchange'));
+}
+
+/**
+ * Potentially-trustworthy-origin check, approximating the Secure Contexts
+ * algorithm, shared by `registerTool({ exposedTo })` and
+ * `getTools({ fromOrigins })`. `method` names the caller in the error.
+ */
+function assertPotentiallyTrustworthyOrigin(value: string, method: string): void {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new DOMException(`${method}: "${String(value)}" is not a valid URL`, 'SecurityError');
+  }
+  const trustworthy = url.protocol === 'https:' || url.protocol === 'wss:' || url.protocol === 'file:'
+    || url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1' || url.hostname === '[::1]';
+  if (!trustworthy) {
+    throw new DOMException(`${method}: "${value}" is not a potentially trustworthy origin`, 'SecurityError');
+  }
+}
+
+/** Wraps a rejected execute() callback, or a result that can't be serialized, as executeTool()'s OperationError. */
+function toOperationError(e: unknown): DOMException {
+  if (e instanceof DOMException && e.name === 'OperationError') return e;
+  // Duck-typed, not `instanceof Error`: the page's own execute() callback
+  // can throw an Error from a different realm than this script's.
+  const message = e && typeof (e as { message?: unknown }).message === 'string'
+    ? (e as { message: string }).message
+    : typeof e === 'string' ? e : 'executeTool: the tool failed';
+  return new DOMException(message, 'OperationError');
+}
+
+/**
+ * Redefines each of `names` on `proto` as enumerable, keeping its existing
+ * value or getter/setter — every WebIDL interface member (attributes and
+ * operations alike) is an enumerable property on an interface's prototype;
+ * a class's own `get`/`set`/method syntax makes them non-enumerable by
+ * default.
+ */
+function makeMembersEnumerable(proto: object, names: string[]): void {
+  for (const name of names) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+    if (descriptor) Object.defineProperty(proto, name, { ...descriptor, enumerable: true });
+  }
+}
+
+/**
+ * Only `getTools()` constructs a `Tool`, by briefly stashing the record
+ * here around a zero-argument `new Tool()` — the WebIDL has no listed
+ * constructor for it (so `Tool.length` is 0, and a page's own `new Tool()`
+ * must throw), and this keeps `#record` a real private field, so every
+ * getter's `this.#record` access is itself the brand check idlharness
+ * wants: calling a getter with the wrong `this` throws a `TypeError` from
+ * the engine, with no extra code.
+ */
+let pendingToolRecord: PageToolRecord | null = null;
+
+/** `Tool`: a live handle on a tool registered in this document (https://webmachinelearning.github.io/webmcp/). */
+class Tool {
+  readonly #record: PageToolRecord;
+
+  constructor() {
+    if (pendingToolRecord === null) throw new TypeError('Illegal constructor');
+    this.#record = pendingToolRecord;
+  }
+
+  static create(record: PageToolRecord): Tool {
+    pendingToolRecord = record;
     try {
-      registerPageTool(tool, options);
-      return Promise.resolve(undefined);
-    } catch (error) {
-      return Promise.reject(error);
+      // `new this()`, not `new Tool()`: a bundled build's class-name
+      // hygiene renames a class that refers to its own outer binding by
+      // name from inside its own body (confirmed against this project's
+      // actual esbuild bundle, with `bundle: true`, not just its
+      // unbundled `transformSync` — the wrapped inner name it picks,
+      // `_Tool`, failed the WebMCP WPT idlharness run's `Tool.name` check).
+      // `this`, bound to the class itself in a static method, sidesteps it.
+      return new this();
+    } finally {
+      pendingToolRecord = null;
     }
-  },
+  }
 
-  addTool(descriptor: PageToolDescriptor): void {
-    if (!descriptor.name || typeof descriptor.handler !== 'function') {
-      throw new TypeError('addTool requires { name: string, handler: function }');
+  /** `executeTool()`'s own way to reach a `Tool`'s record — `#record` is a real private field, unreachable from outside this class. */
+  static recordOf(value: unknown): PageToolRecord | null {
+    return value instanceof this ? value.#record : null;
+  }
+
+  get name(): string { return this.#record.name; }
+  get title(): string { return this.#record.title ?? ''; }
+  get description(): string { return this.#record.description; }
+  get inputSchema(): Record<string, unknown> | null { return this.#record.inputSchema ?? null; }
+  get outputSchema(): Record<string, unknown> | null { return this.#record.outputSchema ?? null; }
+  get source(): Window { void this.#record; return window; }
+  get origin(): string { void this.#record; return location.origin; }
+  get annotations(): PageToolAnnotations | null { return this.#record.annotations ?? null; }
+}
+makeMembersEnumerable(Tool.prototype, ['name', 'title', 'description', 'inputSchema', 'outputSchema', 'source', 'origin', 'annotations']);
+
+/** `ToolActivatedEvent` / `ToolCancelEvent`'s shared shape: `constructor(type, { toolName = "" })`, a `toolName` getter on the prototype. */
+interface ToolEventInit extends EventInit {
+  toolName?: string;
+}
+
+/** Fires on `document.modelContext` right after any tool execution starts — an agent's call or `executeTool()` alike — see `dispatchToolActivated`. */
+class ToolActivatedEvent extends Event {
+  readonly #toolName: string;
+  constructor(type: string, eventInitDict: ToolEventInit = {}) {
+    super(type, eventInitDict);
+    this.#toolName = eventInitDict.toolName ?? '';
+  }
+  get toolName(): string { return this.#toolName; }
+}
+makeMembersEnumerable(ToolActivatedEvent.prototype, ['toolName']);
+
+/** Fires on `document.modelContext` when an agent's call to a page tool, or an `executeTool()` call, is aborted. */
+class ToolCancelEvent extends Event {
+  readonly #toolName: string;
+  constructor(type: string, eventInitDict: ToolEventInit = {}) {
+    super(type, eventInitDict);
+    this.#toolName = eventInitDict.toolName ?? '';
+  }
+  get toolName(): string { return this.#toolName; }
+}
+makeMembersEnumerable(ToolCancelEvent.prototype, ['toolName']);
+
+type ToolEventHandler = ((this: ModelContext, ev: Event) => unknown) | null;
+
+/** Only this module's own startup constructs `ModelContext` — a page's own `new ModelContext()` must throw. */
+let constructingModelContext = false;
+/** Captured by the constructor when `constructingModelContext` allows construction; see `createInertModelContext`. */
+let pendingModelContextInert = false;
+
+class ModelContext extends EventTarget {
+  // Exists only so `#brand in this` can brand-check a method's receiver
+  // (an "ergonomic brand check", ES2022) without the method referring to
+  // `ModelContext` by name from inside its own body — which a bundled
+  // build renames (see `Tool`'s own comment on this, a few hundred lines
+  // up; confirmed the same way).
+  #brand: undefined;
+  /**
+   * True for every `ModelContext` except the top window's own
+   * `document.modelContext`: a document from `createHTMLDocument()`, or
+   * otherwise not fully active, gets its own inert one (same object every
+   * time for that document — see `modelContextFor`), where every method
+   * rejects or throws `InvalidStateError`.
+   */
+  readonly #inert: boolean;
+  #ontoolchange: ToolEventHandler = null;
+  #ontoolactivated: ToolEventHandler = null;
+  #ontoolcancel: ToolEventHandler = null;
+
+  constructor() {
+    if (!constructingModelContext) throw new TypeError('Illegal constructor');
+    super();
+    this.#inert = pendingModelContextInert;
+  }
+
+  async registerTool(tool: ModelContextTool, options: ModelContextRegisterToolOptions = {}): Promise<undefined> {
+    if (!(#brand in this)) throw new TypeError('Illegal invocation');
+    if (this.#inert) throw new DOMException('registerTool: not fully active', 'InvalidStateError');
+    // registerPageTool synchronously validates, inserts the tool, fires
+    // toolchange, and attaches the signal's unregister-on-abort listener —
+    // all before this method returns, matching the spec's synchronous
+    // steps. Only resolving the promise is deferred to a later task (the
+    // spec's "queue a global task"), so a signal aborted synchronously
+    // right after this call still rejects it: the abort's own reject (see
+    // below) settles the promise before the deferred resolve can.
+    registerPageTool(tool, options);
+    const { signal } = options ?? {};
+    return new Promise<undefined>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
+      if (signal) signal.addEventListener('abort', () => finish(() => reject(signal.reason)), { once: true });
+      setTimeout(() => finish(() => resolve(undefined)), 0);
+    });
+  }
+
+  /**
+   * While `promise` is pending, plus a single 10-second deadline from the
+   * first outstanding hold, holds the `page_tools.sync` flush open rather
+   * than letting the agent-facing tool list sync early. A later call can't
+   * push that one deadline out — only the first outstanding hold starts it.
+   */
+  waitForToolsUntil(promise: Promise<unknown>): undefined {
+    if (!(#brand in this)) throw new TypeError('Illegal invocation');
+    if (arguments.length === 0) throw new TypeError('waitForToolsUntil requires a promise');
+    if (this.#inert) throw new DOMException('waitForToolsUntil: not fully active', 'InvalidStateError');
+    const token = {};
+    pageToolSyncHoldTokens.add(token);
+    if (pageToolSyncDeadlineTimer === null) {
+      pageToolSyncDeadlineTimer = setTimeout(() => {
+        pageToolSyncDeadlineTimer = null;
+        pageToolSyncHoldTokens.clear();
+        flushPageToolSync();
+      }, 10_000);
     }
-    if (pageTools.has(descriptor.name)) {
-      console.warn(`[Web Agents API] page tool "${descriptor.name}" replaced`);
+    const release = () => {
+      // Already gone — released earlier, or cleared by the deadline above
+      // — means this hold's own cohort already settled; don't touch
+      // whatever's outstanding now, it belongs to a later cohort.
+      if (!pageToolSyncHoldTokens.delete(token)) return;
+      if (pageToolSyncHoldTokens.size === 0) {
+        if (pageToolSyncDeadlineTimer !== null) {
+          clearTimeout(pageToolSyncDeadlineTimer);
+          pageToolSyncDeadlineTimer = null;
+        }
+        flushPageToolSync();
+      }
+    };
+    Promise.resolve(promise).then(release, release);
+    return undefined;
+  }
+
+  async getTools(options: ModelContextGetToolOptions = {}): Promise<Tool[]> {
+    if (!(#brand in this)) throw new TypeError('Illegal invocation');
+    if (this.#inert) throw new DOMException('getTools: not fully active', 'InvalidStateError');
+    const fromOrigins = options?.fromOrigins;
+    // No other frame is reachable from a top-frame-only polyfill, so this
+    // adds nothing to the result; entries are still validated.
+    if (fromOrigins !== undefined) {
+      for (const value of fromOrigins) assertPotentiallyTrustworthyOrigin(value, 'getTools');
     }
-    pageTools.set(descriptor.name, descriptor);
-    schedulePageToolSync();
-  },
+    const names = Array.from(pageTools.keys()).sort();
+    return names.map(name => Tool.create(pageTools.get(name)!));
+  }
 
-  removeTool(name: string): boolean {
-    const removed = pageTools.delete(name);
-    if (removed) schedulePageToolSync();
-    return removed;
-  },
+  // Deliberately not `async`: an async function always wraps its return
+  // value, even a promise, adding its own extra microtask hop before the
+  // *caller's* `.then()`/`.catch()` sees it settle. That hop is invisible
+  // to most callers, but it let this method's own internal queueMicrotask
+  // step (for the abort/toolcancel order below) run ahead of the caller's
+  // rejection reaction instead of after it — confirmed by this file's own
+  // "rejects first" test failing until this method stopped being `async`.
+  // Returning the one Promise this method builds directly, with every
+  // early check wrapped to produce the same kind of rejection, avoids it.
+  executeTool(tool: Tool, inputObject: unknown = undefined, options: ModelContextExecuteToolOptions = {}): Promise<string> {
+    try {
+      if (!(#brand in this)) throw new TypeError('Illegal invocation');
+      if (this.#inert) throw new DOMException('executeTool: not fully active', 'InvalidStateError');
+      if (!(tool instanceof Tool)) {
+        throw new TypeError('executeTool requires a Tool from getTools()');
+      }
+      const record = Tool.recordOf(tool);
+      if (!record || pageTools.get(record.name) !== record) {
+        // Not currently registered — including when it was unregistered after getTools().
+        throw new DOMException('executeTool: this tool is no longer registered', 'NotFoundError');
+      }
+      const callerSignal = options?.signal;
+      if (callerSignal?.aborted) {
+        // Already aborted: reject promptly with the reason, with no extra
+        // microtask ticks. execute() never runs, and toolcancel never
+        // fires — the execution never started.
+        throw callerSignal.reason;
+      }
+      const input = toExecuteInput(inputObject);
+      return this.#runExecuteTool(record, input, callerSignal);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }
 
-  get tools(): PageToolDescriptor[] {
-    return Array.from(pageTools.values());
-  },
-});
+  #runExecuteTool(record: PageToolRecord, input: Record<string, unknown>, callerSignal: AbortSignal | undefined): Promise<string> {
+    const controller = new AbortController();
+    return new Promise<string>((resolve, reject) => {
+      let settled = false;
+      // Set synchronously by onAbort, before anything else — including
+      // before the deferred reject below — so the success/failure path a
+      // few lines down can never win a race against an abort that already
+      // happened in the same task: it only has to check this flag, not
+      // guess at ordering. `finish` removes the caller's abort listener as
+      // part of settling, in this same synchronous step, rather than in a
+      // later `.finally()`: once this promise is settled, a caller that
+      // aborts its controller right afterwards (a common cleanup pattern)
+      // must find no listener left to fire, no matter how the two engines
+      // this file runs on happen to order a `.then().finally()` chain
+      // relative to the caller's own continuation.
+      let abortRequested = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        if (callerSignal) callerSignal.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        abortRequested = true;
+        // The spec's order: reject first, then abort the callback's own
+        // signal with an AbortError DOMException (not the caller's raw
+        // reason — that's reserved for executeTool()'s own rejection), then
+        // fire toolcancel. Deferred a whole task (not just a microtask):
+        // the real WPT test (executeTool-abort.https.html) calls abort()
+        // and only attaches its own `.catch()` to this method's returned
+        // promise afterwards, in a later statement — if this ran
+        // synchronously (or even one microtask later), the promise would
+        // already be rejected by the time that `.catch()` attaches, so its
+        // reaction would queue, and run, after this step's own abort/
+        // toolcancel work, regardless of the order *inside* this function.
+        // Deferring to a fresh task guarantees the caller's own synchronous
+        // code — including attaching that `.catch()` — has already run
+        // first, so the promise is still pending when this task starts,
+        // and `reject()` here queues the caller's reaction before the
+        // following `queueMicrotask` queues this step's own.
+        setTimeout(() => {
+          finish(() => reject(callerSignal!.reason));
+          queueMicrotask(() => {
+            controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
+            modelContext.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName: record.name }));
+          });
+        }, 0);
+      };
+      callerSignal?.addEventListener('abort', onAbort, { once: true });
+
+      let resultPromise: unknown;
+      try {
+        resultPromise = record.execute(input, { signal: controller.signal });
+      } catch (e) {
+        resultPromise = Promise.reject(e);
+      }
+      // toolactivated fires for every execution, agent calls and
+      // executeTool() alike, right after invoking execute — not once it
+      // settles (the spec's "invoke the execute callback" algorithm).
+      dispatchToolActivated(record.name);
+
+      Promise.resolve(resultPromise).then(
+        (result) => {
+          // An abort requested in the same task as this settlement must
+          // still win: the deferred reject above will settle this promise
+          // instead, a task later.
+          if (abortRequested) return;
+          let serialized: string | undefined;
+          try {
+            serialized = JSON.stringify(result);
+          } catch (e) {
+            finish(() => reject(toOperationError(e)));
+            return;
+          }
+          if (serialized === undefined) {
+            finish(() => reject(toOperationError(new Error('executeTool: the result could not be serialized'))));
+            return;
+          }
+          finish(() => resolve(serialized as string));
+        },
+        (e) => {
+          if (abortRequested) return;
+          finish(() => reject(toOperationError(e)));
+        },
+      );
+    });
+  }
+
+  get ontoolchange(): ToolEventHandler { return this.#ontoolchange; }
+  set ontoolchange(handler: ToolEventHandler) {
+    if (this.#ontoolchange) this.removeEventListener('toolchange', this.#ontoolchange as EventListener);
+    this.#ontoolchange = typeof handler === 'function' ? handler : null;
+    if (this.#ontoolchange) this.addEventListener('toolchange', this.#ontoolchange as EventListener);
+  }
+
+  get ontoolactivated(): ToolEventHandler { return this.#ontoolactivated; }
+  set ontoolactivated(handler: ToolEventHandler) {
+    if (this.#ontoolactivated) this.removeEventListener('toolactivated', this.#ontoolactivated as EventListener);
+    this.#ontoolactivated = typeof handler === 'function' ? handler : null;
+    if (this.#ontoolactivated) this.addEventListener('toolactivated', this.#ontoolactivated as EventListener);
+  }
+
+  get ontoolcancel(): ToolEventHandler { return this.#ontoolcancel; }
+  set ontoolcancel(handler: ToolEventHandler) {
+    if (this.#ontoolcancel) this.removeEventListener('toolcancel', this.#ontoolcancel as EventListener);
+    this.#ontoolcancel = typeof handler === 'function' ? handler : null;
+    if (this.#ontoolcancel) this.addEventListener('toolcancel', this.#ontoolcancel as EventListener);
+  }
+}
+makeMembersEnumerable(ModelContext.prototype, [
+  'registerTool', 'waitForToolsUntil', 'getTools', 'executeTool',
+  'ontoolchange', 'ontoolactivated', 'ontoolcancel',
+]);
+
+constructingModelContext = true;
+const modelContext = new ModelContext();
+constructingModelContext = false;
+
+/**
+ * A document other than the top window's own (from `createHTMLDocument()`,
+ * or otherwise not fully active) gets its own inert `ModelContext` — the
+ * same object every time for that document, per the `WeakMap`.
+ */
+const inertModelContexts = new WeakMap<object, ModelContext>();
+
+function createInertModelContext(): ModelContext {
+  constructingModelContext = true;
+  pendingModelContextInert = true;
+  try {
+    return new ModelContext();
+  } finally {
+    constructingModelContext = false;
+    pendingModelContextInert = false;
+  }
+}
+
+/** `document`'s own `ModelContext` for the top window's own document; a memoized inert one for any other `Document`. */
+function modelContextFor(doc: object): ModelContext {
+  if (doc === document) return modelContext;
+  let inert = inertModelContexts.get(doc);
+  if (!inert) {
+    inert = createInertModelContext();
+    inertModelContexts.set(doc, inert);
+  }
+  return inert;
+}
 
 // =============================================================================
 // Register Global APIs
@@ -2745,6 +3311,29 @@ function safeDefineProperty(
   }
 }
 
+/**
+ * Defines a WebIDL interface object on window: writable, configurable and
+ * non-enumerable (unlike `safeDefineProperty`'s shape above, used for
+ * LanguageModel/agent, which aren't interface objects in that sense).
+ */
+function defineInterfaceGlobal(name: string, value: unknown): void {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(window, name);
+    if (descriptor && !descriptor.configurable) {
+      console.debug(`[Web Agents API] Skipping ${name} - already defined`);
+      return;
+    }
+    Object.defineProperty(window, name, {
+      value,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  } catch (error) {
+    console.debug(`[Web Agents API] Could not define window.${name}:`, error);
+  }
+}
+
 try {
   // A native LanguageModel (a browser's own Prompt API implementation)
   // already present means Harbor leaves it alone.
@@ -2766,33 +3355,53 @@ try {
     safeDefineProperty('agent', agentApi);
   }
 
-  // Register navigator.modelContext (Web MCP polyfill; the older alias — document.modelContext is registered below)
+  // Register document.modelContext as a [SameObject] accessor on
+  // Document.prototype — the WebIDL way an attribute reaches every
+  // Document, not an own property of this one. The getter returns the one
+  // real `modelContext` for the top window's own document, and a memoized
+  // inert one (modelContextFor) for any other Document in this realm (for
+  // example document.implementation.createHTMLDocument()) — so this is no
+  // more overridable by the page than the own, non-configurable property
+  // it replaces: a page still can't set `document.modelContext` by plain
+  // assignment (there's no setter), and this never reaches another frame
+  // or origin.
   try {
-    const existingModelContext = Object.getOwnPropertyDescriptor(navigator, 'modelContext');
-    if (!existingModelContext) {
-      Object.defineProperty(navigator, 'modelContext', {
-        value: modelContext,
-        writable: false,
+    if (!Object.getOwnPropertyDescriptor(Document.prototype, 'modelContext')) {
+      // Real `get modelContext()` accessor syntax, not a `get:` data
+      // property holding a function value — only the former gives the
+      // getter function itself the WebIDL-required name ("get
+      // modelContext"); the latter's name would just be "get", the object
+      // literal's own property key.
+      const { get } = Object.getOwnPropertyDescriptor({
+        get modelContext(): ModelContext {
+          // The brand check every WebIDL attribute getter needs: calling
+          // this with a `this` that isn't a real Document (for example
+          // `Document.prototype.modelContext`, read directly) must throw.
+          if (!(this instanceof Document)) throw new TypeError('Illegal invocation');
+          return modelContextFor(this);
+        },
+      }, 'modelContext')!;
+      Object.defineProperty(Document.prototype, 'modelContext', {
+        get,
         enumerable: true,
-        configurable: false,
+        configurable: true,
       });
     }
   } catch (e) {
-    console.debug('[Web Agents API] Could not define navigator.modelContext:', e);
+    console.debug('[Web Agents API] Could not define Document.prototype.modelContext:', e);
   }
-  // Register document.modelContext (Web MCP polyfill; the WebMCP draft's name — same object as navigator.modelContext above)
-  try {
-    if (!Object.getOwnPropertyDescriptor(document, 'modelContext')) {
-      Object.defineProperty(document, 'modelContext', {
-        value: modelContext,
-        writable: false,
-        enumerable: true,
-        configurable: false,
-      });
-    }
-  } catch (e) {
-    console.debug('[Web Agents API] Could not define document.modelContext:', e);
-  }
+
+  // Register the WebMCP draft's global constructors — ModelContext itself,
+  // so a page can check `document.modelContext instanceof ModelContext`,
+  // Tool (`tool instanceof Tool`), and ToolActivatedEvent / ToolCancelEvent
+  // (for ontoolactivated / ontoolcancel listeners a page adds itself).
+  // Defined writable, configurable and non-enumerable, like a real WebIDL interface object —
+  // safeDefineProperty's attributes (used for LanguageModel/agent above)
+  // don't match that shape.
+  defineInterfaceGlobal('ModelContext', ModelContext);
+  defineInterfaceGlobal('Tool', Tool);
+  defineInterfaceGlobal('ToolActivatedEvent', ToolActivatedEvent);
+  defineInterfaceGlobal('ToolCancelEvent', ToolCancelEvent);
 
   // Dispatch ready event with feature flags info
   window.dispatchEvent(

@@ -30,7 +30,7 @@ function page() {
     setTimeout, clearTimeout, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
-    EventTarget, DOMException, ReadableStream, AbortController,
+    EventTarget, Event, DOMException, ReadableStream, AbortController,
   });
   /** Deliver a message from Harbor's side of the channel. */
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));

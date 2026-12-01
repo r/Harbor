@@ -53,12 +53,13 @@ function loadPage() {
     console: { ...console, log() {}, debug() {} },
     setTimeout,
     clearTimeout,
-    // `LanguageModel extends EventTarget`, evaluated the moment the class
-    // declaration runs — not just when a page actually registers or uses
-    // it — so a vm sandbox needs this even for a test that never touches
-    // LanguageModel at all. ReadableStream is `promptStreaming()`'s own
-    // return type (the Prompt API's WebIDL).
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent extends
+    // Event`, evaluated the moment the class declaration runs — not just
+    // when a page actually registers or uses it — so a vm sandbox needs
+    // these even for a test that never touches them at all. ReadableStream
+    // is `promptStreaming()`'s own return type (the Prompt API's WebIDL).
     EventTarget,
+    Event,
     DOMException,
     ReadableStream,
   };

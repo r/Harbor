@@ -1,7 +1,7 @@
 /**
  * Harbor Page API - Background wiring
  *
- * Serves LanguageModel / window.agent / navigator.modelContext requests from the
+ * Serves LanguageModel / window.agent / document.modelContext requests from the
  * page-api content script, in-process: llm.*, mcp.*, session.*,
  * permissions.* and system.* calls go through harbor-core.ts to Harbor's own
  * extension-api router, so gatePageCall/requireAction run exactly as they do

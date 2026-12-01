@@ -1,8 +1,9 @@
 /**
- * Mock implementation of the Web Agent API (the Prompt API's LanguageModel
- * and window.agent) for unit/integration tests. Install on globalThis or
- * window so your app code sees the same API without a real browser or
- * extensions.
+ * Mock implementation of the Web Agent API (the Prompt API's LanguageModel,
+ * window.agent, and document.modelContext, the current WebMCP draft's
+ * page-tools registry: https://webmachinelearning.github.io/webmcp/) for
+ * unit/integration tests. Install on globalThis or window so your app code
+ * sees the same API without a real browser or extensions.
  *
  * Usage:
  *   const mock = installWebAgentsMock(globalThis);
@@ -614,14 +615,351 @@ export function installWebAgentsMock(global) {
     }
   }
 
-  const original = { LanguageModel: global.LanguageModel, agent: global.agent };
+  // document.modelContext: the current WebMCP draft's page-tools registry
+  // (https://webmachinelearning.github.io/webmcp/). Mocked here, not in
+  // extension/src/page-api/: a page registers its own tools and calls them
+  // directly, with no permission prompt and no trip through Harbor.
+  //
+  // Not mocked: actually reaching another frame with exposedTo/fromOrigins
+  // (both are validated, but have no effect — Harbor's polyfill injects
+  // into the top frame only, same as the real extension) and the
+  // declarative form API, which Harbor doesn't implement either.
+
+  const SPEC_HINTS = ['readOnlyHint', 'untrustedContentHint', 'consequentialHint', 'debugging'];
+
+  function toolAnnotations(annotations) {
+    const out = {};
+    for (const hint of SPEC_HINTS) out[hint] = Boolean(annotations?.[hint]);
+    return out;
+  }
+
+  function isPlainObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+  }
+
+  /**
+   * WebIDL's USVString conversion, matching the real injected.ts: a missing
+   * (`undefined`) value becomes `""`; a present non-string value (`42`)
+   * still goes through WebIDL's own ToString() first (`"42"`, not dropped);
+   * a string with a lone (unpaired) surrogate gets that code unit replaced
+   * with U+FFFD.
+   */
+  function toUSVString(value) {
+    const asString = typeof value === 'string' ? value : value === undefined ? '' : String(value);
+    return typeof asString.toWellFormed === 'function' ? asString.toWellFormed() : asString;
+  }
+
+  // JSON.stringify(undefined) returns undefined rather than throwing; the
+  // spec treats both as reasons to reject.
+  function checkSerializable(value, label) {
+    if (value === undefined) return;
+    if (!isPlainObject(value)) throw new TypeError(`${label} must be an object`);
+    let serialized;
+    try {
+      serialized = JSON.stringify(value);
+    } catch (e) {
+      throw e;
+    }
+    if (serialized === undefined) throw new TypeError(`${label} could not be serialized`);
+  }
+
+  class ToolActivatedEvent extends Event {
+    constructor(type, eventInitDict = {}) {
+      super(type, eventInitDict);
+      this.toolName = eventInitDict.toolName ?? '';
+    }
+  }
+
+  class ToolCancelEvent extends Event {
+    constructor(type, eventInitDict = {}) {
+      super(type, eventInitDict);
+      this.toolName = eventInitDict.toolName ?? '';
+    }
+  }
+
+  // A registered tool, as getTools() returns it: the Tool interface from the
+  // draft, distinct from the ToolDescriptor agent.tools.list() reports.
+  function makeTool(registered) {
+    return Object.freeze({
+      name: registered.name,
+      title: registered.title,
+      description: registered.description,
+      inputSchema: registered.inputSchema ?? null,
+      outputSchema: registered.outputSchema ?? null,
+      source: global.window ?? global,
+      origin: modelContextState.origin,
+      annotations: registered.annotations ?? null,
+    });
+  }
+
+  function isPotentiallyTrustworthyOrigin(originString) {
+    let url;
+    try {
+      url = new URL(originString);
+    } catch {
+      return false;
+    }
+    if (url.protocol === 'https:' || url.protocol === 'wss:' || url.protocol === 'file:') return true;
+    return url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  }
+
+  const modelContextState = {
+    // Registered tools, by name.
+    tools: new Map(),
+    // This document's origin, as getTools()'s Tool.origin reports it.
+    origin: 'http://localhost',
+  };
+
+  const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+  const ASCII_WHITESPACE_ONLY = /^[\t\n\f\r ]*$/;
+
+  // ECMAScript object, arrays included — not a string, number, boolean,
+  // null, bigint or symbol. Used for executeTool()'s inputObject, which
+  // the spec types as `object` (any ECMAScript object), unlike
+  // isPlainObject above (used for inputSchema/outputSchema, and for
+  // annotations).
+  function isEcmaObject(value) {
+    return value !== null && (typeof value === 'object' || typeof value === 'function');
+  }
+
+  /**
+   * Runs a registered tool's execute callback the way executeTool() does:
+   * toolactivated fires right after invoking it, not once it settles; on
+   * abort, the returned promise rejects with the caller's reason first,
+   * then the callback's own signal aborts with an AbortError DOMException,
+   * then toolcancel fires — all deferred a whole task past the rejection,
+   * so the caller's own .then()/.catch() sees the rejection first, and an
+   * abort requested in the same task as a settlement can never lose that
+   * race (see `abortRequested` below).
+   */
+  function runExecuteTool(dispatch, registered, input, callerSignal) {
+    const controller = new AbortController();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      // Set synchronously by onAbort, before anything else, so the
+      // success/failure path below can never settle this promise after an
+      // abort that already happened in the same task — it only checks this
+      // flag, not microtask/macrotask ordering, which differs between
+      // engines (see injected.ts's own version of this fix). `finish`
+      // removes the caller's abort listener as part of settling, in this
+      // same synchronous step, not in a later .finally(): once settled, a
+      // caller that aborts its controller right afterwards (a common
+      // cleanup pattern) must find no listener left to fire.
+      let abortRequested = false;
+      const finish = (fn) => {
+        if (settled) return;
+        settled = true;
+        if (callerSignal) callerSignal.removeEventListener('abort', onAbort);
+        fn();
+      };
+      const onAbort = () => {
+        abortRequested = true;
+        // Deferred a whole task, not just a microtask: a caller that calls
+        // abort() and only attaches its own .catch() afterwards (in a
+        // later statement) must still see that reaction queued before
+        // this step's own abort/toolcancel work — which needs the
+        // rejection itself to wait until the caller's synchronous code,
+        // including that later .catch(), has already run.
+        setTimeout(() => {
+          finish(() => reject(callerSignal.reason));
+          queueMicrotask(() => {
+            controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
+            dispatch(new ToolCancelEvent('toolcancel', { toolName: registered.name }));
+          });
+        }, 0);
+      };
+      callerSignal?.addEventListener('abort', onAbort, { once: true });
+
+      let resultPromise;
+      try {
+        resultPromise = registered.execute(input, { signal: controller.signal });
+      } catch (e) {
+        resultPromise = Promise.reject(e);
+      }
+      dispatch(new ToolActivatedEvent('toolactivated', { toolName: registered.name }));
+
+      Promise.resolve(resultPromise).then(
+        (result) => {
+          if (abortRequested) return;
+          let serialized;
+          try {
+            serialized = JSON.stringify(result);
+          } catch (e) {
+            finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError')));
+            return;
+          }
+          if (serialized === undefined) {
+            finish(() => reject(new DOMException('The tool result could not be serialized', 'OperationError')));
+            return;
+          }
+          finish(() => resolve(serialized));
+        },
+        (e) => {
+          if (abortRequested) return;
+          finish(() => reject(new DOMException(e instanceof Error ? e.message : String(e), 'OperationError')));
+        },
+      );
+    });
+  }
+
+  class ModelContext extends EventTarget {
+    registerTool(tool, options = {}) {
+      if (!tool || typeof tool.execute !== 'function') {
+        return Promise.reject(new TypeError('registerTool requires an execute callback; there is no "handler" alias'));
+      }
+      try {
+        checkSerializable(tool.inputSchema, 'inputSchema');
+        checkSerializable(tool.outputSchema, 'outputSchema');
+        if (typeof tool.name !== 'string' || !TOOL_NAME_PATTERN.test(tool.name)) {
+          throw new DOMException('registerTool: name must be 1-128 ASCII letters, digits, "_", "-" or "."', 'InvalidStateError');
+        }
+        if (typeof tool.description !== 'string' || ASCII_WHITESPACE_ONLY.test(tool.description)) {
+          throw new DOMException('registerTool: description must not be empty or all whitespace', 'InvalidStateError');
+        }
+        if (modelContextState.tools.has(tool.name)) {
+          throw new DOMException(`registerTool: a tool named "${tool.name}" is already registered`, 'InvalidStateError');
+        }
+        if (options.signal?.aborted) throw options.signal.reason;
+        // Each exposedTo entry is validated the way the spec requires, but
+        // has no effect: Harbor's polyfill runs in the top frame only, so
+        // there's no other frame to expose a tool to.
+        for (const origin of options.exposedTo ?? []) {
+          if (!isPotentiallyTrustworthyOrigin(origin)) {
+            throw new DOMException(`"${origin}" is not a potentially trustworthy origin`, 'SecurityError');
+          }
+        }
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      const { signal } = options;
+      const registered = {
+        name: tool.name,
+        title: toUSVString(tool.title),
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        outputSchema: tool.outputSchema,
+        execute: tool.execute,
+        annotations: tool.annotations ? toolAnnotations(tool.annotations) : null,
+      };
+      modelContextState.tools.set(tool.name, registered);
+      this.dispatchEvent(new Event('toolchange'));
+      if (signal) {
+        signal.addEventListener('abort', () => {
+          if (modelContextState.tools.get(tool.name) === registered) {
+            modelContextState.tools.delete(tool.name);
+            this.dispatchEvent(new Event('toolchange'));
+          }
+        }, { once: true });
+      }
+      // Everything above is synchronous, matching the real injected.ts's
+      // own synchronous steps; only resolving the promise is deferred to a
+      // later task, so a signal aborted synchronously right after this
+      // call still rejects it — the abort listener's own reject (below)
+      // settles the promise before this deferred resolve can.
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (fn) => { if (!settled) { settled = true; fn(); } };
+        if (signal) signal.addEventListener('abort', () => finish(() => reject(signal.reason)), { once: true });
+        setTimeout(() => finish(() => resolve(undefined)), 0);
+      });
+    }
+
+    waitForToolsUntil(promise) {
+      if (arguments.length === 0) throw new TypeError('waitForToolsUntil requires a promise');
+      // The mock has no page_tools.sync flush to delay; it only tracks the
+      // promise so a test can observe that it was passed one. (Harbor's own
+      // single 10-second deadline, counted from the first outstanding call,
+      // isn't simulated here — there's no flush timing to hold.)
+      modelContextState.lastWaitFor = promise;
+      return undefined;
+    }
+
+    async getTools(options = {}) {
+      for (const origin of options.fromOrigins ?? []) {
+        if (!isPotentiallyTrustworthyOrigin(origin)) {
+          throw new DOMException(`"${origin}" is not a potentially trustworthy origin`, 'SecurityError');
+        }
+      }
+      // fromOrigins adds nothing: no other frame is reachable, so the
+      // result is always this document's own tools.
+      return [...modelContextState.tools.values()]
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+        .map(makeTool);
+    }
+
+    executeTool(tool, inputObject, options = {}) {
+      try {
+        const registered = modelContextState.tools.get(tool?.name);
+        if (!registered) {
+          throw new DOMException(`Tool "${tool?.name}" is not registered`, 'NotFoundError');
+        }
+        if (options.signal?.aborted) {
+          // Already aborted: reject promptly with the reason; execute()
+          // never runs, and toolcancel never fires — the execution never
+          // started.
+          throw options.signal.reason;
+        }
+        let input;
+        if (inputObject === undefined) {
+          input = {};
+        } else if (isEcmaObject(inputObject)) {
+          input = inputObject; // arrays included
+        } else {
+          throw new TypeError('executeTool: inputObject must be an object');
+        }
+        return runExecuteTool((event) => this.dispatchEvent(event), registered, input, options.signal);
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    }
+  }
+
+  // EventHandler IDL attributes (ontoolchange, etc.): assigning them adds/
+  // replaces a single listener, like the real event-handler-content-attribute behavior.
+  for (const name of ['toolchange', 'toolactivated', 'toolcancel']) {
+    const handlers = new WeakMap();
+    Object.defineProperty(ModelContext.prototype, `on${name}`, {
+      get() { return handlers.get(this) ?? null; },
+      set(fn) {
+        const previous = handlers.get(this);
+        if (previous) this.removeEventListener(name, previous);
+        if (typeof fn === 'function') {
+          this.addEventListener(name, fn);
+          handlers.set(this, fn);
+        } else {
+          handlers.delete(this);
+        }
+      },
+    });
+  }
+
+  const modelContext = new ModelContext();
+
+  const original = {
+    LanguageModel: global.LanguageModel,
+    agent: global.agent,
+    document: global.document,
+    ToolActivatedEvent: global.ToolActivatedEvent,
+    ToolCancelEvent: global.ToolCancelEvent,
+  };
   global.LanguageModel = LanguageModel;
   global.agent = agent;
+  global.ToolActivatedEvent = ToolActivatedEvent;
+  global.ToolCancelEvent = ToolCancelEvent;
+  // document.modelContext is a [SameObject]: keep any existing `document`
+  // (e.g. under jsdom) and add modelContext to it, rather than replacing it.
+  const createdDocument = !global.document;
+  if (createdDocument) global.document = {};
+  global.document.modelContext = modelContext;
 
   const control = {
     uninstall() {
       global.LanguageModel = original.LanguageModel;
       global.agent = original.agent;
+      global.ToolActivatedEvent = original.ToolActivatedEvent;
+      global.ToolCancelEvent = original.ToolCancelEvent;
+      if (createdDocument) delete global.document;
+      else delete global.document.modelContext;
     },
     permissions: {
       /** The user allows every scope the page requests. Nothing is granted until it asks. */
@@ -705,6 +1043,15 @@ export function installWebAgentsMock(global) {
       set runOutput(v) { state.runOutput = v; },
       get runError() { return state.runError; },
       set runError(v) { state.runError = v; },
+    },
+    modelContext: {
+      /** The document's own tools, as document.modelContext.getTools() would return them. */
+      get tools() { return [...modelContextState.tools.values()].map(makeTool); },
+      /** The origin document.modelContext.getTools() reports on each Tool; 'http://localhost' by default. */
+      get origin() { return modelContextState.origin; },
+      set origin(v) { modelContextState.origin = v; },
+      /** The promise passed to the last waitForToolsUntil() call, or undefined. */
+      get lastWaitFor() { return modelContextState.lastWaitFor; },
     },
   };
 

@@ -32,7 +32,7 @@ function page() {
     document: { querySelector: () => null, getElementById: () => null },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     setTimeout, clearTimeout, Map, Set, Date, Math,
-    EventTarget, DOMException, ReadableStream, AbortController,
+    EventTarget, Event, DOMException, ReadableStream, AbortController,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
   const lastRequest = (type) => window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type).at(-1);
