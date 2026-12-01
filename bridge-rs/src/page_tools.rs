@@ -412,8 +412,9 @@ fn normalize_tool(tool: &Value) -> Value {
         .unwrap_or_else(|| json!({ "type": "object" }));
     out.insert("inputSchema".to_string(), schema);
     // MCP's optional Tool fields, passed on only with the right type. The
-    // extension has already validated them; `annotations` are the page's own
-    // hints for the agent, and no Harbor gate reads them.
+    // extension has already validated them; `annotations` are the site's own
+    // hints for the agent (WebMCP's for a page tool, MCP's for a site server
+    // tool), and no Harbor gate reads them.
     if let Some(title) = tool.get("title").filter(|t| t.is_string()) {
         out.insert("title".to_string(), title.clone());
     }

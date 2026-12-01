@@ -37,7 +37,7 @@ export type SiteMcpTransport = 'sse' | 'websocket' | 'streamable-http';
 export interface SiteMcpTool {
   name: string;
   title?: unknown;
-  description?: string;
+  description?: unknown;
   inputSchema?: unknown;
   outputSchema?: unknown;
   annotations?: unknown;
@@ -353,7 +353,7 @@ export interface SiteMcpToolListing {
   name: string;
   title?: string;
   description?: string;
-  inputSchema?: unknown;
+  inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   annotations?: McpToolAnnotations;
 }
@@ -362,15 +362,20 @@ export interface SiteMcpToolListing {
  * One tool's listing, with the server's `title`, `outputSchema` and MCP
  * hints passed on under the same checks as a page tool's: a title of at most
  * 1 KB, an object-typed `outputSchema` within the size cap, only MCP's four
- * boolean hints. Unlike a page tool, whose whole sync fails on a bad field,
+ * boolean hints. Its `inputSchema` gets the same object-type and size check,
+ * and its `description` must be a string. Unlike a page tool, whose whole sync fails on a bad field,
  * a malformed field here is left out and the tool is still offered: the
  * server is a third party the page doesn't control field by field.
  */
 function siteToolListing(serverId: string, tool: SiteMcpTool): SiteMcpToolListing {
   const out: SiteMcpToolListing = { serverId, name: tool.name };
   if (isToolTitleWithinLimit(tool.title) && tool.title !== '') out.title = tool.title;
-  out.description = tool.description;
-  out.inputSchema = tool.inputSchema;
+  if (typeof tool.description === 'string') out.description = tool.description;
+  // A fresh copy, object-typed as MCP's Tool requires: an MCP SDK client
+  // rejects a whole tools/list with any other. Left out otherwise, so the
+  // agent gets the empty object schema a tool with none gets.
+  const input = tool.inputSchema === undefined ? null : copySchema(tool.inputSchema);
+  if (input && input.type === 'object') out.inputSchema = input;
   if (tool.outputSchema !== undefined) {
     // MCP's Tool allows only an object-typed outputSchema, and an MCP SDK
     // client rejects a whole tools/list with any other.

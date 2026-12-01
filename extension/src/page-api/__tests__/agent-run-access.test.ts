@@ -122,7 +122,7 @@ describe('agent.run receiving boundary', () => {
     await run();
     const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search. The site says this tool only reads, changing nothing; stays within the site.');
-    expect(modelCall?.[1].tools[0]).not.toHaveProperty('annotations');
+    expect(Object.keys(modelCall?.[1].tools[0]).sort()).toEqual(['description', 'input_schema', 'name']);
   });
 
   it("drops site tools from the installed-tools listing even when they're allowlisted, so they aren't offered twice", async () => {

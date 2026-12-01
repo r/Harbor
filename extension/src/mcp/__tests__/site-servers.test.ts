@@ -355,6 +355,37 @@ describe("listSiteTools — a tool's title, outputSchema and MCP annotations", (
   });
 });
 
+describe("listSiteTools — a tool's inputSchema and description, checked before they reach an agent", () => {
+  async function listOne(tool: Record<string, unknown>) {
+    installFakeMcpServer({ tools: [{ name: 'search', ...tool }] as never });
+    const result = await registerSiteServer({
+      origin: ORIGIN, tabId: TAB, url: 'https://shop.example/mcp', name: 'Shop', transport: 'sse',
+    });
+    expect(result.ok).toBe(true);
+    const tools = listSiteTools(ORIGIN, TAB);
+    expect(tools.map((t) => t.name)).toEqual(['search']);
+    return tools[0];
+  }
+
+  it('leaves out an inputSchema that is not an object-typed schema within the cap, and still offers the tool', async () => {
+    for (const inputSchema of [['query'], { type: 'string' }, 'object', { type: 'object', big: 'x'.repeat(64 * 1024) }]) {
+      expect(await listOne({ description: 'd', inputSchema })).toEqual({ serverId: siteServerId(ORIGIN, 'Shop'), name: 'search', description: 'd' });
+    }
+  });
+
+  it('passes on a fresh copy of an object-typed inputSchema', async () => {
+    const first = await listOne({ description: 'd', inputSchema: { type: 'object', properties: { q: { type: 'string' } } } });
+    (first.inputSchema as Record<string, unknown>).properties = {};
+    expect(listSiteTools(ORIGIN, TAB)[0].inputSchema).toEqual({ type: 'object', properties: { q: { type: 'string' } } });
+  });
+
+  it('leaves out a description that is not a string, and still offers the tool', async () => {
+    expect(await listOne({ description: { text: 'd' }, inputSchema: { type: 'object' } })).toEqual({
+      serverId: siteServerId(ORIGIN, 'Shop'), name: 'search', inputSchema: { type: 'object' },
+    });
+  });
+});
+
 describe('callSiteTool — routes to the right server, fails closed otherwise', () => {
   let serverId: string;
 
