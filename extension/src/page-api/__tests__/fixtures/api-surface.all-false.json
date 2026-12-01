@@ -65,10 +65,6 @@
       "get": "function",
       "list": "function",
       "terminate": "function"
-    },
-    "tools": {
-      "call": "function",
-      "list": "function"
     }
   },
   "modelContext": {

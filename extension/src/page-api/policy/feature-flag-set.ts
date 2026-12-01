@@ -15,7 +15,7 @@ export interface FeatureFlags {
   textGeneration: boolean;
   /** agent.run(): LLM-driven tool calling loops. Websites still need permission. Default: true */
   toolCalling: boolean;
-  /** agent.tools.*: manual MCP tool access. Default: true */
+  /** agent.mcp.register: a site registering its own MCP server. Default: true */
   toolAccess: boolean;
   /** agent.browser.activeTab.*: click, fill, scroll, select on the calling tab. Default: false */
   browserInteraction: boolean;
@@ -55,9 +55,8 @@ export const FEATURE_LABELS: Record<keyof FeatureFlags, string> = {
 export function featuresForMessage(type: string): Array<keyof FeatureFlags> {
   if (type.startsWith('languageModel.')) return ['textGeneration'];
   if (type === 'agent.run') return ['toolCalling'];
-  if (type.startsWith('agent.tools.')) return ['toolAccess'];
-  // agent.mcp.register follows Tool Access, the same as manual tool
-  // access — discover and unregister don't (HBR-134, D3).
+  // agent.mcp.register follows Tool Access — discover and unregister
+  // don't (HBR-134, D3).
   if (type === 'agent.mcp.register') return ['toolAccess'];
   // The injected API offers readability with either browser setting.
   if (type === 'agent.browser.activeTab.readability') return ['browserInteraction', 'browserControl'];

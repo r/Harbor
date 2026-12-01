@@ -32,8 +32,6 @@ class SessionRegistryImpl {
   private sessions = new Map<string, AgentSession>();
   /** Internal flow state never enters session summaries or page responses. */
   private labelFlows = new WeakMap<AgentSession, LabelFlow>();
-  /** Tool call slots held for calls still waiting on the policy engine. */
-  private reservedToolCalls = new Map<string, number>();
   private listeners = new Set<SessionEventListener>();
 
   // Cleanup interval (10 minutes)
@@ -55,19 +53,17 @@ class SessionRegistryImpl {
   createExplicitSession(
     origin: string,
     request: CreateSessionOptions,
-    allowedTools: string[] = [],
     tabId?: number,
   ): CreateSessionResult {
     const sessionId = crypto.randomUUID();
     const now = Date.now();
 
-    // Build capabilities from request, filtered by what's allowed
-    const capabilities = buildCapabilitiesFromRequest(request.capabilities, allowedTools);
+    // Build capabilities from request
+    const capabilities = buildCapabilitiesFromRequest(request.capabilities);
 
     // Apply limits
     if (request.limits) {
       capabilities.limits = {
-        maxToolCalls: request.limits.maxToolCalls,
         expiresAt: request.limits.ttlMinutes
           ? now + request.limits.ttlMinutes * 60 * 1000
           : undefined,
@@ -228,47 +224,6 @@ class SessionRegistryImpl {
   }
 
   /**
-   * Hold one of a session's tool call slots while the call waits for the
-   * policy engine, so parallel calls can't all be prompted for the last slot.
-   * Returns false if every slot is used or held. A session without
-   * `maxToolCalls` always has a slot. Follow with `commitToolCall` once the
-   * call is allowed, or `releaseToolCall` if it isn't.
-   */
-  reserveToolCall(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session) return false;
-    const limit = session.capabilities.limits?.maxToolCalls;
-    const held = this.reservedToolCalls.get(sessionId) ?? 0;
-    if (typeof limit === 'number' && session.usage.toolCallCount + held >= limit) {
-      return false;
-    }
-    this.reservedToolCalls.set(sessionId, held + 1);
-    return true;
-  }
-
-  /** Give back a slot held by `reserveToolCall`. */
-  releaseToolCall(sessionId: string): void {
-    const held = this.reservedToolCalls.get(sessionId) ?? 0;
-    if (held <= 1) this.reservedToolCalls.delete(sessionId);
-    else this.reservedToolCalls.set(sessionId, held - 1);
-  }
-
-  /** Count an allowed call, using the slot `reserveToolCall` held for it. */
-  commitToolCall(sessionId: string, toolName: string): void {
-    this.releaseToolCall(sessionId);
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    session.usage.toolCallCount++;
-    session.lastActiveAt = Date.now();
-    this.emit({
-      type: 'session_capability_used',
-      sessionId,
-      capability: 'tool',
-      detail: toolName,
-    });
-  }
-
-  /**
    * Add a message to session history.
    */
   addToHistory(sessionId: string, message: ConversationMessage): void {
@@ -341,7 +296,6 @@ class SessionRegistryImpl {
           llm: session.capabilities.llm.allowed
             ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
             : undefined,
-          tools: session.capabilities.tools.allowedTools,
           browser: [
             ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
             ...(session.capabilities.browser.interact ? ['interact' as const] : []),
@@ -350,7 +304,6 @@ class SessionRegistryImpl {
         },
         limits: session.capabilities.limits
           ? {
-              maxToolCalls: session.capabilities.limits.maxToolCalls,
               ttlMinutes: session.capabilities.limits.expiresAt
                 ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
                 : undefined,
@@ -358,7 +311,6 @@ class SessionRegistryImpl {
           : undefined,
         options: session.options,
       },
-      session.capabilities.tools.allowedTools,
       session.tabId,
     );
     return result.sessionId || null;
@@ -375,18 +327,6 @@ class SessionRegistryImpl {
     const session = this.sessions.get(sessionId);
     if (!session || session.status !== 'active') return false;
     return session.capabilities.llm.allowed;
-  }
-
-  /**
-   * Check if a session can call a specific tool.
-   */
-  canCallTool(sessionId: string, toolName: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') return false;
-    if (!session.capabilities.tools.allowed) return false;
-
-    // Check if tool is in allowed list
-    return session.capabilities.tools.allowedTools.includes(toolName);
   }
 
   /**
@@ -493,7 +433,6 @@ class SessionRegistryImpl {
       lastActiveAt: session.lastActiveAt,
       capabilities: {
         hasLLM: session.capabilities.llm.allowed,
-        toolCount: session.capabilities.tools.allowedTools.length,
         hasBrowserAccess:
           session.capabilities.browser.readActiveTab ||
           session.capabilities.browser.interact ||

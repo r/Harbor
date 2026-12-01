@@ -47,8 +47,8 @@ export interface ExtensionApiResponse {
   error?: string;
   /**
    * A page-facing error code, set only by Harbor's own refusals (the policy
-   * gate, a session's budget) so the page can tell them apart from a failure
-   * whose text came from elsewhere, such as a tool's error message.
+   * gate) so the page can tell them apart from a failure whose text came
+   * from elsewhere, such as a tool's error message.
    */
   code?: string;
 }
@@ -204,7 +204,6 @@ async function handleMcpListTools(payload: unknown): Promise<ExtensionApiRespons
 
 async function handleMcpCallTool(
   payload: unknown,
-  slot: SessionToolSlot | null = null,
   labelFlow?: LabelFlow,
 ): Promise<ExtensionApiResponse> {
   const { serverId, toolName, args, origin, tabId } = payload as {
@@ -218,11 +217,6 @@ async function handleMcpCallTool(
   if (!serverId || !toolName) {
     return failure('Missing serverId or toolName');
   }
-
-  // The policy gate has allowed this call, so the slot held for it becomes
-  // a counted call.
-  const refusal = slot?.commit(`${serverId}/${toolName}`);
-  if (refusal) return refusal;
 
   try {
     // A site-registered server only ever answers the origin and tab that
@@ -246,85 +240,6 @@ async function handleMcpCallTool(
   } catch (e) {
     return failure(e);
   }
-}
-
-/** A tool call slot held in a session's budget while the call is checked. */
-interface SessionToolSlot {
-  /**
-   * Count the call. Returns the failure to send back if the session went away
-   * while the call was being checked.
-   */
-  commit(tool: string): ExtensionApiResponse | null;
-  /** Give the slot back unless it was committed. Safe to call more than once. */
-  release(): void;
-}
-
-// Not found, terminated, expired, or another origin's session: all look the
-// same to the page. Refusals carry their page-facing code, so the page API
-// never has to guess from the message, which a failing tool could also produce.
-const SESSION_GONE: ExtensionApiResponse = {
-  ok: false,
-  error: 'Session not found',
-  code: ErrorCodes.SESSION_NOT_FOUND,
-};
-const SESSION_BUDGET_SPENT: ExtensionApiResponse = {
-  ok: false,
-  error: 'Session tool call budget exceeded',
-  code: ErrorCodes.BUDGET_EXCEEDED,
-};
-
-/**
- * A page's `session.callTool()` reaches `mcp.callTool` with the session's id.
- * Before the policy gate, hold one of the session's `maxToolCalls` slots, so
- * a call the budget can't run is refused without a prompt, and parallel calls
- * can't all be prompted for the last slot. Returns the refusal if the session
- * is gone or every slot is used or held; a null slot if the call has no
- * session. The hold is synchronous: no await between the check and the hold.
- */
-function holdSessionToolSlot(
-  payload: unknown,
-): { refusal: ExtensionApiResponse } | { slot: SessionToolSlot | null; flow?: LabelFlow } {
-  const { sessionId, origin } = (payload || {}) as { sessionId?: unknown; origin?: unknown };
-  if (sessionId === undefined) return { slot: null };
-  if (typeof sessionId !== 'string' || typeof origin !== 'string') return { refusal: SESSION_GONE };
-  const valid = () => {
-    try {
-      SessionRegistry.getValidatedSession(sessionId, origin);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  let flow: LabelFlow;
-  try {
-    flow = SessionRegistry.getLabelFlow(sessionId, origin);
-  } catch {
-    return { refusal: SESSION_GONE };
-  }
-  if (!SessionRegistry.reserveToolCall(sessionId)) return { refusal: SESSION_BUDGET_SPENT };
-
-  let held = true;
-  const release = () => {
-    if (held) SessionRegistry.releaseToolCall(sessionId);
-    held = false;
-  };
-  return {
-    flow,
-    slot: {
-      commit: (tool) => {
-        // The session may have been terminated or expired while a prompt was open.
-        if (!valid()) {
-          release();
-          return SESSION_GONE;
-        }
-        held = false;
-        SessionRegistry.commitToolCall(sessionId, tool);
-        SessionRegistry.touchSession(sessionId);
-        return null;
-      },
-      release,
-    },
-  };
 }
 
 /**
@@ -459,12 +374,10 @@ async function handlePermissionsRequest(payload: unknown, signal?: AbortSignal):
  * Create an explicit session with specified capabilities.
  */
 async function handleSessionCreate(payload: unknown): Promise<ExtensionApiResponse> {
-  const { origin, tabId, options, allowedTools } = payload as {
+  const { origin, tabId, options } = payload as {
     origin?: string;
     tabId?: number;
     options?: CreateSessionOptions;
-    /** Tools the origin was granted, as recorded by the Web Agents API. */
-    allowedTools?: string[];
   };
 
   if (!origin) {
@@ -476,16 +389,9 @@ async function handleSessionCreate(payload: unknown): Promise<ExtensionApiRespon
   }
 
   try {
-    // The caller checks the origin's scopes and sends the tools it was
-    // granted. The session gets only requested tools that are also granted;
-    // with no grant, it gets no tools.
-    const result = SessionRegistry.createExplicitSession(
-      origin,
-      options,
-      Array.isArray(allowedTools) ? allowedTools : [],
-      tabId,
-    );
-    
+    // The caller checks the origin's scopes before sending this.
+    const result = SessionRegistry.createExplicitSession(origin, options, tabId);
+
     if (result.success) {
       return success({
         sessionId: result.sessionId,
@@ -571,8 +477,7 @@ async function handleSessionTerminate(payload: unknown): Promise<ExtensionApiRes
 }
 
 /**
- * Record a prompt and its reply in a session's history. Tool calls are
- * counted by `mcp.callTool`, after its policy gate.
+ * Record a prompt and its reply in a session's history.
  */
 async function handleSessionRecordUsage(payload: unknown): Promise<ExtensionApiResponse> {
   const { sessionId, origin, type, detail } = payload as {
@@ -626,7 +531,6 @@ function sessionToResponse(session: ReturnType<typeof SessionRegistry.getSession
     lastActiveAt: session.lastActiveAt,
     capabilities: {
       hasLLM: session.capabilities.llm.allowed,
-      toolCount: session.capabilities.tools.allowedTools.length,
       hasBrowserAccess:
         session.capabilities.browser.readActiveTab ||
         session.capabilities.browser.interact ||
@@ -697,7 +601,6 @@ const PAGE_GATES: Partial<
     const checks: PageCheck[] = [];
     const caps = options.capabilities;
     if (caps?.llm) checks.push(await promptCheck(caps.llm.model));
-    if (caps?.tools?.length) checks.push({ action: 'tool.call' });
     for (const access of caps?.browser ?? []) {
       checks.push({ action: BROWSER_CAPABILITY_ACTIONS[access] });
     }
@@ -839,23 +742,6 @@ export async function routeExtensionApiMessage(
 
   log(`Request from ${sender.id}: ${type}`);
 
-  // A session's tool call holds a budget slot before the policy gate, so a
-  // call the budget can't run is refused without being audited as allowed or
-  // prompting. The slot is counted only once the gate allows the call, and
-  // given back if the gate refuses it.
-  if (type === 'mcp.callTool') {
-    const held = holdSessionToolSlot(payload);
-    if ('refusal' in held) return held.refusal;
-    try {
-      const gateFailure = await gatePageCall(type, payload, undefined, held.flow ?? options.labelFlow);
-      if (gateFailure) return gateFailure;
-      if (options.signal?.aborted) return abandoned();
-      return await handleMcpCallTool(payload, held.slot, held.flow ?? options.labelFlow);
-    } finally {
-      held.slot?.release();
-    }
-  }
-
   // Refused before the gate, so the person isn't asked to allow a call
   // that can't run.
   if (type === 'llm.chat') {
@@ -881,7 +767,8 @@ export async function routeExtensionApiMessage(
     // MCP Operations
     case 'mcp.listTools':
       return handleMcpListTools(payload);
-    // 'mcp.callTool' is handled above, around its budget slot.
+    case 'mcp.callTool':
+      return handleMcpCallTool(payload, options.labelFlow);
 
     // Session Operations
     case 'session.create':

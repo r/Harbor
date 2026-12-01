@@ -25,16 +25,6 @@ export interface LLMCapabilities {
 }
 
 /**
- * MCP tool capabilities for a session.
- */
-export interface ToolCapabilities {
-  /** Whether this session can call tools */
-  allowed: boolean;
-  /** Specific tools this session can call (empty = none, undefined with allowed = all origin-allowed tools) */
-  allowedTools: string[];
-}
-
-/**
  * Browser API capabilities for a session.
  */
 export interface BrowserCapabilities {
@@ -50,8 +40,6 @@ export interface BrowserCapabilities {
  * Session limits and budgets.
  */
 export interface SessionLimits {
-  /** Maximum tool calls allowed in this session */
-  maxToolCalls?: number;
   /** When this session expires (timestamp) */
   expiresAt?: number;
   /** Maximum tokens/chars per prompt */
@@ -59,11 +47,12 @@ export interface SessionLimits {
 }
 
 /**
- * Full capability set for a session.
+ * Full capability set for a session. Sessions have no tool-call capability
+ * of their own (maintainer decision, 2026-12-01) — a site reaches tools
+ * through WebMCP (`document.modelContext`) or `agent.run()`, not a session.
  */
 export interface SessionCapabilities {
   llm: LLMCapabilities;
-  tools: ToolCapabilities;
   browser: BrowserCapabilities;
   limits?: SessionLimits;
 }
@@ -179,15 +168,12 @@ export interface CreateSessionOptions {
       provider?: string;
       model?: string;
     };
-    /** Tool access - list of tool names to request */
-    tools?: string[];
     /** Browser API access */
     browser?: ('read' | 'interact' | 'screenshot')[];
   };
 
   /** Session limits */
   limits?: {
-    maxToolCalls?: number;
     /** Time-to-live in minutes */
     ttlMinutes?: number;
   };
@@ -230,7 +216,6 @@ export interface SessionSummary {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: SessionUsage;
@@ -278,8 +263,6 @@ export type SessionEventListener = (event: SessionEvent) => void;
  */
 export const CAPABILITY_TO_SCOPES: Record<string, PermissionScope[]> = {
   'llm.allowed': ['model:prompt'],
-  'tools.allowed': ['mcp:tools.call'],
-  'tools.list': ['mcp:tools.list'],
   'browser.readActiveTab': ['browser:activeTab.read'],
   'browser.interact': ['browser:activeTab.interact'],
   'browser.screenshot': ['browser:activeTab.screenshot'],
@@ -290,17 +273,12 @@ export const CAPABILITY_TO_SCOPES: Record<string, PermissionScope[]> = {
  */
 export function buildCapabilitiesFromRequest(
   request: CreateSessionOptions['capabilities'],
-  allowedTools: string[] = [],
 ): SessionCapabilities {
   return {
     llm: {
       allowed: request.llm !== undefined,
       provider: request.llm?.provider,
       model: request.llm?.model,
-    },
-    tools: {
-      allowed: (request.tools?.length ?? 0) > 0,
-      allowedTools: request.tools?.filter((t) => allowedTools.includes(t)) ?? [],
     },
     browser: {
       readActiveTab: request.browser?.includes('read') ?? false,

@@ -38,11 +38,6 @@ import {
 } from './permission-handlers';
 
 import {
-  handleToolsList,
-  handleToolsCall,
-} from './tool-handlers';
-
-import {
   handleSessionsCreate,
   handleSessionsGet,
   handleSessionsList,
@@ -138,10 +133,6 @@ handlers.set('languageModel.destroy', handleLanguageModelDestroy);
 // Permission handlers
 handlers.set('agent.requestPermissions', handleRequestPermissions);
 handlers.set('agent.permissions.list', handlePermissionsList);
-
-// Tool handlers
-handlers.set('agent.tools.list', handleToolsList);
-handlers.set('agent.tools.call', handleToolsCall);
 
 // Session handlers (explicit sessions)
 handlers.set('agent.sessions.create', handleSessionsCreate);

@@ -1040,12 +1040,12 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
   },
   'mcp:tools.list': {
     title: 'List available tools',
-    description: 'See the tools available from connected tool servers.',
+    description: 'Let your agent see which of your installed tools are available while it works on this site.',
     risk: 'low',
   },
   'mcp:tools.call': {
-    title: 'Execute tools',
-    description: 'Use specific tools to do things like search, access files, or call online services.',
+    title: 'Use your tools',
+    description: 'Let your agent use your installed tools—like search, files, or online services—on this site\'s behalf.',
     risk: 'high',
   },
   'mcp:servers.register': {
@@ -1148,7 +1148,7 @@ import type {
  */
 export async function checkSessionCapability(
   session: AgentSession,
-  capability: 'llm' | 'tools' | 'browser.read' | 'browser.interact' | 'browser.screenshot',
+  capability: 'llm' | 'browser.read' | 'browser.interact' | 'browser.screenshot',
   tabId?: number,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const origin = session.origin;
@@ -1156,7 +1156,6 @@ export async function checkSessionCapability(
   // Map capability to required origin scope
   const scopeMap: Record<string, PermissionScope> = {
     'llm': 'model:prompt',
-    'tools': 'mcp:tools.call',
     'browser.read': 'browser:activeTab.read',
     'browser.interact': 'browser:activeTab.interact',
     'browser.screenshot': 'browser:activeTab.screenshot',
@@ -1172,9 +1171,6 @@ export async function checkSessionCapability(
   switch (capability) {
     case 'llm':
       sessionHasCapability = session.capabilities.llm.allowed;
-      break;
-    case 'tools':
-      sessionHasCapability = session.capabilities.tools.allowed;
       break;
     case 'browser.read':
       sessionHasCapability = session.capabilities.browser.readActiveTab;
@@ -1218,14 +1214,6 @@ export async function validateSessionCapabilities(
     const result = await checkSessionCapability(session, 'llm', tabId);
     if (!result.allowed) {
       invalid.push('llm');
-    }
-  }
-
-  // Check tools
-  if (session.capabilities.tools.allowed) {
-    const check = await checkPermissions(session.origin, ['mcp:tools.call'], tabId);
-    if (!check.granted) {
-      invalid.push('tools');
     }
   }
 

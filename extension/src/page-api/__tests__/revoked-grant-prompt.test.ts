@@ -50,10 +50,6 @@ vi.mock('../../sessions', () => ({
     terminateSession: vi.fn(),
     setMode: vi.fn(),
     recordPrompt: vi.fn(),
-    // As the real registry does for a session without maxToolCalls.
-    reserveToolCall: vi.fn(() => true),
-    releaseToolCall: vi.fn(),
-    commitToolCall: vi.fn(),
     touchSession: vi.fn(),
   },
 }));
