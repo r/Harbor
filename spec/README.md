@@ -181,7 +181,7 @@ Developers select which tools their app uses. Users control which tools they all
 Developers are not locked into any tool ecosystem. Which model or agent answers is the user's choice, made in their browser, not the page's:
 
 - **Choose your MCP servers** — Brave Search, GitHub, filesystem, databases, or build your own. Pick the tools that fit your application.
-- **Choose your integration style** — Call tools manually with `agent.tools.call()`, let the LLM drive with `agent.run()`, or register page tools via `document.modelContext`. Mix and match.
+- **Choose your integration style** — Let the LLM drive, with your installed tools, via `agent.run()`, or register page tools via `document.modelContext`. Mix and match.
 - **Choose your scope** — Request only the permissions your app needs. Nothing more.
 
 ### 2. User Consent Required
@@ -192,8 +192,8 @@ Every AI operation requires explicit user permission:
 |-------|---------------|
 | `model:prompt` | Basic text generation |
 | `model:tools` | AI with autonomous tool use |
-| `mcp:tools.list` | List available tools |
-| `mcp:tools.call` | Execute tools |
+| `mcp:tools.list` | Let your agent see your installed tools |
+| `mcp:tools.call` | Let your agent use your installed tools |
 | `browser:activeTab.read` | Read page content |
 
 ### 3. Origin Isolation

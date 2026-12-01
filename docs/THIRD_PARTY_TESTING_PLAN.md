@@ -85,8 +85,7 @@ This document outlines a plan to make it easy for developers building on top of 
   - `promptStreaming(text)` → a `ReadableStream` of configurable string deltas, readable with for-await.
   - `destroy()` → no-op.
   - `create()` should itself resolve or reject the `model:prompt` grant, mirroring Harbor's own consent-at-create behavior, rather than requiring a separate `requestPermissions()` call for this one scope.
-- **`window.agent.tools.list()`** – Return configurable list of tools.
-- **`window.agent.tools.call({ tool, args })`** – Return configurable result or throw with `code` (e.g. `ERR_TOOL_NOT_FOUND`).
+- **`document.modelContext.registerTool()` / `getTools()` / `executeTool()`** – A page's own WebMCP tools, mockable the same way as the real polyfill. There is no page-facing mock for the person's installed tools; only `window.agent.run()`'s events simulate the agent using them.
 - **`window.agent.run({ task, ... })`** – AsyncIterable of events: `status`, `tool_call`, `tool_result`, `token`, `final`, `error` (configurable).
 - **Error shape** – Objects with `code` and `message` matching real API (`ERR_PERMISSION_DENIED`, `ERR_TOOL_FAILED`, etc. — see [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling)).
 

@@ -83,7 +83,7 @@ The extension exposes different APIs based on feature flags. Users control these
 | Flag | Default | APIs Enabled |
 |------|---------|--------------|
 | `textGeneration` | ✅ On | `LanguageModel` |
-| `toolAccess` | ✅ On | `agent.tools.list()`, `agent.tools.call()` |
+| `toolAccess` | ✅ On | `agent.mcp.register/discover/unregister` (site MCP server registration) |
 | `toolCalling` | ✅ On | `agent.run()` |
 | `browserInteraction` | ❌ Off | `agent.browser.activeTab.*` (click, fill, scroll); `activeTab.readability()` also works under `browserControl` |
 | `browserControl` | ❌ Off | `agent.browser.navigate()`, `agent.browser.tabs.*`, `agent.browser.fetch()` |
@@ -91,7 +91,7 @@ The extension exposes different APIs based on feature flags. Users control these
 
 Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction, browser control and multi-agent features remain off by default.
 
-When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. A session's `callTool()` follows `toolAccess`.
+When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off.
 
 ---
 
@@ -340,10 +340,11 @@ If tools are specified, the permission prompt displays each tool with a checkbox
 #### agent.requestCapabilities(options)
 
 The recommended replacement for `requestPermissions`. Creates a session
-for the capabilities you ask for. Model and tool access need the matching
-origin grant first; without one the call fails instead of asking for it. Returns
-the session object you can pass to `agent.tools.call`,
-`agent.browser.*`, etc.
+for the capabilities you ask for. Model access needs the matching
+origin grant first; without one the call fails instead of asking for it.
+Sessions carry LLM and browser capabilities only — there's no session
+tool capability. To use the person's installed tools, start `agent.run()`
+instead.
 
 ```javascript
 const session = await window.agent.requestCapabilities({
@@ -352,16 +353,15 @@ const session = await window.agent.requestCapabilities({
   require: [
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
-    { action: 'tool.call', server: 'time-wasm', toolNames: ['time.now'] },
   ],
   optional: [
     { action: 'network.egress.cross_origin' },
   ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  budget: { ttlMinutes: 15 },
 });
 
 // Use the session like any other.
-await session.tools.call('time-wasm', 'time.now', {});
+const reply = await session.prompt('What should I read next?');
 ```
 
 Behind the scenes the request becomes a `session.create` call; the
@@ -465,45 +465,21 @@ Users can manage permissions through the extension sidebar:
 
 ### Tools
 
-Access MCP (Model Context Protocol) tools from connected servers.
-
-**Requires:** `toolAccess` feature flag enabled
-
-#### agent.tools.list()
-
-List all available tools.
-
-```javascript
-const tools = await window.agent.tools.list();
-
-for (const tool of tools) {
-  console.log(`${tool.name}: ${tool.description}`);
-  console.log('  Server:', tool.serverId);
-  console.log('  Schema:', JSON.stringify(tool.inputSchema, null, 2));
-}
-```
-
-#### agent.tools.call(options)
-
-Execute a specific tool.
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches
+its own tools through WebMCP (`document.modelContext`, below). A page
+cannot list or call the person's installed MCP tools (from connected
+servers) directly — only the person's agent does, inside `agent.run()`
+(gated by `mcp:tools.list` and `mcp:tools.call`, plus the origin's tool
+allowlist) or `agent.chat.open()` on the person's own agent.
 
 ```javascript
-// Call a tool
-const result = await window.agent.tools.call({
-  tool: 'time-wasm/time.now',
-  args: { timezone: 'America/New_York' }
-});
-
-console.log('Current time:', result);
-
-// Call with error handling
-try {
-  const data = await window.agent.tools.call({
-    tool: 'filesystem/read_file',
-    args: { path: '/tmp/data.json' }
-  });
-} catch (err) {
-  if (err.code === 'ERR_TOOL_NOT_FOUND') {
+// Ask the agent to use an installed tool on your behalf
+for await (const event of window.agent.run({
+  task: 'What time is it in New York?',
+  tools: ['time-wasm/time.now'],
+})) {
+  if (event.type === 'tool_result') console.log('Current time:', event.result);
+  if (event.type === 'error' && event.code === 'ERR_TOOL_NOT_FOUND') {
     console.log('Tool not available');
   }
 }
@@ -601,32 +577,20 @@ While `promise` is pending, Harbor holds off syncing the agent-facing tool list,
 
 The WebMCP draft also describes inferring tools from `<form>` markup. That part of the draft isn't implemented here; Harbor supports only the imperative `registerTool()` call above.
 
-#### Page tools in agent.tools.list()
-
-Page tools appear in `agent.tools.list()` with `serverId: 'page'` and a `page/` name prefix:
+#### Reading back a page's own tools
 
 ```javascript
-const tools = await window.agent.tools.list();
-// → [...mcpTools, { name: 'page/get_cart_items', serverId: 'page', description: '...' }]
+const tools = await document.modelContext.getTools();
+// → [{ name: 'get_cart_items', description: '...', ... }]
 ```
 
-#### Calling page tools
+#### Calling a page's own tool
 
 ```javascript
-// Using the prefixed name (preferred)
-const cart = await window.agent.tools.call({
-  tool: 'page/get_cart_items',
-  args: { includeMetadata: true },
-});
-
-// Bare name also works if it matches a registered page tool
-const cart2 = await window.agent.tools.call({
-  tool: 'get_cart_items',
-  args: {},
-});
+const cart = await document.modelContext.executeTool('get_cart_items', { includeMetadata: true });
 ```
 
-Page tool errors produce `ERR_TOOL_FAILED` errors, matching the behavior of MCP tool errors.
+Page tool errors produce `ERR_TOOL_FAILED` errors, matching the behavior of MCP tool errors, when the person's agent calls them during `agent.run()` or `agent.chat.open()`.
 
 #### Page tools and the person's agent
 
@@ -704,7 +668,8 @@ for await (const event of window.agent.run({
 
 ### Sessions
 
-Create explicit sessions with specific capabilities and limits.
+Create explicit sessions with LLM and browser capabilities and a TTL.
+Sessions carry no tool capability; use `agent.run()` to call tools.
 
 #### agent.sessions.create(options)
 
@@ -716,11 +681,9 @@ const session = await window.agent.sessions.create({
   reason: 'To help research this topic',
   capabilities: {
     llm: { provider: 'ollama', model: 'llama3.2' },
-    tools: ['web-search/search', 'memory/save'],
     browser: ['read', 'screenshot']
   },
   limits: {
-    maxToolCalls: 20,
     ttlMinutes: 30
   },
   options: {
@@ -733,16 +696,6 @@ const session = await window.agent.sessions.create({
 const response = await session.prompt('Find information about AI safety');
 console.log(response);
 
-// Call tools through the session
-if (session.capabilities.tools.allowed) {
-  const result = await session.callTool('web-search/search', {
-    query: 'AI alignment research'
-  });
-}
-
-// List allowed tools
-console.log('Allowed tools:', session.listAllowedTools());
-
 // Streaming
 for await (const token of session.promptStreaming('Summarize your findings')) {
   process.stdout.write(token);
@@ -752,7 +705,7 @@ for await (const token of session.promptStreaming('Summarize your findings')) {
 await session.terminate();
 ```
 
-When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider`, `model` and `temperature` are ignored. The session's `tools` allowlist and `maxToolCalls` still govern `session.callTool()`, the tools your page calls itself. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. If the person switches agents, or switches back to the built-in model, a session with model access ends: a prompt gets `ERR_SESSION_NOT_FOUND`, and it no longer appears in `agent.sessions.list()`. Create a new one. A tools-only session isn't affected. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
+When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider`, `model` and `temperature` are ignored. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. If the person switches agents, or switches back to the built-in model, a session with model access ends: a prompt gets `ERR_SESSION_NOT_FOUND`, and it no longer appears in `agent.sessions.list()`. Create a new one. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
 
 #### agent.sessions.list()
 
@@ -765,7 +718,7 @@ for (const s of sessions) {
   console.log(`${s.name || s.sessionId} (${s.status})`);
   console.log(`  Type: ${s.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Created: ${new Date(s.createdAt)}`);
-  console.log(`  Usage: ${s.usage.promptCount} prompts, ${s.usage.toolCallCount} tool calls`);
+  console.log(`  Usage: ${s.usage.promptCount} prompts`);
 }
 ```
 
@@ -1061,7 +1014,7 @@ All of `window.agent`'s APIs throw errors with consistent codes (`{ code, messag
 
 ```javascript
 try {
-  await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
     case 'ERR_FEATURE_DISABLED':
@@ -1117,7 +1070,7 @@ try {
 | `ERR_TOOL_FAILED` | Tool execution failed, its handler threw, or it didn't answer within 60 seconds |
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
-| `ERR_BUDGET_EXCEEDED` | A session's `maxToolCalls` budget is spent |
+| `ERR_BUDGET_EXCEEDED` | An `agent.run()`'s `maxToolCalls` budget is spent |
 | `ERR_NOT_SUPPORTED` | `LanguageModel.create()`: neither Harbor's built-in model nor an agent can answer (`LanguageModel.availability()` would report `"unavailable"`) |
 
 **Agents and multi-agent**
@@ -1200,12 +1153,11 @@ type AgentRunEvent =
   | { type: 'final'; output: string }
   | { type: 'error'; error: string };
 
-// Session capabilities
+// Session capabilities (LLM and browser only — no tool capability)
 interface SessionCapabilities {
   llm: { allowed: boolean; provider?: string; model?: string };
-  tools: { allowed: boolean; allowedTools: string[] };
   browser: { readActiveTab: boolean; interact: boolean; screenshot: boolean };
-  limits?: { maxToolCalls?: number; expiresAt?: number };
+  limits?: { expiresAt?: number };
 }
 
 interface AgentSession {
@@ -1213,8 +1165,6 @@ interface AgentSession {
   readonly capabilities: SessionCapabilities;
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
-  callTool(tool: string, args?: Record<string, unknown>): Promise<unknown>;
-  listAllowedTools(): string[];
   terminate(): Promise<void>;
 }
 

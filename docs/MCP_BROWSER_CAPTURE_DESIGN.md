@@ -127,7 +127,7 @@ So the server does **not** use `fetch()` with a stored cookie; it asks the host 
    - In the **Harbor extension**: when receiving a message from the bridge, if `type === 'host_request'`, do not treat it as an RPC response; handle it, then send `host_response` back to the bridge.
 
 2. **Request context**
-   - Thread `context: { origin?, tabId? }` from the caller of `callTool` (e.g. Web Agents or Harbor session) into the payload that eventually becomes `js.call` (and, for bridge, into `mcp.call_tool` if we ever add host_request for non-JS). So when the extension sends `js.call` to the bridge, include `context`. Bridge stores it for the duration of that call and attaches it to any `host_request`.
+   - Thread `context: { origin?, tabId? }` from the tool caller (e.g. `agent.run` or the Web Agents surface) into the payload that eventually becomes `js.call` (and, for bridge, into `mcp.call_tool` if we ever add host_request for non-JS). So when the extension sends `js.call` to the bridge, include `context`. Bridge stores it for the duration of that call and attaches it to any `host_request`.
 
 3. **Harbor → Web Agents**
    - Harbor, when it receives `host_request`, sends a message to the **Web Agents extension** (e.g. `agent.host.run` or similar) with `method`, `params`, and `context.origin`. Web Agents checks permissions for that origin, runs `browser.capturePage` or `browser.getCookies`, and returns the result to Harbor. Harbor then sends `host_response` to the bridge.

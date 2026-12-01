@@ -59,7 +59,6 @@ await window.agent.requestPermissions({
   reason: 'Enable AI features'
 });
 
-const tools = await window.agent.tools.list();
 for await (const event of window.agent.run({ task: 'Search for news' })) {
   console.log(event);
 }
@@ -118,7 +117,6 @@ For LLM inference and native MCP servers, Harbor uses a Rust native messaging br
 │  LanguageModel                       window.agent                            │
 │  ├── availability()                  ├── requestPermissions()                │
 │  └── create()                        ├── capabilities()                      │
-│                                      ├── tools.list() / tools.call()        │
 │                                      ├── browser.activeTab.*                 │
 │                                      ├── run({ task })                       │
 │                                      ├── sessions.create()                   │
@@ -245,7 +243,7 @@ Harbor's page API uses feature flags to control which capabilities are exposed t
 |------|-------------|---------|
 | `textGeneration` | Enable `LanguageModel` for text generation | `true` |
 | `toolCalling` | Enable `agent.run()` for autonomous tasks | `true` |
-| `toolAccess` | Enable `agent.tools.list()` and `call()` | `true` |
+| `toolAccess` | Enable `agent.mcp.register/discover/unregister` (site MCP server registration) | `true` |
 | `browserInteraction` | Enable click/fill/scroll on pages | `false` |
 | `browserControl` | Enable navigation and tab management | `false` |
 | `multiAgent` | Enable multi-agent orchestration | `false` |
@@ -356,12 +354,12 @@ Web Page                    Extension                    Bridge                 
    │ "Hello! How can I help?"  │                           │                        │
 ```
 
-### 2. Tool Call Flow
+### 2. Tool Call Flow (inside an agent.run())
 
 ```
 Web Page                    Extension                    Bridge                 MCP Server
    │                           │                           │                        │
-   │ agent.tools.call(...)     │                           │                        │
+   │ agent.run({ task, tools })│                           │                        │
    ├──────────────────────────►│                           │                        │
    │                           │ ① Check permission        │                        │
    │                           │ ② host_call_tool          │                        │
@@ -401,12 +399,12 @@ User: "Find my recent GitHub PRs and summarize them"
 "You have 3 open PRs: #123 fixes auth bug, #124 adds dark mode..."
 ```
 
-### 4. In-Browser Tool Call (WASM/JS)
+### 4. In-Browser Tool Call (WASM/JS, inside an agent.run())
 
 ```
 Web Page                    Extension                   WASM/JS Runtime
    │                           │                              │
-   │ tools.call('time/now')    │                              │
+   │ agent.run({ task: '…', tools: ['time/now'] })             │
    ├──────────────────────────►│                              │
    │                           │ ① Check permission           │
    │                           │ ② Route to runtime           │
@@ -790,8 +788,8 @@ Permissions are scoped per-origin with capability-based grants. Harbor holds the
 |-------|-------------|------------------|
 | `model:prompt` | Basic text generation | `LanguageModel.create()` (asked for by `create()` itself if missing) |
 | `model:tools` | AI with tool calling | `agent.run()` |
-| `mcp:tools.list` | List available tools | `agent.tools.list()` |
-| `mcp:tools.call` | Execute tools | `agent.tools.call()` |
+| `mcp:tools.list` | Let your agent see your installed tools | `agent.run()` |
+| `mcp:tools.call` | Let your agent use your installed tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read active tab | `agent.browser.activeTab.readability()` |
 | `chat:open` | Open browser chat UI | `agent.chat.open()` |

@@ -39,8 +39,8 @@ All API calls require permission from the user. Permissions are scoped per-origi
 |-------|-------------|--------------|
 | `model:prompt` | Generate text using AI models | `LanguageModel.create()` (asked for by `create()` itself if the site lacks it) |
 | `model:tools` | Use AI with tool calling | `agent.run()` |
-| `mcp:tools.list` | List available MCP tools | `agent.tools.list()` |
-| `mcp:tools.call` | Execute MCP tools | `agent.tools.call()` |
+| `mcp:tools.list` | Let your agent see your installed MCP tools | `agent.run()` |
+| `mcp:tools.call` | Let your agent use your installed MCP tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read content from active tab | `agent.browser.activeTab.readability()` |
 | `chat:open` | Open browser's chat UI | `agent.chat.open()` |
@@ -131,92 +131,24 @@ for (const [scope, grant] of Object.entries(status.scopes)) {
 
 ---
 
-### agent.tools.list()
+### Tools
 
-List all available tools from connected MCP servers.
-
-**Requires:** `mcp:tools.list` permission
-
-**Signature:**
-```typescript
-agent.tools.list(): Promise<ToolDescriptor[]>
-```
-
-**Returns:**
-```typescript
-interface ToolDescriptor {
-  name: string;           // Fully qualified: "serverId/toolName"
-  description?: string;   // Human-readable description
-  inputSchema?: object;   // JSON Schema for arguments
-  serverId?: string;      // The MCP server providing this tool
-}
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches
+its own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`). A page cannot list or call the person's
+installed MCP tools directly — only the person's agent does, inside
+`agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus the
+origin's tool allowlist) or `agent.chat.open()` on the person's own agent.
 
 **Example:**
 ```javascript
-const tools = await window.agent.tools.list();
-
-for (const tool of tools) {
-  console.log(`Tool: ${tool.name}`);
-  console.log(`  Description: ${tool.description}`);
-  console.log(`  Server: ${tool.serverId}`);
+// Ask the agent to use an installed tool on your behalf
+for await (const event of window.agent.run({
+  task: 'Save a note that the user prefers dark mode',
+  tools: ['memory-server/save_memory'],
+})) {
+  if (event.type === 'final') console.log(event.output);
 }
-
-// Example output:
-// Tool: memory-server/save_memory
-//   Description: Save a memory to long-term storage
-//   Server: memory-server
-// Tool: filesystem/read_file
-//   Description: Read contents of a file
-//   Server: filesystem
-```
-
----
-
-### agent.tools.call(options)
-
-Execute a specific MCP tool.
-
-**Requires:** `mcp:tools.call` permission
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Parameters:**
-- `tool` - Fully qualified tool name in format `"serverId/toolName"`
-- `args` - Arguments matching the tool's input schema
-
-**Returns:** The tool's result (type depends on the tool)
-
-**Throws:** Error with `code: 'ERR_TOOL_FAILED'` if tool execution fails
-
-**Example:**
-```javascript
-// Save a memory
-const result = await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-
-// Read a file
-const fileContent = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-
-// Search the web
-const searchResults = await window.agent.tools.call({
-  tool: 'brave-search/search',
-  args: { query: 'latest AI news', count: 5 }
-});
 ```
 
 ---
@@ -758,7 +690,7 @@ See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the
 **Example error handling:**
 ```javascript
 try {
-  const tools = await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
     case 'ERR_PERMISSION_DENIED':
@@ -883,24 +815,30 @@ async function streamToElement(message, outputElement) {
 }
 ```
 
-### Execute Specific Tool
+### Use an Installed Tool Through the Agent
+
+A page can't call an installed tool directly; it asks the person's agent
+to, inside `agent.run()`.
 
 ```javascript
 async function saveToMemory(content, tags = []) {
-  return await window.agent.tools.call({
-    tool: 'memory-server/save_memory',
-    args: {
-      content,
-      metadata: { tags, timestamp: Date.now() }
-    }
-  });
+  for await (const event of window.agent.run({
+    task: `Save this to memory: ${content}`,
+    tools: ['memory-server/save_memory'],
+  })) {
+    if (event.type === 'tool_result') return event.result;
+    if (event.type === 'error') throw new Error(event.error);
+  }
 }
 
 async function searchMemories(query) {
-  return await window.agent.tools.call({
-    tool: 'memory-server/search_memories', 
-    args: { query, limit: 10 }
-  });
+  for await (const event of window.agent.run({
+    task: `Search memory for: ${query}`,
+    tools: ['memory-server/search_memories'],
+  })) {
+    if (event.type === 'tool_result') return event.result;
+    if (event.type === 'error') throw new Error(event.error);
+  }
 }
 ```
 

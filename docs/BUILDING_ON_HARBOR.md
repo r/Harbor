@@ -64,18 +64,22 @@ const me = await window.agent.agents.register({
 });
 
 window.agent.agents.onInvoke(async (req) => {
-  // Use a long-lived session for memory
+  // Use a long-lived session for memory (LLM access only; sessions carry
+  // no tool capability — agent.run() below reaches the installed tools)
   const session = await window.agent.sessions.create({
     name: `Hermes:${req.task}`,
     capabilities: {
       llm: { provider: 'ollama' },
-      tools: ['memory/save', 'memory/search', 'brave-search/search']
     },
-    limits: { maxToolCalls: 20, ttlMinutes: 30 }
+    limits: { ttlMinutes: 30 }
   });
 
   let answer = '';
-  for await (const ev of window.agent.run({ task: req.task, maxToolCalls: 20 })) {
+  for await (const ev of window.agent.run({
+    task: req.task,
+    tools: ['memory/save', 'memory/search', 'brave-search/search'],
+    maxToolCalls: 20,
+  })) {
     if (ev.type === 'final') answer = ev.output;
   }
   await session.terminate();

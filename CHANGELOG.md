@@ -150,6 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `window.agent.tools.list()` and `agent.tools.call()`, with no alias. A page reaches its own tools through WebMCP (`document.modelContext.getTools()` and `executeTool()`). The person's installed tools are reachable only through their agent, inside `agent.run()` or `agent.chat.open()`.
+- A session's `callTool()`, `listAllowedTools()`, its `tools` capability, and its `maxToolCalls` limit. Sessions now carry LLM and browser capabilities only. To call a tool, start `agent.run()`, which keeps its own `maxToolCalls`.
 - Error codes Harbor documented but never sent: `ERR_USER_GESTURE_REQUIRED`, `ERR_SCOPE_REQUIRED`, `ERR_NOT_INSTALLED`, `ERR_TOOL_TIMEOUT`, `ERR_RATE_LIMITED` and a few MCP and bridge codes. They're gone from the docs and the spec. A missing scope is `ERR_PERMISSION_DENIED`, a page tool that times out is `ERR_TOOL_FAILED`, and a page without Harbor has no `window.agent` at all.
 - The sidebar's **Open Chat** button and the chat page bundled inside the extension. That page ran its own copy of `window.agent` with every permission treated as granted, so it skipped the permission checks and loop fixes that web pages get. To chat with tools, use the demo-site chat (`demo/web-agents/chat-poc/`), which goes through the same `agent.run` as any site. The extension also no longer exposes `demo/*` or `demo-bootstrap.js` to web pages.
 - The old Jekyll scaffolding under `whitepaper/` (`_config.yml`, `_layouts/`, `Gemfile`, `index.md`, `landscape.md`) — replaced by static HTML. `.nojekyll` added so GitHub Pages serves the files as authored.

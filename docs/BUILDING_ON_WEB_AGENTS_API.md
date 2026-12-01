@@ -23,10 +23,9 @@ Must be installed (e.g. load unpacked from Harbor’s `extension/dist-firefox/`)
 | Capability | APIs | You choose... |
 |------------|------|---------------|
 | **Text generation** | `LanguageModel.create()`, `session.prompt()`, `session.promptStreaming()` | Nothing — the user picks the model or agent that answers, in Harbor |
-| **List/call MCP tools** | `agent.tools.list()`, `agent.tools.call()` | Which MCP servers and tools to integrate (search, files, your own) |
-| **Page tools** | `document.modelContext.registerTool()` | What JS functions your page exposes as tools to the AI |
-| **Autonomous agent** | `agent.run({ task })` | Whether the LLM drives tool calls, or you call tools manually |
-| **Sessions** | `agent.sessions.create()`, `session.prompt()`, `session.callTool()` | Scoped sessions with specific tools, limits, and providers |
+| **Page tools** | `document.modelContext.registerTool()`, `getTools()`, `executeTool()` | What JS functions your page exposes as tools to the AI |
+| **Autonomous agent, including the person's installed tools** | `agent.run({ task })` | Which installed MCP servers and tools the agent may see and use (search, files, your own) |
+| **Sessions** | `agent.sessions.create()`, `session.prompt()` | Scoped sessions with LLM and browser access, and limits |
 | **Browser: read active tab** | `agent.browser.activeTab.readability()` | How to analyze the current page |
 | **Browser: interact** | `agent.browser.activeTab.click()`, `fill()`, `scroll()`, `screenshot()` | How the AI interacts with the page |
 | **Browser: tabs & fetch** | `agent.browser.navigate()`, `tabs.list/create/close`, `agent.browser.fetch()` | Multi-tab workflows and CORS-bypass fetch |
@@ -117,19 +116,21 @@ const session = await window.agent.requestCapabilities({
   require: [
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
-    { action: 'tool.call', server: 'time-wasm', toolNames: ['time.now'] },
   ],
   optional: [
     { action: 'browser.write.interact' },
   ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  budget: { ttlMinutes: 15 },
 });
 
-await session.callTool('time-wasm/time.now', {});
 if (session.capabilities.browser.interact) {
   // The site holds the grant to click and fill on the page.
 }
 ```
+
+Sessions carry LLM and browser capabilities only — there's no session
+`tools` capability, `callTool()`, or `maxToolCalls` budget. To use the
+person's installed tools, start `agent.run()` instead (below).
 
 Need more later — e.g. write access once the user clicks "Run"? Ask
 for it with `agent.requestPermissions()`, which shows the prompt, then
@@ -147,8 +148,8 @@ const result = await window.agent.requestPermissions({
   scopes: [
     'model:prompt',       // text generation
     'model:tools',        // agent.run()
-    'mcp:tools.list',     // agent.tools.list()
-    'mcp:tools.call',     // agent.tools.call()
+    'mcp:tools.list',     // agent.run() seeing your installed tools
+    'mcp:tools.call',     // agent.run() using your installed tools
     'browser:activeTab.read',
     'browser:activeTab.interact',
     'browser:tabs.read',
@@ -196,19 +197,13 @@ session.destroy();
 
 ---
 
-## window.agent — tools
+## Tools
 
-```javascript
-// List tools
-const tools = await window.agent.tools.list();
-// [{ name: 'serverId/toolName', description, inputSchema, serverId }, ...]
-
-// Call a tool
-const result = await window.agent.tools.call({
-  tool: 'time-wasm/time.now',
-  args: { timezone: 'America/New_York' }
-});
-```
+There is no `window.agent.tools`. A page reaches its own tools through
+WebMCP (`document.modelContext`, below). A page cannot list or call the
+person's installed tools directly — only the person's agent does, inside
+`agent.run()` or `agent.chat.open()`, gated by the `mcp:tools.list` and
+`mcp:tools.call` scopes and the per-origin tool allowlist.
 
 ---
 
@@ -235,15 +230,12 @@ await document.modelContext.registerTool({
   },
 }, { signal: registration.signal });
 
-// Page tools appear in agent.tools.list() with serverId: 'page'
-const tools = await window.agent.tools.list();
-// → [...mcpTools, { name: 'page/search_products', serverId: 'page', ... }]
+// Read back this document's own registered tools
+const tools = await document.modelContext.getTools();
+// → [{ name: 'search_products', ... }]
 
 // Call a page tool yourself. It runs here, in the page.
-const results = await window.agent.tools.call({
-  tool: 'page/search_products',
-  args: { query: 'red shoes', limit: 5 },
-});
+const results = await document.modelContext.executeTool('search_products', { query: 'red shoes', limit: 5 });
 
 // Unregister when no longer needed
 registration.abort();
@@ -283,7 +275,9 @@ for await (const event of window.agent.run({
 
 ## window.agent — sessions (bounded capabilities)
 
-Create a session with specific tools and limits; good for “research assistant” or “support agent” flows.
+Create a session with LLM and browser access and a TTL; good for
+"research assistant" or "support agent" flows. Sessions carry no tool
+capability — use `agent.run()` for tool calls.
 
 ```javascript
 const session = await window.agent.sessions.create({
@@ -291,15 +285,13 @@ const session = await window.agent.sessions.create({
   reason: 'To help research this topic',
   capabilities: {
     llm: { provider: 'ollama', model: 'llama3.2' },
-    tools: ['web-search/search', 'memory/save'],
     browser: ['read', 'screenshot']
   },
-  limits: { maxToolCalls: 20, ttlMinutes: 30 },
+  limits: { ttlMinutes: 30 },
   options: { systemPrompt: 'You are a research assistant.', temperature: 0.3 }
 });
 
 const response = await session.prompt('Find recent AI news');
-const toolResult = await session.callTool('web-search/search', { query: 'AI safety' });
 
 for await (const token of session.promptStreaming('Summarize findings')) {
   process.stdout.write(token);
@@ -431,7 +423,7 @@ APIs throw errors with a `code` property. Handle the main cases:
 
 ```javascript
 try {
-  await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
     case 'ERR_FEATURE_DISABLED':
@@ -465,7 +457,7 @@ try {
 | Flag | Default | Enables |
 |------|---------|--------|
 | `textGeneration` | On | `LanguageModel` |
-| `toolAccess` | On | `agent.tools.list()`, `agent.tools.call()` |
+| `toolAccess` | On | `agent.mcp.register/discover/unregister` (site MCP server registration) |
 | `toolCalling` | On | `agent.run()` |
 | `browserInteraction` | Off | `agent.browser.activeTab.*` (click, fill, scroll, screenshot) |
 | `browserControl` | Off | `agent.browser.navigate()`, `tabs.*`, `fetch()` |
