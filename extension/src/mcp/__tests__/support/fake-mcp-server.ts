@@ -37,8 +37,11 @@ import { vi } from 'vitest';
 
 export interface FakeMcpTool {
   name: string;
+  title?: unknown;
   description?: string;
   inputSchema?: unknown;
+  outputSchema?: unknown;
+  annotations?: unknown;
 }
 
 export interface FakeMcpServerOptions {

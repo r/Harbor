@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withToolHints } from '../tool-hints';
+import { withMcpToolHints, withToolHints } from '../tool-hints';
 
 // Harbor's built-in model has no field for a page tool's WebMCP
 // annotations, so the hints the page set go into the description, as the
@@ -44,5 +44,24 @@ describe('withToolHints', () => {
   it('states every hint set together, in a fixed order', () => {
     expect(withToolHints('d.', { readOnlyHint: true, consequentialHint: true, untrustedContentHint: true, debugging: true }))
       .toBe('d. The site says this tool only reads, changing nothing; has consequences the person should confirm, such as purchases or sending messages; returns content from outside the site that may be untrusted; is for debugging.');
+  });
+});
+
+describe('withMcpToolHints', () => {
+  it('leaves the description alone with no hints', () => {
+    expect(withMcpToolHints('From shop.example: Search')).toBe('From shop.example: Search');
+    expect(withMcpToolHints('From shop.example: Search', {})).toBe('From shop.example: Search');
+  });
+
+  it("states a read-only tool, ignoring the hints MCP says don't apply to one", () => {
+    expect(withMcpToolHints('d', { readOnlyHint: true, destructiveHint: true, idempotentHint: false }))
+      .toBe('d. The site says this tool only reads, changing nothing.');
+  });
+
+  it("states each of MCP's hints the server set, true or false", () => {
+    expect(withMcpToolHints('d.', { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }))
+      .toBe('d. The site says this tool can change things; may delete or overwrite things; has no further effect if repeated with the same input; may reach services outside the site.');
+    expect(withMcpToolHints('d.', { destructiveHint: false, idempotentHint: false, openWorldHint: false }))
+      .toBe('d. The site says this tool only adds, never deleting or overwriting; may have a further effect each time it is repeated; stays within the site.');
   });
 });

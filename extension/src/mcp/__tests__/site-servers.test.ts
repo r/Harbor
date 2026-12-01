@@ -305,6 +305,56 @@ describe('listSiteTools — scoped to the registering origin and tab', () => {
   });
 });
 
+describe("listSiteTools — a tool's title, outputSchema and MCP annotations", () => {
+  async function listOne(tool: Record<string, unknown>) {
+    installFakeMcpServer({ tools: [{ name: 'search', description: 'd', inputSchema: { type: 'object' }, ...tool }] });
+    const result = await registerSiteServer({
+      origin: ORIGIN, tabId: TAB, url: 'https://shop.example/mcp', name: 'Shop', transport: 'sse',
+    });
+    expect(result.ok).toBe(true);
+    const tools = listSiteTools(ORIGIN, TAB);
+    expect(tools.map((t) => t.name)).toEqual(['search']);
+    return tools[0];
+  }
+
+  it("passes on the server's title, object outputSchema and MCP's four boolean hints", async () => {
+    const tool = await listOne({
+      title: 'Search the shop',
+      outputSchema: { type: 'object', properties: { hits: { type: 'array' } } },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    });
+    expect(tool).toEqual({
+      serverId: siteServerId(ORIGIN, 'Shop'),
+      name: 'search',
+      title: 'Search the shop',
+      description: 'd',
+      inputSchema: { type: 'object' },
+      outputSchema: { type: 'object', properties: { hits: { type: 'array' } } },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    });
+  });
+
+  it('keeps only MCP\'s known boolean hints, and leaves annotations out when none is left', async () => {
+    const tool = await listOne({ annotations: { readOnlyHint: 'yes', destructiveHint: true, consequentialHint: true, title: 'x', made: true } });
+    expect(tool.annotations).toEqual({ destructiveHint: true });
+    const none = await listOne({ annotations: { consequentialHint: true } });
+    expect(none).not.toHaveProperty('annotations');
+  });
+
+  it('leaves out a malformed field and still offers the tool', async () => {
+    const tool = await listOne({
+      title: 42,
+      outputSchema: { type: 'array' },
+      annotations: ['readOnlyHint'],
+    });
+    expect(tool).toEqual({ serverId: siteServerId(ORIGIN, 'Shop'), name: 'search', description: 'd', inputSchema: { type: 'object' } });
+    expect(await listOne({ title: 'x'.repeat(1025), outputSchema: 'object' })).not.toHaveProperty('title');
+    expect(await listOne({ title: '', outputSchema: { type: 'object', big: 'x'.repeat(64 * 1024) } })).toEqual({
+      serverId: siteServerId(ORIGIN, 'Shop'), name: 'search', description: 'd', inputSchema: { type: 'object' },
+    });
+  });
+});
+
 describe('callSiteTool — routes to the right server, fails closed otherwise', () => {
   let serverId: string;
 

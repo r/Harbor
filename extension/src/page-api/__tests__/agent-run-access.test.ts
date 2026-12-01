@@ -114,6 +114,17 @@ describe('agent.run receiving boundary', () => {
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search');
   });
 
+  it("tells the built-in model a site server tool's MCP hints in its description, and sends no other new field", async () => {
+    mocks.siteToolsForAgent.mockResolvedValue([{
+      serverId: 'site:example.test:shop', name: 'search', title: 'Search the shop', description: 'Search',
+      inputSchema: { type: 'object' }, outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false },
+    }]);
+    await run();
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search. The site says this tool only reads, changing nothing; stays within the site.');
+    expect(modelCall?.[1].tools[0]).not.toHaveProperty('annotations');
+  });
+
   it("drops site tools from the installed-tools listing even when they're allowlisted, so they aren't offered twice", async () => {
     mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['site:example.test:shop/search', 'clock/time'] });
     mocks.harborRequest.mockImplementation(async (method) => method === 'mcp.listTools'
