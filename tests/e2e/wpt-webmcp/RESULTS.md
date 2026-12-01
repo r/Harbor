@@ -124,42 +124,6 @@ Most of the failures above share one message: `document.modelContext is undefine
 
 Reproduced on a cold first load and on two subsequent same-session navigations, all three timing the same way. This is a pre-existing, systemic characteristic of Harbor's page-API injection, not something new to document.modelContext; it matches Harbor's own `tests/e2e` suite, which never assumes `window.agent` or `LanguageModel` are present immediately and always polls for them first (see `pageEval` in `test-agent-invoke-lifecycle.mjs`). Fixing the underlying injection timing is tracked separately, as defining page APIs before a page's own scripts run.
 
-## Diagnostic: with load timing set aside
-
-**Not a measure of what a page sees today.** This pass holds every test behind one extra promise_test that waits for `document.modelContext` to exist (`server.mjs`'s `MODEL_CONTEXT_GATE`, the same approach used during this API's development to confirm fixes directly against this run), so the root cause above cannot hide what these tests otherwise check. Run with `npm run test:wpt-webmcp -- --gate-on-model-context`.
-
-- Applicable files: 26 (23 fully passing)
-- Subtests: 127/131 passed
-
-| File | Status | Subtests | Failing subtest messages |
-| --- | --- | --- | --- |
-| `webmcp/idlharness.https.window.js` | ok | 53/53 | — |
-| `webmcp/tool-activated-event.https.html` | ok | 4/4 | — |
-| `webmcp/tool-cancel-event.https.html` | ok | 4/4 | — |
-| `webmcp/imperative/getTools.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/getTools-imperative-annotations.https.html` | ok | 4/4 | — |
-| `webmcp/imperative/getTools-imperative-schema.https.html` | ok | 2/2 | — |
-| `webmcp/imperative/object-arguments.https.html` | ok | 0/1 | **tool execution requires a JSON Object input argument; and Arrays are Objects** (FAIL): assert_equals: expected "Success" but got "\"Success\"" |
-| `webmcp/imperative/register_tool_signal.https.html` | ok | 4/4 | — |
-| `webmcp/imperative/register_tool_toolchange.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/register_tool_with_empty_annotation.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/register_tool_with_schema.https.html` | ok | 4/4 | — |
-| `webmcp/imperative/register_tool_no_schema.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/register_tool_name_validation.https.html` | ok | 2/2 | — |
-| `webmcp/imperative/register_tool_description_validation.https.html` | ok | 2/2 | — |
-| `webmcp/imperative/register_tool_invalid_json_schema.https.html` | ok | 8/8 | — |
-| `webmcp/imperative/register-tool-title.https.html` | ok | 3/3 | — |
-| `webmcp/imperative/register-tool-input-schema-registers-same-name.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/duplicate_tool_registration.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/tool-re-registration-race.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/executeTool-abort.https.html` | ok | 5/7 | **executeTool() provides a non-aborted default AbortSignal when called without options** (FAIL): assert_equals: expected "success" but got "\"success\""<br>**concurrent executions of the same tool have independent AbortSignals** (FAIL): assert_equals: expected "exec2 result" but got "\"exec2 result\"" |
-| `webmcp/imperative/executeTool-invalid-dictionary.https.html` | ok | 2/2 | — |
-| `webmcp/imperative/executeTool-error-window-onerror.https.html` | ok | 6/6 | — |
-| `webmcp/imperative/executeTool-unregister-resolution-race.https.html` | ok | 1/1 | — |
-| `webmcp/imperative/exposedTo-invalid-origins.https.html` | ok | 11/12 | **Aborting a signal from a rejected registration must not unregister a later valid tool with the same name** (FAIL): assert_equals: Executing the cached RegisteredTool must run callback2 expected "callback2" but got "\"callback2\"" |
-| `webmcp/imperative/model_context.https.html` | ok | 2/2 | *2 subtest(s) excluded — see "Not applicable subtests" below* |
-| `webmcp/imperative/wait-for-tools-until.https.html` | ok | 3/3 | *1 subtest(s) excluded — see "Not applicable subtests" below* |
-
 ## Spec-versus-WPT: executeTool()'s result
 
 The WebMCP draft's `executeTool()` resolves to the JSON serialization of the tool's result — a JSON *string*, so a string result like `"Success"` serializes to `'"Success"'`, with the quote characters included. Several of this directory's applicable WPT files (for example `object-arguments.https.html`, `executeTool-abort.https.html`) instead assert the bare, unquoted result (`assert_equals(result, "Success")`), which only holds if `executeTool()` returns the value itself rather than its JSON form. Harbor follows the spec text here, not these WPT files: this is a recorded spec-versus-WPT divergence, not a Harbor bug, and the affected subtests fail on that basis alone even once load timing is set aside (see the diagnostic pass above, where present).
