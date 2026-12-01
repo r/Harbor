@@ -275,7 +275,10 @@ try {
     let stableSince = null;
     while (Date.now() < expires) {
       const text = await value('document.getElementById("log").textContent');
-      if (text === last) {
+      // "Asking your agent..." alone means the run is still waiting on the
+      // model, however long it stays unchanged; only a log that has moved
+      // past it can be settled.
+      if (text === last && !/^\s*Asking your agent\.\.\.\s*$/.test(text)) {
         if (stableSince === null) stableSince = Date.now();
         else if (Date.now() - stableSince > 2000) return text;
       } else {

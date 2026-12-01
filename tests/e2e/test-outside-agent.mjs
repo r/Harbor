@@ -243,10 +243,22 @@ try {
   assert.ok(openResult && openResult.isError !== true, 'open_page must succeed: ' + JSON.stringify(openResult));
   const page = openResult.structuredContent?.page;
   assert.ok(page, 'open_page must return a page handle: ' + JSON.stringify(openResult));
-  await sleep(1500);
-
-  const listToolsResult = await mcpSession.callTool('list_page_tools', { page });
-  assert.ok(listToolsResult && listToolsResult.isError !== true, 'list_page_tools must succeed: ' + JSON.stringify(listToolsResult));
+  // The page registers its tools once it has loaded, which can take a while
+  // on a busy machine, so ask until they're there instead of after a fixed
+  // sleep.
+  let listToolsResult;
+  const toolsDeadline = Date.now() + 20_000;
+  do {
+    listToolsResult = await mcpSession.callTool('list_page_tools', { page });
+    const text = listToolsResult?.content?.[0]?.text ?? '';
+    // "Still loading" is Harbor asking the agent to try again shortly.
+    const stillLoading = listToolsResult?.isError === true && /still loading/i.test(text);
+    if (!stillLoading) {
+      assert.ok(listToolsResult && listToolsResult.isError !== true, 'list_page_tools must succeed: ' + JSON.stringify(listToolsResult));
+      if (/go_to/.test(text)) break;
+    }
+    await sleep(500);
+  } while (Date.now() < toolsDeadline);
   assert.match(listToolsResult.content[0].text, /go_to/, 'the page must offer a go_to tool');
   // A tool's WebMCP title, outputSchema and annotations reach the agent as
   // MCP Tool fields; a tool registered without them gets none. Harbor
