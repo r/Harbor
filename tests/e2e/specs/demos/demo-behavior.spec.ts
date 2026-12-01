@@ -33,6 +33,21 @@ async function installApi(page: Page, failure = '') {
         },
       },
       agent: {
+        // The wizard and research flows read agent.capabilities().features
+        // to check whether a feature is on, not a shape check, so this
+        // fake needs one too. Every flag on: these fakes exist to
+        // exercise the flows as if every feature were enabled.
+        capabilities: () => ({
+          apiVersion: '1.4.0',
+          features: {
+            textGeneration: true,
+            toolCalling: true,
+            toolAccess: true,
+            browserInteraction: true,
+            browserControl: true,
+            multiAgent: true,
+          },
+        }),
         requestPermissions: async (options: any) => {
           calls.push({ type: 'grant', payload: options });
           if (failure === 'permission') return { granted: false };

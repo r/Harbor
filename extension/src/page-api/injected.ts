@@ -157,14 +157,48 @@ function dispatchAgentReadyIfChanged(): void {
 // listener got zero events under the readyState check). Waiting for the
 // DOMContentLoaded *event* to actually have fired — not just inferring it
 // from the readyState value — is what's guaranteed to run after every
-// deferred and module script. `document.readyState === 'complete'` is the
-// fallback for a script starting so late it missed that event outright.
+// deferred and module script.
+//
+// This script doesn't always start while the document is "loading",
+// though: Firefox injects a main-world content script into tabs that are
+// already open when the extension installs or is enabled, which can
+// start this script at "interactive" (DOMContentLoaded may or may not
+// have actually fired yet — deferred/module scripts can still be
+// pending) or "complete" (DOMContentLoaded has definitely already
+// fired, and this script missed it outright). So:
+//   - "loading": wait for DOMContentLoaded, as above.
+//   - "complete": DOMContentLoaded has already fired; treat it as done.
+//   - "interactive": check whether DOMContentLoaded has *really* already
+//     fired, via the navigation timing entry's own record of it
+//     (`domContentLoadedEventStart`, 0 until that event's listeners have
+//     run) rather than guessing from readyState alone. If it hasn't,
+//     keep waiting for the event, the same as from "loading".
+//
+// A `window` `load` listener is a second, belt-and-braces path to the
+// same place: `load` always fires strictly after DOMContentLoaded, so if
+// something keeps the DOMContentLoaded listener itself from ever running
+// (a timing quirk this script didn't anticipate), this still catches up
+// instead of leaving `agent-ready` stuck forever.
 //
 // Every later firing (a flag change) needs neither condition, since both
 // already held once for the first one.
 let flagsKnown = false;
 let firstAgentReadyFired = false;
-let domContentLoadedFired = document.readyState === 'complete';
+
+function domContentLoadedAlreadyFired(): boolean {
+  if (document.readyState === 'loading') return false;
+  if (document.readyState === 'complete') return true;
+  // "interactive": may or may not have fired yet. Ask the navigation
+  // timing entry, which records exactly when (0 until it has).
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as { domContentLoadedEventStart?: number } | undefined;
+    return !!nav && typeof nav.domContentLoadedEventStart === 'number' && nav.domContentLoadedEventStart > 0;
+  } catch {
+    return false; // Can't tell — the safe default is to keep waiting.
+  }
+}
+
+let domContentLoadedFired = domContentLoadedAlreadyFired();
 
 function documentDoneParsing(): boolean {
   return domContentLoadedFired;
@@ -176,11 +210,15 @@ function maybeFireFirstAgentReady(): void {
   dispatchAgentReady();
 }
 
+function markDomContentLoadedFired(): void {
+  if (domContentLoadedFired) return;
+  domContentLoadedFired = true;
+  maybeFireFirstAgentReady();
+}
+
 if (!domContentLoadedFired) {
-  document.addEventListener('DOMContentLoaded', () => {
-    domContentLoadedFired = true;
-    maybeFireFirstAgentReady();
-  }, { once: true });
+  document.addEventListener('DOMContentLoaded', markDomContentLoadedFired, { once: true });
+  window.addEventListener('load', markDomContentLoadedFired, { once: true });
 }
 
 // =============================================================================

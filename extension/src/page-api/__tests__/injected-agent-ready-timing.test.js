@@ -32,18 +32,26 @@ const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
 const CHANNEL = 'harbor_page_api';
 
 /**
- * A page whose document starts "loading" (document_start's own state).
+ * A page whose document starts "loading" by default — document_start's
+ * own state, when this script is injected into a page as it's being
+ * parsed. `initialReadyState`/`initialDomContentLoadedEventStart` model
+ * this script instead starting late: Firefox injects a main-world
+ * content script into tabs that are already open when the extension
+ * installs or is enabled, so this script's own module-load-time read of
+ * `document.readyState` isn't always "loading".
+ *
  * `setInteractive()` models the parser finishing — readyState becomes
  * "interactive" — without DOMContentLoaded having fired yet: the window
  * a deferred or module script actually runs in, in a real browser.
  * `fireDOMContentLoaded()` fires it (readyState stays "interactive", as
  * in a real browser; it only reaches "complete" after the load event,
- * which these tests don't need).
+ * which most of these tests don't need).
  */
-function page() {
+function page({ initialReadyState = 'loading', initialDomContentLoadedEventStart = 0 } = {}) {
   const windowListeners = new Map(); // type -> Set<fn>
   const documentListeners = new Map();
-  let readyState = 'loading';
+  let readyState = initialReadyState;
+  let domContentLoadedEventStart = initialDomContentLoadedEventStart;
 
   const window = {
     addEventListener(type, fn) {
@@ -78,6 +86,17 @@ function page() {
     getElementById: () => null,
   };
 
+  // The real navigation timing entry's own record of whether
+  // DOMContentLoaded has actually fired yet (0 until it has) — what
+  // injected.ts checks when it starts at readyState "interactive", since
+  // readyState alone can't tell "interactive-before-DCL" apart from
+  // "interactive-after-DCL".
+  const performanceFake = {
+    getEntriesByType(type) {
+      return type === 'navigation' ? [{ domContentLoadedEventStart }] : [];
+    },
+  };
+
   class CustomEventImpl {
     constructor(type, init) {
       this.type = type;
@@ -86,7 +105,7 @@ function page() {
   }
 
   runInNewContext(script, {
-    window, document, navigator: {}, crypto: webcrypto,
+    window, document, navigator: {}, crypto: webcrypto, performance: performanceFake,
     console: { debug() {}, warn() {}, log() {} },
     CustomEvent: CustomEventImpl,
     setTimeout, clearTimeout, Map, Set, Date, Math,
@@ -109,13 +128,19 @@ function page() {
     setInteractive() {
       readyState = 'interactive';
     },
-    /** Fires DOMContentLoaded, as the real event does once every deferred/module script has already run. */
+    /** Fires DOMContentLoaded, as the real event does once every deferred/module script has already run, and records that in the navigation timing entry too. */
     fireDOMContentLoaded() {
+      domContentLoadedEventStart = Date.now();
       for (const fn of [...(documentListeners.get('DOMContentLoaded') ?? [])]) fn();
+    },
+    /** Fires the window `load` event — the belt-and-braces path, strictly after DOMContentLoaded in a real browser. */
+    fireLoad() {
+      for (const fn of [...(windowListeners.get('load') ?? [])]) fn();
     },
     /** `setInteractive()` then `fireDOMContentLoaded()` — the common case, with no deferred/module script to model. */
     finishParsing() {
       readyState = 'interactive';
+      domContentLoadedEventStart = Date.now();
       for (const fn of [...(documentListeners.get('DOMContentLoaded') ?? [])]) fn();
     },
   };
@@ -272,5 +297,59 @@ describe('agent-ready never double-fires for the same flags', () => {
     deliverFlags({ toolCalling: true }); // a real change
     expect(events).toHaveLength(2);
     expect(events[1].detail.features.toolCalling).toBe(true);
+  });
+});
+
+describe('agent-ready still fires when this script starts late (Firefox injects into already-open tabs)', () => {
+  it('started at "interactive" after DOMContentLoaded has really already fired: fires once the flags arrive', () => {
+    // domContentLoadedEventStart > 0 — DOMContentLoaded already happened
+    // for real before this script even ran, so readyState alone
+    // ("interactive") can't tell this apart from "interactive, but
+    // DOMContentLoaded hasn't fired yet" (the next test).
+    const { addReadyListener, deliverFlags } = page({ initialReadyState: 'interactive', initialDomContentLoadedEventStart: 123 });
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    expect(events).toHaveLength(0); // flags still unknown
+
+    deliverFlags({ browserInteraction: true });
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.features.browserInteraction).toBe(true);
+  });
+
+  it('started at "interactive" before DOMContentLoaded has fired: waits for the real event, even with flags already known', () => {
+    const { addReadyListener, deliverFlags, fireDOMContentLoaded } = page({ initialReadyState: 'interactive', initialDomContentLoadedEventStart: 0 });
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ browserInteraction: true });
+    expect(events).toHaveLength(0); // DOMContentLoaded hasn't actually fired yet
+
+    fireDOMContentLoaded();
+    expect(events).toHaveLength(1);
+  });
+
+  it('started at "complete": fires once the flags arrive, with no wait at all', () => {
+    const { addReadyListener, deliverFlags } = page({ initialReadyState: 'complete', initialDomContentLoadedEventStart: 999 });
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ multiAgent: true });
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.features.multiAgent).toBe(true);
+  });
+
+  it('the window load event is a belt-and-braces fallback: fires even if DOMContentLoaded itself is never seen', () => {
+    const { addReadyListener, deliverFlags, fireLoad } = page({ initialReadyState: 'loading' });
+    const events = [];
+    addReadyListener((e) => events.push(e));
+
+    deliverFlags({ toolAccess: false });
+    expect(events).toHaveLength(0);
+
+    // DOMContentLoaded itself is never fired in this test — only load.
+    fireLoad();
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.features.toolAccess).toBe(false);
   });
 });

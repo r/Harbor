@@ -125,10 +125,15 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
-      lastSeen = tabs.map(t => t.url);
-      const tab = tabs.find(t => t.url.startsWith(url));
-      if (tab) return tab;
+      // `listTabs` can come back without a `tabs` array for a moment
+      // right after a tab is created over RDP; treat that the same as
+      // not having found the tab yet, rather than crashing on it.
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (Array.isArray(tabs)) {
+        lastSeen = tabs.map(t => t.url);
+        const tab = tabs.find(t => t.url.startsWith(url));
+        if (tab) return tab;
+      }
       await sleep(200);
     }
     throw new Error(`Tab matching ${url} not found among: ${lastSeen.join(', ')}`);

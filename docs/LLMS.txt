@@ -57,10 +57,11 @@ if (caps.features.toolCalling) {
 ```javascript
 if (window.agent && self.LanguageModel) { /* present from the first script, no wait needed */ }
 
-// agent-ready fires once DOMContentLoaded has happened and Harbor knows
+// agent-ready fires once DOMContentLoaded has happened (confirmed even
+// if this script starts after that already happened) and Harbor knows
 // the real settings (whichever is later), then again only on a change.
 window.addEventListener('agent-ready', (e) => {
-  console.log('Version:', e.detail.version);   // '1.4.0'
+  console.log('Version:', e.detail.version);   // '1.0.0'
   console.log('Features:', e.detail.features); // FeatureFlags
 });
 

@@ -107,9 +107,11 @@ if (self.LanguageModel && window.agent) {
 }
 
 // To find out which features are currently enabled, read agent-ready's
-// detail. It fires once the page has finished parsing (DOMContentLoaded)
-// and Harbor knows the person's real settings — whichever happens
-// second — then again only when a setting actually changes.
+// detail. It fires once the page has reached DOMContentLoaded (confirmed
+// even if this script starts after that already happened, such as in a
+// tab that was already open when Harbor installed or was enabled) and
+// Harbor knows the person's real settings — whichever happens second —
+// then again only when a setting actually changes.
 //
 // window.agent.capabilities().features reports the same thing
 // synchronously, but can still read Harbor's defaults for a script that
@@ -1580,7 +1582,9 @@ declare global {
   <script>
     // Register as a research agent
     async function init() {
-      if (!window.agent?.agents) {
+      // window.agent.agents always exists; check the flag itself, not
+      // its presence.
+      if (!window.agent?.capabilities()?.features.multiAgent) {
         document.getElementById('output').textContent = 'Multi-agent not enabled';
         return;
       }
