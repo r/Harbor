@@ -314,11 +314,9 @@
         assert(!found, 'Tool should not appear after its registration signal aborts');
       });
 
-      // window.agent.tools.list()/call() are removed with no alias
-      // (HBR-183); a dedicated assertion that window.agent.tools is gone
-      // lives in test-webmcp-page-tools.mjs, since it only passes once the
-      // extension change (HBR-183 U1) lands — this suite should stay green
-      // against today's build.
+      // window.agent.tools.list()/call() are removed with no alias. The
+      // assertion that window.agent.tools is gone lives in
+      // test-webmcp-page-tools.mjs.
 
       await test('Page Tools', 'executeTool runs the page\'s own callback, with no Harbor permission', async () => {
         const controller = new AbortController();

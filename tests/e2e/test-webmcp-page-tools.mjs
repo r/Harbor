@@ -132,17 +132,11 @@ try {
     `executeTool() must resolve to the JSON form of the tool's result: ${executeResult}`);
   console.log('PASS: executeTool() ran the page\'s own handler and resolved to the JSON form of its result.');
 
-  // --- window.agent.tools is removed, with no alias (HBR-183). This only
-  // passes once the extension change lands (HBR-183 U1); until then
-  // window.agent.tools is still the old MCP-plus-page-tools object. Report
-  // it rather than asserting it, so this test doesn't block on a sibling
-  // unit's work landing.
+  // --- window.agent.tools is removed, with no alias. A page reaches its own
+  // tools only through document.modelContext.
   const agentToolsType = await inPage('typeof window.agent.tools');
-  if (agentToolsType === 'undefined') {
-    console.log('PASS: window.agent.tools is gone, with no alias.');
-  } else {
-    console.log(`KNOWN LIMITATION (expected until HBR-183 U1 lands): window.agent.tools is still a ${agentToolsType}, not undefined.`);
-  }
+  assert.equal(agentToolsType, 'undefined', `window.agent.tools must not exist: it is a ${agentToolsType}`);
+  console.log('PASS: window.agent.tools is gone, with no alias.');
 
   console.log('\nPASS: a page\'s own tools work entirely through document.modelContext (registerTool/getTools/executeTool), with no Harbor permission.');
 } catch (error) {

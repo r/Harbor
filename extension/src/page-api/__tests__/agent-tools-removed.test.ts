@@ -1,9 +1,9 @@
 /**
- * HBR-183 U1: `window.agent.tools` and the session's own direct tool-call
+ * `window.agent.tools` and the session's own direct tool-call
  * surface (`session.callTool()`/`listAllowedTools()`) are gone.
  * `agent.tools.list()`/`agent.tools.call()` are replaced by WebMCP
- * (`document.modelContext`); session tool access was removed as a
- * maintainer decision, 2026-12-01. `agent.mcp.register/discover/unregister`,
+ * (`document.modelContext`); sessions lost direct tool access for
+ * the same reason: a page shouldn't call the person's tools itself. `agent.mcp.register/discover/unregister`,
  * `agent.run()`'s own tool use, and the `mcp:tools.*` scopes are unaffected
  * — see docs/PERMISSIONS.md and the other tests that cover those.
  *
