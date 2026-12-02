@@ -178,7 +178,9 @@ export async function checkAction(
     return denialFor(decision);
   }
 
-  const promptReason = options.reason ?? decision.reason;
+  // Harbor's description of the call. The decision's own reason is the
+  // engine's trace ("matched rule r1"), not something to show a person.
+  const promptReason = options.reason;
   // The prompt grants tools by identity, `serverId/name`, as the allowlist stores them.
   const promptTools = options.resource?.tool && options.resource.server
     ? [toolId(options.resource.server, options.resource.tool)]

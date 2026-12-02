@@ -148,7 +148,8 @@ export async function ensureConsent(
   try {
     const result = await harborRequest<{ granted?: unknown; scopes?: Record<string, PermissionGrantType> }>(
       'permissions.request',
-      { origin: ctx.origin, tabId: ctx.tabId, scopes: [scope], reason },
+      // `reason` is Harbor's text, so the prompt doesn't attribute it to the site.
+      { origin: ctx.origin, tabId: ctx.tabId, scopes: [scope], reason, reasonFromHarbor: true },
       { timeoutMs: PERMISSION_PROMPT_TIMEOUT_MS, signal: ctx.signal },
     );
     if (!result || typeof result.granted !== 'boolean' || !result.scopes) {
