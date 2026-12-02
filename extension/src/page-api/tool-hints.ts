@@ -5,22 +5,38 @@ import type { McpToolAnnotations } from '../mcp/site-servers';
  * A page tool's description for Harbor's built-in model, with the WebMCP
  * draft's four annotation hints (https://webmachinelearning.github.io/webmcp/)
  * the page set written out as the site's claims. The built-in model's tool
- * format has no field for them; the person's own agent gets them as
- * `annotations` instead (harbor-mcp, ACP). Hints inform the model only: no
- * Harbor gate reads them (docs/PAGE_TOOLS_FOR_AGENTS.md).
+ * format has no field for them. Hints inform the model only: no Harbor gate
+ * reads them (docs/PAGE_TOOLS_FOR_AGENTS.md).
  *
  * Each hint is stated only when the page set it to `true`. A hint that
  * isn't set, or is `false`, is left unsaid.
  */
 export function withToolHints(description: string, annotations?: PageToolAnnotations): string {
   if (!annotations) return description;
+  const claims = annotations.readOnlyHint === true ? ['only reads, changing nothing'] : [];
+  return withClaims(description, [...claims, ...webMcpOnlyClaims(annotations)]);
+}
+
+/**
+ * A page tool's description for the person's own agent on the ACP endpoint,
+ * which also gets all four hints as MCP `annotations`. An MCP client may
+ * keep only MCP's hints when it parses them (the official MCP TypeScript SDK
+ * does), so the three WebMCP hints MCP lacks are written out here too.
+ * `readOnlyHint` is MCP's as well and reaches the agent as a field, so it
+ * isn't repeated. No Harbor gate reads them.
+ */
+export function withWebMcpOnlyToolHints(description: string, annotations?: PageToolAnnotations): string {
+  if (!annotations) return description;
+  return withClaims(description, webMcpOnlyClaims(annotations));
+}
+
+function webMcpOnlyClaims(annotations: PageToolAnnotations): string[] {
   const claims: string[] = [];
-  const { readOnlyHint, consequentialHint, untrustedContentHint, debugging } = annotations;
-  if (readOnlyHint === true) claims.push('only reads, changing nothing');
+  const { consequentialHint, untrustedContentHint, debugging } = annotations;
   if (consequentialHint === true) claims.push('has consequences the person should confirm, such as purchases or sending messages');
   if (untrustedContentHint === true) claims.push('returns content from outside the site that may be untrusted');
   if (debugging === true) claims.push('is for debugging');
-  return withClaims(description, claims);
+  return claims;
 }
 
 /**
