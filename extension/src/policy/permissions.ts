@@ -271,8 +271,8 @@ async function grantPermissionsNow(
 
   // Build result from the scopes Harbor still knows — a stale scope an
   // earlier version stored (a retired `agents:*` scope, say) is dropped
-  // here rather than reported back to the page (decision: filtered on
-  // read, not migrated).
+  // here rather than reported back to the page. It stays in storage
+  // untouched; nothing migrates it.
   const resultScopes: Record<PermissionScope, PermissionGrant> = {} as Record<PermissionScope, PermissionGrant>;
   for (const scope of KNOWN_SCOPES) {
     if (!(scope in stored.scopes)) continue;

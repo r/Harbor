@@ -241,8 +241,8 @@ describe('feature flags', () => {
 });
 
 // =============================================================================
-// Scopes: an agents:* scope behaves like an unknown scope (maintainer
-// decision (a), the same as the earlier removed model:list).
+// Scopes: an agents:* scope behaves like an unknown scope, the same as
+// the earlier removed model:list.
 // =============================================================================
 
 describe('agents:* permission scopes', () => {
@@ -264,7 +264,7 @@ describe('agents:* permission scopes', () => {
 // filtered on read, not migrated.
 // =============================================================================
 
-describe('filtered on read (decision b)', () => {
+describe('stale stored state is filtered on read', () => {
   it('a stored stale agents:* grant is not in grantPermissionsNow\'s result', async () => {
     const { grantPermissions } = await import('../../policy/permissions');
     const origin = 'https://stale-grant.example';
