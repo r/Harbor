@@ -29,6 +29,12 @@ Follow **[the canonical Quickstart](../QUICKSTART.md)** for requirements, instal
 
 Once setup is verified, continue here for everyday use and server management.
 
+### Chrome's built-in model (Chrome only)
+
+In Chrome, **Your models** also lists Chrome's own on-device model. If Chrome hasn't downloaded it yet, press **Download**; it takes a few minutes and several GB. Make it the default and Harbor's sidebar and `window.agent` run on it, on your device, without the bridge. It answers text only, so it doesn't use tools.
+
+Chrome also answers sites' Prompt API requests (`LanguageModel`) with that model itself, without Harbor. Harbor leaves that alone unless you choose something else to run sites on, such as your own agent or a model through the bridge; then Harbor answers those requests instead and asks before each site uses them. The note under **Run sites on** says which applies. Reload open tabs after a change.
+
 ### Bring your own agent (optional)
 
 The sidebar's welcome card names the agent sites run on. **Settings → Your agent** (also reached with **Change** on that card) lets you run sites on an agent you already use instead of Harbor's built-in model: pick a preset (goose, Claude Code, Codex) or add a custom command line, then select it under "Run sites on." Harbor starts the agent without your shell environment, so give its tools their own keys in the agent's own settings — each preset links to its own settings docs for that. Press "Check" to confirm the agent starts; it reports "Ready (\<agent name\> vN)" using the name you gave it here, not whatever package name the agent itself reports. A site still asks for the same permissions either way; selecting an agent only changes who answers.
