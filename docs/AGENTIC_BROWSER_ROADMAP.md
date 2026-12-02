@@ -190,7 +190,7 @@ This is the biggest design and security lift. Don't conflate it with anything el
 
 ### Phase E — Non-browser consumers (the client lane)
 
-This lane is for native and server apps. Web pages don't need a library: they call the standards (`LanguageModel`, `document.modelContext`) and Harbor's proposed `window.agent` directly.
+This lane is for native and server apps. Web pages don't need a library: they call the standards (`LanguageModel`, `document.modelContext`) and Harbor's experimental Agent API (`window.agent`) directly.
 
 - Local WebSocket on `bridge-rs` with a pairing handshake.
 - `@harbor/client` npm package with the same shape as the page-facing API where it makes sense.
