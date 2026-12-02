@@ -1663,8 +1663,6 @@ type PermissionStatusEntry = {
   // listAllPermissions (policy/permissions.ts).
   backendAllows?: Record<string, Record<string, string>>;
   allowedTools?: string[];
-  agentOrigins?: string[];
-  deniedAgentOrigins?: string[];
 };
 
 /** "built-in" for the built-in model, or the bare agent id for `acp:<agentId>` — used only for this list's own badges, not the consent prompt's own (real) agent-name lookup. */
@@ -1752,22 +1750,6 @@ function renderPermissions(permissions: PermissionStatusEntry[]): void {
       `;
     }
 
-    let agentSitesHtml = '';
-    if ((perm.agentOrigins?.length ?? 0) > 0 || (perm.deniedAgentOrigins?.length ?? 0) > 0) {
-      const siteBadges = [
-        ...(perm.agentOrigins ?? []).map((site) => `<span class="permission-tool-badge">${escapeHtml(site)}</span>`),
-        ...(perm.deniedAgentOrigins ?? []).map(
-          (site) => `<span class="permission-scope-badge denied">${escapeHtml(site)} ${icon('x', { size: 11, label: 'denied' })}</span>`,
-        ),
-      ].join('');
-      agentSitesHtml = `
-        <div class="permission-tools-section">
-          <div class="permission-tools-title">Agents on these sites</div>
-          <div class="permission-tools-list">${siteBadges}</div>
-        </div>
-      `;
-    }
-
     return `
       <div class="permission-origin-item" data-origin="${escapeHtml(perm.origin)}">
         <div class="permission-origin-header">
@@ -1777,7 +1759,6 @@ function renderPermissions(permissions: PermissionStatusEntry[]): void {
           ${scopeBadges || '<span style="color: var(--color-text-muted); font-size: 11px;">No scopes</span>'}
         </div>
         ${toolsHtml}
-        ${agentSitesHtml}
         <div class="permission-actions">
           <button class="btn btn-sm btn-danger revoke-permissions-btn" data-origin="${escapeHtml(perm.origin)}">Revoke All</button>
         </div>
@@ -2333,7 +2314,6 @@ const flagToolCalling = document.getElementById('flag-toolCalling') as HTMLInput
 const flagToolAccess = document.getElementById('flag-toolAccess') as HTMLInputElement;
 const flagBrowserInteraction = document.getElementById('flag-browserInteraction') as HTMLInputElement;
 const flagBrowserControl = document.getElementById('flag-browserControl') as HTMLInputElement;
-const flagMultiAgent = document.getElementById('flag-multiAgent') as HTMLInputElement;
 const featureFlagReloadHint = document.getElementById('feature-flag-reload-hint') as HTMLDivElement;
 
 setupPanelToggle(apiTogglesHeader, apiTogglesToggle, apiTogglesBody);
@@ -2346,7 +2326,6 @@ async function initFeatureFlags(): Promise<void> {
   flagToolAccess.checked = flags.toolAccess;
   flagBrowserInteraction.checked = flags.browserInteraction;
   flagBrowserControl.checked = flags.browserControl;
-  flagMultiAgent.checked = flags.multiAgent;
 }
 
 function setupFeatureFlagListeners(): void {
@@ -2356,7 +2335,6 @@ function setupFeatureFlagListeners(): void {
     { el: flagToolAccess, key: 'toolAccess' },
     { el: flagBrowserInteraction, key: 'browserInteraction' },
     { el: flagBrowserControl, key: 'browserControl' },
-    { el: flagMultiAgent, key: 'multiAgent' },
   ];
 
   for (const { el, key } of inputs) {
