@@ -35,7 +35,8 @@ beforeEach(async () => {
   vi.resetModules(); vi.clearAllMocks();
   mocks.getFeatureFlags.mockResolvedValue({ toolCalling: true });
   mocks.hasPermission.mockResolvedValue(true);
-  mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: [] });
+  // The clock tool most tests call is granted; tests about the allowlist set their own.
+  mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['clock/time'] });
   mocks.pageToolsForAgent.mockResolvedValue(null);
   mocks.siteToolsForAgent.mockResolvedValue([]);
   mocks.harborRequest.mockImplementation(async (method) => method === 'mcp.listTools'
@@ -254,7 +255,6 @@ describe('agent.run receiving boundary', () => {
   });
 
   it('preserves tool-only replies and uses normalized text after the tool budget', async () => {
-    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['clock/time'] });
     const toolCall = { id: 'call-1', function: { name: 'clock_time', arguments: '{}' } };
     let calls = 0;
     mocks.harborRequest.mockImplementation(async (method) => {
@@ -275,7 +275,6 @@ describe('agent.run receiving boundary', () => {
   });
 
   it('forwards the page origin and tab on every Harbor model and tool call', async () => {
-    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['clock/time'] });
     const toolCall = { id: 'call-clock', function: { name: 'clock_time', arguments: '{}' } };
     let chats = 0;
     mocks.harborRequest.mockImplementation(async (method) => {

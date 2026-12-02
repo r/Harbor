@@ -62,8 +62,7 @@ function oneWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
 
 /**
  * `scope` and `currentBackend` are optional so every existing call site
- * that doesn't care about backend-scoping (`isToolAllowed`'s
- * `mcp:tools.call` check, `liveAgentOrigins`) keeps working — but every
+ * that doesn't care about backend-scoping (`liveAgentOrigins`) keeps working — but every
  * call site elsewhere in this file now passes both, since
  * `model:prompt`/`model:tools` are reachable from any of them.
  *
@@ -225,23 +224,6 @@ export async function checkPermissions(
   };
   console.log('[Permissions] checkPermissions result:', result);
   return result;
-}
-
-/**
- * Check if a specific tool is allowed for an origin.
- */
-export async function isToolAllowed(origin: string, toolName: string): Promise<boolean> {
-  const stored = await loadOriginPermissions(origin);
-  if (!stored) return false;
-
-  // Check if mcp:tools.call is granted
-  const toolsGrant = getEffectiveGrant(stored.scopes['mcp:tools.call']);
-  if (toolsGrant !== 'granted-always' && toolsGrant !== 'granted-once') {
-    return false;
-  }
-
-  // Check if tool is in allowlist
-  return stored.allowedTools.includes(toolName);
 }
 
 /**
