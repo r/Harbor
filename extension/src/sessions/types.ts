@@ -141,8 +141,6 @@ export interface SessionOptions {
 export interface SessionUsage {
   /** Number of prompts sent */
   promptCount: number;
-  /** Number of tool calls made */
-  toolCallCount: number;
   /** Approximate tokens used (if tracked) */
   tokensUsed?: number;
 }

@@ -85,7 +85,6 @@ class SessionRegistryImpl {
       options: request.options || {},
       usage: {
         promptCount: 0,
-        toolCallCount: 0,
       },
     };
 

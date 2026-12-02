@@ -222,7 +222,7 @@ for (const summary of sessions) {
   console.log(`${summary.sessionId}: ${summary.name || 'Unnamed'}`);
   console.log(`  Type: ${summary.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Status: ${summary.status}`);
-  console.log(`  Tool calls: ${summary.usage.toolCallCount}`);
+  console.log(`  Prompts: ${summary.usage.promptCount}`);
 }
 ```
 

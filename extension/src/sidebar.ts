@@ -2620,7 +2620,6 @@ type SessionSummary = {
   };
   usage: {
     promptCount: number;
-    toolCallCount: number;
   };
 };
 
@@ -2723,7 +2722,6 @@ function renderSessions(sessions: SessionSummary[]): void {
         </div>
         <div class="session-stats">
           <span class="session-stat">${icon('message-circle', { size: 12 })} ${session.usage.promptCount} prompts</span>
-          <span class="session-stat">${icon('wrench', { size: 12 })} ${session.usage.toolCallCount} tool calls</span>
         </div>
         ${session.status === 'active' ? `
           <div class="session-actions" style="display:flex;gap:6px;align-items:center;">

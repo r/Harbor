@@ -375,7 +375,6 @@ interface SessionCapabilities {
 
 interface SessionUsage {
   promptCount: number;
-  toolCallCount: number;
 }
 
 interface SessionSummary {

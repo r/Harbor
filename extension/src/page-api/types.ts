@@ -181,7 +181,6 @@ export interface SessionCapabilities {
  */
 export interface SessionUsage {
   promptCount: number;
-  toolCallCount: number;
   tokensUsed?: number;
 }
 
