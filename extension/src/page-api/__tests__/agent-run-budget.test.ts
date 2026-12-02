@@ -1,6 +1,5 @@
 import { LabelFlow } from '../../policy/label-flow';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isToolDecisionTurn, NEEDS_TOOLS } from './tool-decision-turn';
 
 // agent.run's maxToolCalls caps the tool calls a run makes. The cap has to
 // hold when one model turn asks for several tools at once, and a model that
@@ -38,7 +37,6 @@ async function run(maxToolCalls: number, modelTurn: (call: number, payload: Chat
   const chats: ChatPayload[] = [];
   mocks.harborRequest.mockImplementation(async (method: string, payload: ChatPayload) => {
     if (method === 'llm.chat') {
-      if (isToolDecisionTurn(payload)) return NEEDS_TOOLS;
       chats.push(structuredClone(payload));
       return modelTurn(++chatCalls, payload);
     }

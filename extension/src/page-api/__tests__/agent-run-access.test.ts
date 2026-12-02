@@ -1,6 +1,5 @@
 import { LabelFlow } from '../../policy/label-flow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isToolDecisionTurn } from './tool-decision-turn';
 
 const mocks = vi.hoisted(() => ({
   harborRequest: vi.fn(), hasPermission: vi.fn(), getFeatureFlags: vi.fn(),
@@ -72,7 +71,7 @@ describe('agent.run receiving boundary', () => {
     await run();
     expect(mocks.harborRequest).toHaveBeenCalledWith('mcp.listTools',
       { origin: 'https://example.test', tabId: 1 }, expect.anything());
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools).toHaveLength(1);
     expect(modelCall?.[1].tools[0].name).toBe('clock_time');
   });
@@ -85,7 +84,7 @@ describe('agent.run receiving boundary', () => {
     });
     await run();
     expect(mocks.pageToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['page_example_test_go_to']);
   });
 
@@ -98,7 +97,7 @@ describe('agent.run receiving boundary', () => {
       ],
     });
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools.map((t: { description: string }) => t.description)).toEqual([
       'From example.test: Where the reader is. The site says this tool only reads, changing nothing.',
       'From example.test: Scroll to an anchor',
@@ -110,7 +109,7 @@ describe('agent.run receiving boundary', () => {
     mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
     await run();
     expect(mocks.siteToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['site_example_test_shop_search']);
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search');
   });
@@ -121,7 +120,7 @@ describe('agent.run receiving boundary', () => {
       inputSchema: { type: 'object' }, outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false },
     }]);
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search. The site says this tool only reads, changing nothing; stays within the site.');
     expect(Object.keys(modelCall?.[1].tools[0]).sort()).toEqual(['description', 'input_schema', 'name']);
   });
@@ -133,7 +132,7 @@ describe('agent.run receiving boundary', () => {
       : { content: 'ok' });
     mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name).sort()).toEqual(['clock_time', 'site_example_test_shop_search']);
   });
 
@@ -247,11 +246,23 @@ describe('agent.run receiving boundary', () => {
     await run();
     expect(history).toHaveLength(2);
     expect(history[1]).toEqual([
-      { role: 'system', content: 'You are a helpful assistant that can use tools to help users.' },
+      { role: 'system', content: "You are a helpful assistant. Answer directly from your own knowledge whenever you can. Call a tool only when the request needs something you can't know or do yourself, such as the current date or time, recent or live information, the person's own files or data, or an action." },
       { role: 'user', content: 'What time is it?' },
       { role: 'assistant', content, tool_calls: [{ ...toolCall, type: 'function' }] },
       { role: 'tool', tool_call_id: 'call-clock', content: 'Noon' },
     ]);
+  });
+
+  it("sends the page's own system prompt in place of Harbor's default", async () => {
+    let first: Array<{ role: string; content: string }> | undefined;
+    mocks.harborRequest.mockImplementation(async (method, params) => {
+      if (method === 'mcp.listTools') return { tools: [] };
+      first ??= structuredClone(params.messages);
+      return { content: 'ok' };
+    });
+    await receive({ id: 'own-prompt', type: 'agent.run', origin: 'https://example.test',
+      payload: { task: 'What time is it?', systemPrompt: 'Answer like a pirate.' } });
+    expect(first?.[0]).toEqual({ role: 'system', content: 'Answer like a pirate.' });
   });
 
   it('preserves tool-only replies and uses normalized text after the tool budget', async () => {

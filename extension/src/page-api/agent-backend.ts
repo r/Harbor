@@ -15,10 +15,6 @@
  * handed, stops promptly once its signal aborts, and re-checks the grants
  * that cover each step as it takes it: `model:prompt` before each model
  * call after the first, `mcp:tools.call` before each tool call.
- *
- * The built-in backend first asks the model, with no tools offered, whether
- * the task needs one, and offers none when it says no: small local models
- * otherwise call whatever tool they're given.
  */
 import { createLabelFlow, harborRequest, callPageToolForAgent, callSiteToolForAgent } from './harbor-core';
 import { hasPermission } from './handlers';
@@ -93,42 +89,9 @@ async function promptRevoked(origin: string, tabId: number | undefined, emit: (e
 }
 
 /**
- * The model's answer to "does this task need a tool?" is a clear no: it
- * starts with the word "no". Anything else, including an empty or rambling
- * answer, offers the tools, as every run did before this check existed.
- */
-function saysNoToolsNeeded(answer: string | undefined): boolean {
-  return /^\s*no\b/i.test(answer ?? '');
-}
-
-/**
- * The deciding turn: the task and a description of each tool, with no
- * tools offered, so a small model that calls whatever it's given can't
- * reach for one here. The page's own system prompt comes first, since it
- * may say when tools should be used.
- */
-function toolDecisionMessages(
-  task: string,
-  systemPrompt: string | undefined,
-  tools: AgentBackendTool[],
-): Array<{ role: string; content: string }> {
-  const toolList = tools
-    .map(t => `- ${t.serverId}/${t.name}${t.description ? `: ${t.description}` : ''}`)
-    .join('\n');
-  const decide = 'Before answering, decide whether you need one of these tools to answer the task well:\n'
-    + `${toolList}\n\n`
-    + 'Reply with only YES if you need a tool, or only NO if you can answer without one.';
-  return [
-    { role: 'system', content: systemPrompt ? `${systemPrompt}\n\n${decide}` : decide },
-    { role: 'user', content: task },
-  ];
-}
-
-/**
  * Harbor's own model loop: Harbor's bridge-backed `llm.chat`, tool calls
- * gated per call by `mcp:tools.call`, moved here from background.ts's
- * `handleAgentRun`, with the cancellation checks and the deciding turn
- * added.
+ * gated per call by `mcp:tools.call`, moved here unchanged from
+ * background.ts's `handleAgentRun` other than the cancellation checks.
  */
 export const builtinAgentBackend: AgentBackend = {
   async run(req, emit, signal) {
@@ -136,7 +99,7 @@ export const builtinAgentBackend: AgentBackend = {
     const labelFlow = createLabelFlow();
 
     // Build tool definitions for the LLM
-    let llmTools = tools.map(t => ({
+    const llmTools = tools.map(t => ({
       name: `${t.serverId}_${t.name}`.replace(/[^a-zA-Z0-9_]/g, '_'),
       description: t.description || `Tool: ${t.serverId}/${t.name}`,
       input_schema: t.inputSchema || { type: 'object', properties: {} },
@@ -170,34 +133,6 @@ export const builtinAgentBackend: AgentBackend = {
     let toolCallCount = 0;
     // handleAgentRun checked model:prompt just before the first model call.
     let firstTurn = true;
-
-    // Small local models call whatever tool they're offered, even for a task
-    // that needs none. So the model first decides, with no tools offered,
-    // whether this task needs one, and the loop offers none on a clear no.
-    if (llmTools.length > 0) {
-      let decision: { content: string };
-      try {
-        decision = await harborRequest<{ content: string }>('llm.chat', {
-          origin,
-          tabId,
-          messages: toolDecisionMessages(task, systemPrompt, tools),
-        }, { signal, labelFlow });
-      } catch (e) {
-        emit({
-          type: 'error',
-          error: {
-            code: policyRefusalCode(e) ?? ErrorCodes.MODEL_FAILED,
-            message: `LLM request failed: ${e instanceof Error ? e.message : String(e)}`,
-          },
-        });
-        return;
-      }
-      firstTurn = false;
-      if (saysNoToolsNeeded(decision.content)) {
-        llmTools = [];
-        emit({ type: 'token', token: JSON.stringify({ type: 'thinking', content: 'Answering without tools' }) });
-      }
-    }
 
     while (toolCallCount < maxToolCalls) {
       if (signal.aborted) {

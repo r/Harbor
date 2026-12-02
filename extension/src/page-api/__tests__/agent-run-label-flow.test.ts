@@ -3,7 +3,6 @@ import { resetMockBrowser } from '../../__tests__/test-setup';
 import { agent, AGENT_METHODS } from '@agentclientprotocol/sdk';
 import { createFakeAcpBridge } from './support/fake-acp-bridge';
 import { installFakeMcpServer } from '../../mcp/__tests__/support/fake-mcp-server';
-import { NEEDS_TOOLS } from './tool-decision-turn';
 
 const mocks = vi.hoisted(() => ({
   bridge: { current: null as null | ReturnType<typeof createFakeAcpBridge> },
@@ -107,12 +106,12 @@ async function start(port: ReturnType<typeof connect>, id: string, maxToolCalls 
 describe('run-scoped labels at the model boundary', () => {
   it.each([1, 5])('blocks sensitive page output before the next model call (budget %s)', async max => {
     const { bridgeChat } = await import('../../llm/chat');
-    vi.mocked(bridgeChat).mockResolvedValueOnce(NEEDS_TOOLS as never).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'unused' } as never);
+    vi.mocked(bridgeChat).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'unused' } as never);
     const port = connect();
     await offerTool(port);
     await start(port, 'sensitive', max);
     expect(port.posted.some(p => p.type === 'page_tools.call')).toBe(true);
-    expect(bridgeChat).toHaveBeenCalledTimes(2);
+    expect(bridgeChat).toHaveBeenCalledTimes(1);
     expect(port.posted.find(p => p.id === 'sensitive' && p.done)?.event?.error?.code).toBe('ERR_LABEL_FLOW_BLOCKED');
     const { Audit } = await import('../../policy/audit');
     expect(Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty' }).some(r => r.errorCode === 'ERR_LABEL_FLOW_BLOCKED')).toBe(true);
@@ -120,11 +119,11 @@ describe('run-scoped labels at the model boundary', () => {
 
   it('blocks sensitive tool error text before a later prompt', async () => {
     const { bridgeChat } = await import('../../llm/chat');
-    vi.mocked(bridgeChat).mockResolvedValueOnce(NEEDS_TOOLS as never).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'unused' } as never);
+    vi.mocked(bridgeChat).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'unused' } as never);
     const port = connect(ORIGIN, 9, true);
     await offerTool(port);
     await start(port, 'error');
-    expect(bridgeChat).toHaveBeenCalledTimes(2);
+    expect(bridgeChat).toHaveBeenCalledTimes(1);
     expect(port.posted.find(p => p.id === 'error' && p.done)?.event?.error?.code).toBe('ERR_LABEL_FLOW_BLOCKED');
   });
 
@@ -140,9 +139,9 @@ describe('run-scoped labels at the model boundary', () => {
     const { bridgeChat } = await import('../../llm/chat');
     const reply = toolReply();
     reply.choices[0].message.tool_calls[0].function.name = 'site_accounts_google_com_dummy_read_dummy';
-    vi.mocked(bridgeChat).mockResolvedValueOnce(NEEDS_TOOLS as never).mockResolvedValueOnce(reply as never).mockResolvedValue({ content: 'unused' } as never);
+    vi.mocked(bridgeChat).mockResolvedValueOnce(reply as never).mockResolvedValue({ content: 'unused' } as never);
     await start(port, 'site');
-    expect(bridgeChat).toHaveBeenCalledTimes(2);
+    expect(bridgeChat).toHaveBeenCalledTimes(1);
     expect(port.posted.find(p => p.id === 'site' && p.done)?.event?.error?.code).toBe('ERR_LABEL_FLOW_BLOCKED');
   });
 
@@ -154,7 +153,7 @@ describe('run-scoped labels at the model boundary', () => {
     const { bridgeChat } = await import('../../llm/chat');
     const reply = toolReply();
     reply.choices[0].message.tool_calls.push({ id: 'outgoing', function: { name: 'dummy_send_dummy', arguments: '{}' } });
-    vi.mocked(bridgeChat).mockResolvedValueOnce(NEEDS_TOOLS as never).mockResolvedValueOnce(reply as never).mockResolvedValue({ content: 'unused' } as never);
+    vi.mocked(bridgeChat).mockResolvedValueOnce(reply as never).mockResolvedValue({ content: 'unused' } as never);
     const port = connect();
     await offerTool(port);
     await start(port, 'installed');
@@ -162,7 +161,7 @@ describe('run-scoped labels at the model boundary', () => {
     expect(host.callTool).not.toHaveBeenCalled();
     const { Audit } = await import('../../policy/audit');
     expect(Audit.query({ origin: ORIGIN, action: 'tool.call' }).some(r => r.errorCode === 'ERR_LABEL_FLOW_BLOCKED')).toBe(true);
-    expect(bridgeChat).toHaveBeenCalledTimes(2);
+    expect(bridgeChat).toHaveBeenCalledTimes(1);
   });
 
   it('does not label a stale page tool when no page content was received', async () => {
@@ -186,13 +185,13 @@ describe('run-scoped labels at the model boundary', () => {
 
   it('starts a fresh flow for a later run on the same tab and origin', async () => {
     const { bridgeChat } = await import('../../llm/chat');
-    vi.mocked(bridgeChat).mockResolvedValueOnce(NEEDS_TOOLS as never).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'clean run' } as never);
+    vi.mocked(bridgeChat).mockResolvedValueOnce(toolReply() as never).mockResolvedValue({ content: 'clean run' } as never);
     const port = connect();
     await offerTool(port);
     await start(port, 'first');
-    expect(bridgeChat).toHaveBeenCalledTimes(2);
+    expect(bridgeChat).toHaveBeenCalledTimes(1);
     await start(port, 'second');
-    expect(bridgeChat).toHaveBeenCalledTimes(4);
+    expect(bridgeChat).toHaveBeenCalledTimes(2);
     expect(port.posted.find(p => p.id === 'second' && p.done)?.event).toEqual({ type: 'done' });
   });
 });
