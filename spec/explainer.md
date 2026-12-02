@@ -583,7 +583,7 @@ agent.capabilities(): {
     browserInteraction: boolean; browserControl: boolean; multiAgent: boolean;
   };
   surfaces: {
-    ai: boolean; run: boolean;
+    languageModel: boolean; run: boolean;
     browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
     mcp: boolean; chat: boolean; sessions: boolean; agents: boolean; modelContext: boolean;
   };
@@ -602,12 +602,6 @@ interface AgentCapabilitiesReport {
     toolCalling: boolean;    // Tool calling supported
     providers: string[];     // Available provider IDs
     bestRuntime: 'firefox' | 'chrome' | 'harbor' | null;
-  };
-  
-  tools: {
-    available: boolean;      // MCP tools available
-    count: number;           // Number of available tools
-    servers: string[];       // Connected MCP server IDs
   };
   
   browser: {
@@ -636,8 +630,6 @@ interface AgentCapabilitiesReport {
     web: { fetch: PermissionGrant };
   };
   
-  allowedTools: string[];    // Tools this origin can call
-  
   features: {
     browserInteraction: boolean;  // Feature flag status
     screenshots: boolean;
@@ -662,11 +654,6 @@ if (caps.llm.available) {
 if (caps.permissions.llm.prompt === 'granted-always') {
   // Already have permission, can create session directly
   const session = await LanguageModel.create();
-}
-
-// Check if tools are available
-if (caps.tools.available && caps.tools.count > 0) {
-  console.log(`${caps.tools.count} tools from ${caps.tools.servers.length} servers`);
 }
 
 // Check browser interaction features
@@ -2053,7 +2040,6 @@ No. Earlier drafts of this API let a page name a `provider` and `model` on `wind
 ```javascript
 const caps = await window.agent.capabilities();
 console.log(caps.llm.available);      // true
-console.log(caps.tools.count);        // 12
 console.log(caps.browser.interact);   // true (if feature flag enabled)
 console.log(caps.permissions.llm.prompt); // 'granted-always'
 ```
