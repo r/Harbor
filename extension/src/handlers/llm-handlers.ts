@@ -14,7 +14,7 @@ import {
   CHROME_BUILTIN_MODEL_NAME,
 } from '../llm/chrome-builtin';
 import { isChromeDefaultModel, setChromeDefaultModel } from '../llm/chrome-default-model';
-import { getSitesBackend } from '../llm/sites-backend';
+import { getSitesBackend, notifySitesBackendMayHaveChanged } from '../llm/sites-backend';
 
 function isChromeBuiltinModelId(model: unknown): boolean {
   return typeof model === 'string' && model.toLowerCase().startsWith('chrome-ai:');
@@ -122,7 +122,10 @@ export function registerLlmHandlers(): void {
       return true;
     }
     bridgeRequest<{ ok: boolean; default_model: string }>('llm.set_default_model', { model })
-      .then((result) => sendResponse({ ok: result.ok, default_model: result.default_model }))
+      .then((result) => {
+        notifySitesBackendMayHaveChanged();
+        sendResponse({ ok: result.ok, default_model: result.default_model });
+      })
       .catch((error) => sendResponse(errorResponse(error)));
     return true;
   });
@@ -186,7 +189,10 @@ export function registerLlmHandlers(): void {
       return true;
     }
     bridgeRequest<{ ok: boolean; name: string; model_id: string }>('llm.add_configured_model', { model_id, name })
-      .then((result) => sendResponse({ ok: result.ok, name: result.name, model_id: result.model_id }))
+      .then((result) => {
+        notifySitesBackendMayHaveChanged();
+        sendResponse({ ok: result.ok, name: result.name, model_id: result.model_id });
+      })
       .catch((error) => sendResponse(errorResponse(error)));
     return true;
   });
@@ -199,7 +205,10 @@ export function registerLlmHandlers(): void {
       return true;
     }
     bridgeRequest<{ ok: boolean }>('llm.remove_configured_model', { name })
-      .then((result) => sendResponse({ ok: result.ok }))
+      .then((result) => {
+        notifySitesBackendMayHaveChanged();
+        sendResponse({ ok: result.ok });
+      })
       .catch((error) => sendResponse(errorResponse(error)));
     return true;
   });
@@ -224,6 +233,7 @@ export function registerLlmHandlers(): void {
       await setChromeDefaultModel(false);
       try {
         const result = await bridgeRequest<{ ok: boolean; default: string }>('llm.set_configured_model_default', { name });
+        notifySitesBackendMayHaveChanged();
         sendResponse({ ok: result.ok, default: result.default });
       } catch (error) {
         sendResponse(errorResponse(error));

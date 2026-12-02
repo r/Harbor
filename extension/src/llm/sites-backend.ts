@@ -48,3 +48,33 @@ export async function getSitesBackend(): Promise<SitesBackend> {
   if (await bridgeHasDefaultModel()) return 'harbor';
   return 'none';
 }
+
+// =============================================================================
+// Change notification
+// =============================================================================
+
+type SitesBackendChangeListener = () => void;
+const changeListeners: SitesBackendChangeListener[] = [];
+
+/**
+ * Subscribe to changes that storage can't announce on its own: the bridge's
+ * default model lives in the bridge, so the handlers that change it call
+ * `notifySitesBackendMayHaveChanged()` instead. Returns an unsubscribe.
+ */
+export function onSitesBackendMayHaveChanged(listener: SitesBackendChangeListener): () => void {
+  changeListeners.push(listener);
+  return () => {
+    const idx = changeListeners.indexOf(listener);
+    if (idx >= 0) changeListeners.splice(idx, 1);
+  };
+}
+
+export function notifySitesBackendMayHaveChanged(): void {
+  for (const listener of [...changeListeners]) {
+    try {
+      listener();
+    } catch (err) {
+      console.error('[Harbor] Sites-backend change listener failed:', err);
+    }
+  }
+}
