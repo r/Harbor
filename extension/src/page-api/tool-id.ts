@@ -49,7 +49,7 @@ export function uniqueToolName(base: string, taken: Set<string>, rule: ToolNameR
   let name = safe;
   for (let n = 2; taken.has(name); n++) {
     const suffix = `_${n}`;
-    name = `${safe.slice(0, rule.maxLength - suffix.length)}${suffix}`;
+    name = `${safe.slice(0, Math.max(0, rule.maxLength - suffix.length))}${suffix}`;
   }
   taken.add(name);
   return name;

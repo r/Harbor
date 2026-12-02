@@ -5,6 +5,7 @@
  */
 
 import { browserAPI } from '../browser-compat';
+import { parseToolId } from '../page-api/tool-id';
 import { resolveConsentAgentName } from './agent-consent';
 import { currentBackendTag, effectiveGrantForBackend, isBackendScopedScope, withBackendAllow, withUniversalDeny, type BackendTag } from './backend-grant';
 import { onceGrantLive, withEarlierTabs } from './once-grants';
@@ -901,7 +902,13 @@ export async function requestPermissions(
   tabId?: number,
   signal?: AbortSignal,
 ): Promise<PermissionGrantResult> {
-  const { scopes, reason, tools } = options;
+  const { scopes, reason } = options;
+  // Only `serverId/toolName` can ever be granted, so anything else the page
+  // named is dropped before the prompt shows or stores it.
+  const namedTools = Array.isArray(options.tools)
+    ? options.tools.filter((t): t is string => typeof t === 'string' && parseToolId(t) !== null)
+    : [];
+  const tools = namedTools.length > 0 ? [...new Set(namedTools)] : undefined;
 
   // agents:crossOrigin is granted per target site, so a request for it has
   // to say which sites. The other scopes are checked as before.
