@@ -1200,6 +1200,7 @@
               <option value="">Harbor (built-in model)</option>
             </select>
             <button class="btn btn-secondary btn-sm" id="agent-check-btn" style="margin-top: var(--space-2);" disabled>Check</button>
+            <div class="form-hint" id="sites-backend-hint" hidden></div>
           </div>
 
           <div class="section-label">Configured agents</div>
@@ -1267,7 +1268,7 @@
 
       <div id="builtin-model-group">
         <h2 class="settings-group-title">Harbor's built-in model</h2>
-        <p class="settings-group-hint">Sites use these when they run on Harbor's built-in model instead of your own agent.</p>
+        <p class="settings-group-hint" id="builtin-model-group-hint">Sites use these when they run on Harbor's built-in model instead of your own agent.</p>
       <div class="panel" id="llm-panel">
         <div class="panel-header" id="llm-panel-header">
           <div class="panel-header-left">
