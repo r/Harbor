@@ -8,7 +8,6 @@ async function installApi(page: Page, failure = '') {
   await page.addInitScript(({ failure }) => {
     const calls: Array<{ type: string; payload?: any }> = [];
     let grantedTools: string[] = [];
-    let invoke: any;
     const source = '<html><title>Test source</title><article>' + 'Source evidence about Firefox. '.repeat(30) + '</article></html>';
     const text = 'First model paragraph with evidence. Second model paragraph with a citation [1].';
     Object.assign(window, {
@@ -45,7 +44,6 @@ async function installApi(page: Page, failure = '') {
             toolAccess: true,
             browserInteraction: true,
             browserControl: true,
-            multiAgent: true,
           },
         }),
         requestPermissions: async (options: any) => {
@@ -81,15 +79,6 @@ async function installApi(page: Page, failure = '') {
             if (url.includes('google.com/search')) return { ok: false, status: 429, body: '' };
             if (url.includes('/w/api.php')) return { ok: true, status: 200, body: JSON.stringify({ query: { search: [{ title: 'Firefox' }] } }) };
             return { ok: true, status: 200, body: source };
-          },
-        },
-        agents: {
-          register: async (options: any) => ({ id: options.name }),
-          unregister: async (id: string) => { calls.push({ type: 'unregister', payload: id }); },
-          onInvoke: (handler: any) => { invoke = handler; return () => {}; },
-          invoke: async (_id: string, request: any) => {
-            try { return { success: true, result: await invoke({ ...request, from: 'Orchestrator' }) }; }
-            catch (error) { return { success: false, error: { message: (error as Error).message } }; }
           },
         },
       },
@@ -132,27 +121,22 @@ test('the wizard completes without a nonexistent browser wait API', async ({ pag
   await expect(page.locator('#confirm-note')).toContainText('Confirmed!');
 });
 
-for (const route of ['/web-agent-control/research-agent/', '/multi-web-agent/research-writer/']) {
-  for (const failure of ['', 'model']) {
-    test(`${route} ${failure ? 'reports model failure without a fake article' : 'accumulates real streamed text and closes its session'}`, async ({ page, demoServer }) => {
-      await installApi(page, failure);
-      await page.goto(demoServer.url + route);
-      const pipeline = route.includes('research-writer');
-      await page.locator(pipeline ? '#topic-input' : '#search-input').fill('Firefox');
-      await page.locator(pipeline ? '#start-btn' : '#search-btn').click();
-      if (failure) {
-        await expect(page.locator('body')).toContainText('Model unavailable');
-        await expect(page.locator(pipeline ? '#output-section' : '#results')).not.toBeVisible();
-      } else {
-        const summary = await page.evaluate(() => (window as any).__expectedSummary);
-        await expect(page.locator(pipeline ? '#output-body' : 'body')).toContainText(summary);
-      }
-      await expect.poll(() => page.evaluate(() => (window as any).__demoCalls.filter((c: any) => c.type === 'destroy').length)).toBe(1);
-      if (pipeline) {
-        await expect.poll(() => page.evaluate(() => (window as any).__demoCalls.filter((c: any) => c.type === 'unregister').length)).toBe(4);
-      }
-    });
-  }
+const route = '/web-agent-control/research-agent/';
+for (const failure of ['', 'model']) {
+  test(`${route} ${failure ? 'reports model failure without a fake article' : 'accumulates real streamed text and closes its session'}`, async ({ page, demoServer }) => {
+    await installApi(page, failure);
+    await page.goto(demoServer.url + route);
+    await page.locator('#search-input').fill('Firefox');
+    await page.locator('#search-btn').click();
+    if (failure) {
+      await expect(page.locator('body')).toContainText('Model unavailable');
+      await expect(page.locator('#results')).not.toBeVisible();
+    } else {
+      const summary = await page.evaluate(() => (window as any).__expectedSummary);
+      await expect(page.locator('body')).toContainText(summary);
+    }
+    await expect.poll(() => page.evaluate(() => (window as any).__demoCalls.filter((c: any) => c.type === 'destroy').length)).toBe(1);
+  });
 }
 
 for (const mode of ['empty', 'timeout']) {
@@ -186,14 +170,3 @@ for (const mode of ['empty', 'timeout']) {
     expect(result.fourthSource).toBe(false);
   });
 }
-
-test('pipeline treats model and topic markup as text', async ({ page, demoServer }) => {
-  await installApi(page, 'html');
-  await page.goto(demoServer.url + '/multi-web-agent/research-writer/');
-  await page.locator('#topic-input').fill('<img src=x onerror="window.__injected=1">');
-  await page.locator('#start-btn').click();
-  await expect(page.locator('#output-body')).toBeVisible();
-  await expect(page.locator('#output-body img')).toHaveCount(0);
-  expect(await page.evaluate(() => (window as any).__injected)).toBeUndefined();
-  await expect(page.locator('#output-body')).toContainText('<img src=x');
-});

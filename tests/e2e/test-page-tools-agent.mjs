@@ -173,7 +173,7 @@ try {
   // evaluateJSAsync hands back a grip for a returned promise, not its
   // resolved value (see docs/agent-workflow.md's "Known pitfalls"), so
   // getTools()'s result is stored on window and polled with a plain
-  // synchronous read, as test-agent-invoke-lifecycle.mjs does.
+  // synchronous read, as test-webmcp-page-tools.mjs does.
   async function currentToolNames() {
     await value('window.__e2eToolNames = null; (async () => { window.__e2eToolNames = (await document.modelContext?.getTools())?.map(t => t.name).sort() ?? null; })(); true');
     for (let i = 0; i < 20; i++) {

@@ -394,8 +394,7 @@ ${truncatedHtml}`;
 
     // Search Wikipedia's public search API, which works without cookies.
     // Used when a cookie-less Google fetch is blocked or yields no
-    // organic links (the same "fall back to Wikipedia" idea as the
-    // multi-web-agent/research-writer demo).
+    // organic links.
     async function searchWikipedia(agent, query) {
       const wikiSearchUrl = 'https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch=' + encodeURIComponent(query);
       const wikiResponse = await agent.browser.fetch(wikiSearchUrl);

@@ -22,7 +22,6 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 | **Basic Actions** | Practice click, fill, and select | `/demo/web-agent-control/basic-actions/` |
 | **Multi-step Form** | Form validation and step navigation | `/demo/web-agent-control/multi-step-form/` |
 | **Research Agent** | Multi-tab search and synthesis | `/demo/web-agent-control/research-agent/` |
-| **Research Pipeline** | Multi-agent collaboration demo | `/demo/multi-web-agent/research-writer/` |
 
 ## Quick Start
 
@@ -67,9 +66,9 @@ npx playwright test specs/demos/demo-layout.spec.ts specs/demos/demo-behavior.sp
 npm run test:browser
 ```
 
-The layout suite checks all 13 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
+The layout suite checks all 12 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
 
-For real interactions, use a temporary Firefox profile and enable **Browser Interaction** for Basic Actions and Multi-step Form, **Browser Control** for Research Agent, and **Browser Control** plus **Multi-Agent** for Research Pipeline. Reload after changing flags. Getting Started and Time Agent ask for the specific built-in time tool as well as its scope; listing a tool does not grant permission to call it. The wizard waits for its own DOM transitions locally—there is no `agent.browser.activeTab.waitForSelector()` API.
+For real interactions, use a temporary Firefox profile and enable **Browser Interaction** for Basic Actions and Multi-step Form, and **Browser Control** for Research Agent. Reload after changing flags. Getting Started and Time Agent ask for the specific built-in time tool as well as its scope; listing a tool does not grant permission to call it. The wizard waits for its own DOM transitions locally—there is no `agent.browser.activeTab.waitForSelector()` API.
 
 ## Bring Your Own Chatbot Demo
 
