@@ -32,6 +32,7 @@
     "test:tale": "node test-tale-fyi.mjs",
     "test:tale:keep-open": "node test-tale-fyi.mjs --keep-open",
     "test:wasm": "node test-wasm-server.mjs",
+    "test:site-tools-mcp-client": "node test-site-tools-mcp-client.mjs",
     "test:language-model": "node test-language-model.mjs",
     "test:language-model:keep-open": "node test-language-model.mjs --keep-open",
     "test:all": "npm run test:bridge && npm run test:harbor && npm run test:wasm && npm run test:mcp && npm run test:browser",
@@ -40,6 +41,8 @@
     "test:wpt-webmcp:keep-open": "node wpt-webmcp/run.mjs --keep-open"
   },
   "devDependencies": {
+    "@agentclientprotocol/sdk": "2.8.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/test": "1.65.1",
     "@types/node": "^20.11.0",
     "get-port": "^7.1.0",
