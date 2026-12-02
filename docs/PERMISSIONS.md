@@ -398,7 +398,7 @@ For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied ori
 
 The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Calling or messaging another agent on this device (`agent.invoke`, `agent.message`) doesn't count as one: the call itself changes nothing, and the other agent's own actions are checked separately. So once a site holds `agents:invoke` or `agents:message`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again. If that tab also chooses Allow once, both tabs keep their grants, each running out ten minutes after its own answer (`policy/once-grants.ts`).
 
-A site's tool allowlist is deny-by-default: a site with no allowlist may call no tools.
+A site's tool allowlist is deny-by-default: a site with no allowlist may call no tools. It names each tool as `serverId/toolName`, the form a site passes in `requestPermissions({ tools })`; a bare tool name grants nothing, and `requestPermissions` drops it before asking. Harbor checks the allowlist when `agent.run` picks the tools to offer, and again for each call.
 
 If you're building a page, open Harbor's sidebar's **Activity** section to see every decision for your origin and the reason for it.
 

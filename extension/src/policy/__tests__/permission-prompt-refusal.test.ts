@@ -41,10 +41,10 @@ describe('agent.requestPermissions() prompt', () => {
   });
 
   it('asks again with "Not now" for extra tools, whose refusal it does not store', async () => {
-    await permissions.grantPermissions(SITE, ['mcp:tools.call'], 'granted-always', 3, ['search']);
+    await permissions.grantPermissions(SITE, ['mcp:tools.call'], 'granted-always', 3, ['web/search']);
 
     const create = vi.spyOn(chrome.windows, 'create');
-    const pending = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['search', 'delete'] }, 3);
+    const pending = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['web/search', 'files/delete'] }, 3);
     await vi.waitFor(() => expect(create).toHaveBeenCalled());
 
     expect(promptUrl(create).searchParams.has('deny')).toBe(false);
@@ -315,17 +315,17 @@ describe('an answer to a shared prompt', () => {
     vi.spyOn(chrome.windows, 'get').mockResolvedValue({ id: 1, tabs: [{ id: 9 }] } as never);
     vi.spyOn(chrome.tabs, 'update').mockResolvedValue(undefined as never);
 
-    const a = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['search'] }, 3);
+    const a = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['web/search'] }, 3);
     await vi.waitFor(() => expect(create).toHaveBeenCalled());
     const bGivesUp = new AbortController();
-    const b = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['delete'] }, 4, bGivesUp.signal);
+    const b = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['files/delete'] }, 4, bGivesUp.signal);
     await new Promise((r) => setTimeout(r, 0));
     bGivesUp.abort();
     await b;
 
     // The click lands before the prompt reloads, so the page still lists B's tool.
-    permissions.handlePermissionPromptResponse({ granted: true, grantType: 'granted-always', allowedTools: ['search', 'delete'] });
+    permissions.handlePermissionPromptResponse({ granted: true, grantType: 'granted-always', allowedTools: ['web/search', 'files/delete'] });
     await a;
-    expect((await permissions.getPermissionStatus(SITE, 3)).allowedTools).toEqual(['search']);
+    expect((await permissions.getPermissionStatus(SITE, 3)).allowedTools).toEqual(['web/search']);
   });
 });

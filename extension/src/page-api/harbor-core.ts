@@ -40,6 +40,7 @@ import type { RequestContext } from '../agents/handlers/router-types';
 import { backendTagForSetting, isGrantedForBackend } from '../policy/backend-grant';
 import { SessionRegistry } from '../sessions';
 import { LabelFlow } from '../policy/label-flow';
+import { MCP_TOOL_NAME, uniqueToolName } from './tool-id';
 export type { LabelFlow } from '../policy/label-flow';
 
 /** Internal ownership of one run's or session's information flow. */
@@ -592,7 +593,7 @@ export async function openPageToolEndpointForAcp(
   pageToolEndpoints.set(endpointId, { origin, tabId, generation: listing?.generation ?? -1, maxCalls: options.maxCalls, calls: 0, labelFlow: options.labelFlow });
   // One MCP server for everything the site offers, named by its host: the
   // page's own tools under their names, its registered servers' tools as
-  // `<server>__<tool>` (see siteToolEndpointName).
+  // `<server>__<tool>` (see siteToolEndpointBase).
   return { serverId: pageToolServerId(origin), name: hostOf(origin), url, transport: 'streamable-http', endpointId };
 }
 
@@ -778,10 +779,10 @@ function hostOf(origin: string): string {
   }
 }
 
-/** `site:<host>:<name>` + tool → `<name>__<tool>`, within MCP's tool-name alphabet. */
-function siteToolEndpointName(serverId: string, tool: string): string {
+/** `site:<host>:<name>` + tool → `<name>__<tool>`, before `uniqueToolName` makes it valid MCP. */
+function siteToolEndpointBase(serverId: string, tool: string): string {
   const serverName = serverId.slice(serverId.lastIndexOf(':') + 1) || 'site';
-  return `${serverName}__${tool}`.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 128);
+  return `${serverName}__${tool}`;
 }
 
 
@@ -845,10 +846,7 @@ async function endpointToolListing(endpoint: PageToolEndpoint) {
   const siteNames = new Map<string, { serverId: string; tool: string }>();
   const siteEntries = [];
   for (const t of await siteToolsForAgent(endpoint.origin, endpoint.tabId)) {
-    const base = siteToolEndpointName(t.serverId, t.name);
-    let name = base;
-    for (let n = 2; taken.has(name); n++) name = `${base.slice(0, 120)}_${n}`;
-    taken.add(name);
+    const name = uniqueToolName(siteToolEndpointBase(t.serverId, t.name), taken, MCP_TOOL_NAME);
     siteNames.set(name, { serverId: t.serverId, tool: t.name });
     siteEntries.push({
       name,

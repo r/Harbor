@@ -14,6 +14,7 @@ import { renderMarkdown } from './chat-markdown';
 import { browserAPI } from './browser-compat';
 import { connectPageChatPort } from './page-chat-port';
 import { icon, iconElement } from './icons';
+import { toolDisplayName } from './page-api/tool-id';
 
 // Harbor's lighthouse mark (assets/icon.svg). The overlay lives in the host
 // page's DOM, so the badge draws it as a background image: page CSS such as
@@ -280,7 +281,7 @@ ${pageContext}
           const toolsInfo = document.createElement('div');
           toolsInfo.className = 'hpc-tools-used';
           const small = document.createElement('small');
-          small.append(iconElement('wrench', { size: 12 }), ` Used: ${response.toolsUsed.map(t => t.name.split('/').pop()).join(', ')}`);
+          small.append(iconElement('wrench', { size: 12 }), ` Used: ${response.toolsUsed.map(t => toolDisplayName(t.name)).join(', ')}`);
           toolsInfo.appendChild(small);
           messageEl.appendChild(toolsInfo);
         }

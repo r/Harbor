@@ -111,19 +111,32 @@ describe('lookupOriginGrant', () => {
   });
 
   describe('tool.call gating', () => {
-    it('requires the tool to be in the allowlist', async () => {
+    it('requires the tool to be in the allowlist, as serverId/name', async () => {
       seedGrant('https://example.com', 'mcp:tools.call', 'granted-always', {
-        allowedTools: ['github.list_repos'],
+        allowedTools: ['github/list_repos', 'fs/dir/list'],
       });
       const allowed = await lookupOriginGrant('https://example.com', 'tool.call', {
-        tool: 'github.list_repos',
+        server: 'github', tool: 'list_repos',
       });
       expect(allowed?.effect).toBe('allow');
 
+      const nested = await lookupOriginGrant('https://example.com', 'tool.call', {
+        server: 'fs', tool: 'dir/list',
+      });
+      expect(nested?.effect).toBe('allow');
+
       const blocked = await lookupOriginGrant('https://example.com', 'tool.call', {
-        tool: 'github.create_pr',
+        server: 'github', tool: 'create_pr',
       });
       expect(blocked).toBeNull();
+    });
+
+    it("grants nothing for a bare tool name, in the allowlist or the call", async () => {
+      seedGrant('https://example.com', 'mcp:tools.call', 'granted-always', {
+        allowedTools: ['time', 'clock/time'],
+      });
+      expect(await lookupOriginGrant('https://example.com', 'tool.call', { server: 'other', tool: 'time' })).toBeNull();
+      expect(await lookupOriginGrant('https://example.com', 'tool.call', { tool: 'time' })).toBeNull();
     });
 
     it('surfaces an explicit deny on mcp:tools.call regardless of allowlist', async () => {
@@ -131,14 +144,14 @@ describe('lookupOriginGrant', () => {
         allowedTools: [],
       });
       const result = await lookupOriginGrant('https://example.com', 'tool.call', {
-        tool: 'github.list_repos',
+        server: 'github', tool: 'list_repos',
       });
       expect(result?.effect).toBe('deny');
     });
 
     it('returns no opinion when no resource.tool is specified', async () => {
       seedGrant('https://example.com', 'mcp:tools.call', 'granted-always', {
-        allowedTools: ['github.list_repos'],
+        allowedTools: ['github/list_repos'],
       });
       const result = await lookupOriginGrant('https://example.com', 'tool.call');
       // The legacy semantics requires a tool name; absent one we give no

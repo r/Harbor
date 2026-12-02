@@ -20,6 +20,7 @@ import { createLabelFlow, harborRequest, callPageToolForAgent, callSiteToolForAg
 import { hasPermission } from './handlers';
 import { toolResultText } from './tool-messages';
 import { policyRefusalCode } from './policy-refusal';
+import { MODEL_TOOL_NAME, toolId, uniqueToolName } from './tool-id';
 import { ErrorCodes, type StreamToken } from './types';
 
 /** A tool the run may offer the model, already filtered to the site's `allowedTools`. */
@@ -112,10 +113,12 @@ export const builtinAgentBackend: AgentBackend = {
     const { origin, tabId, task, systemPrompt, maxToolCalls, tools } = req;
     const labelFlow = createLabelFlow();
 
-    // Build tool definitions for the LLM
+    // Build tool definitions for the LLM. Each gets a distinct model-safe
+    // name, and calls are looked up by that name, never by the tool's own.
+    const taken = new Set<string>();
     const llmTools = tools.map(t => ({
-      name: `${t.serverId}_${t.name}`.replace(/[^a-zA-Z0-9_]/g, '_'),
-      description: t.description || `Tool: ${t.serverId}/${t.name}`,
+      name: uniqueToolName(`${t.serverId}_${t.name}`, taken, MODEL_TOOL_NAME),
+      description: t.description || `Tool: ${toolId(t.serverId, t.name)}`,
       input_schema: t.inputSchema || { type: 'object', properties: {} },
       _serverId: t.serverId,
       _toolName: t.name,
@@ -128,7 +131,7 @@ export const builtinAgentBackend: AgentBackend = {
       token: JSON.stringify({
         type: 'thinking',
         content: llmTools.length > 0
-          ? `Available tools: ${tools.map(t => `${t.serverId}/${t.name}`).join(', ')}`
+          ? `Available tools: ${tools.map(t => toolId(t.serverId, t.name)).join(', ')}`
           : 'No tools available (check mcp:tools.list permission)',
       }),
     });
@@ -143,6 +146,8 @@ export const builtinAgentBackend: AgentBackend = {
     }> = [];
     messages.push({ role: 'system', content: systemPrompt || DEFAULT_SYSTEM_PROMPT });
     messages.push({ role: 'user', content: task });
+
+    const llmToolsByName = new Map(llmTools.map(t => [t.name, t]));
 
     let toolCallCount = 0;
     // handleAgentRun checked model:prompt just before the first model call.
@@ -207,7 +212,7 @@ export const builtinAgentBackend: AgentBackend = {
         // installed tools still need mcp:tools.call.
         // A name the run didn't offer counts as an installed tool here, so it
         // still needs the grant (failing closed).
-        const callsMcpTools = toolCalls.some(tc => !isSitesOwnTool(llmTools.find(t => t.name === tc.function.name)?._serverId));
+        const callsMcpTools = toolCalls.some(tc => !isSitesOwnTool(llmToolsByName.get(tc.function.name)?._serverId));
         if (callsMcpTools && !await hasPermission(origin, 'mcp:tools.call', tabId)) {
           messages.push({ role: 'assistant', content: responseContent || 'I need to use tools but permission was denied.' });
           messages.push({ role: 'user', content: 'Tool calling is not permitted. Please provide an answer without using tools.' });
@@ -252,11 +257,21 @@ export const builtinAgentBackend: AgentBackend = {
             args = {};
           }
 
-          const toolInfo = llmTools.find(t => t.name === llmToolName);
+          const toolInfo = llmToolsByName.get(llmToolName);
+          if (!toolInfo) {
+            // Not a tool this run offered: nothing to call.
+            messages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: toolResultText({ error: `No tool named ${llmToolName} is available.` }),
+            });
+            toolCallCount++;
+            continue;
+          }
 
-          const serverId = toolInfo?._serverId || '';
-          const actualToolName = toolInfo?._toolName || llmToolName;
-          const displayName = `${serverId}/${actualToolName}`;
+          const serverId = toolInfo._serverId;
+          const actualToolName = toolInfo._toolName;
+          const displayName = toolId(serverId, actualToolName);
 
           emit({ type: 'token', token: JSON.stringify({ type: 'tool_call', tool: displayName, args }) });
 
@@ -268,7 +283,7 @@ export const builtinAgentBackend: AgentBackend = {
               toolResult = await callPageToolForAgent({
                 origin,
                 tabId,
-                generation: toolInfo?._generation ?? -1,
+                generation: toolInfo._generation ?? -1,
                 name: actualToolName,
                 input: args,
                 signal,
