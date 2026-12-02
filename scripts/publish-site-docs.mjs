@@ -34,7 +34,7 @@ const SITE_MOUNTS = [
 // replaces the target. Inline links and images, reference definitions, and
 // HTML href/src attributes.
 const LINK_PATTERNS = [
-  /(\]\(\s*)(<[^>]*>|[^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\s*\))/g,
+  /(\]\(\s*)(<[^>]*>|(?:[^()\s]|\([^()\s]*\))+)((?:\s+(?:"[^"]*"|'[^']*'))?\s*\))/g,
   /(^\s{0,3}\[[^\]]+\]:\s*)(<[^>]*>|\S+)()/g,
   /(\b(?:href|src)\s*=\s*["'])([^"']*)(["'])/gi,
 ];

@@ -132,6 +132,23 @@ test('encodes paths it writes, and decodes the ones it reads', () => {
   assert.equal(text, `[a](../my%20paper.pdf) [b](https://github.com/${REPO}/blob/main/docs/OTHER.md)`);
 });
 
+test('keeps balanced parentheses in a link target', () => {
+  const { repoRoot, siteDir } = fixture('[x](some(file).md "t") after');
+  put(repoRoot, 'docs/some(file).md');
+  const { text, errors } = rewriteDoc({ repoRoot, siteDir, docPath: 'docs/guide.md', repo: REPO });
+  assert.deepEqual(errors, []);
+  assert.equal(text, `[x](https://github.com/${REPO}/blob/main/docs/some(file).md "t") after`);
+});
+
+test('points a demo link at the site copy under demo/', () => {
+  const { repoRoot, siteDir } = fixture('[d](../demo/a/index.html)');
+  put(repoRoot, 'demo/a/index.html');
+  put(siteDir, 'demo/a/index.html');
+  const { text, errors } = rewriteDoc({ repoRoot, siteDir, docPath: 'docs/guide.md', repo: REPO });
+  assert.deepEqual(errors, []);
+  assert.equal(text, '[d](../demo/a/index.html)');
+});
+
 test('reports a link that climbs out of the repo', () => {
   const { errors } = rewrite('[up](../../outside.md)');
   assert.deepEqual(errors, ['docs/guide.md: ../../outside.md points outside the repo']);
@@ -152,6 +169,8 @@ test('publishSiteDocs writes the rewritten copy and fails on a broken link', () 
   );
 });
 
+// Approximates the deploy's staging (no rsync excludes, no demo/). The deploy
+// runs the script against the real staged site, so it is the final check.
 test("this repo's published docs have no link the site can't serve", () => {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
   const siteDir = mkdtempSync(join(tmpdir(), 'publish-docs-real-'));
