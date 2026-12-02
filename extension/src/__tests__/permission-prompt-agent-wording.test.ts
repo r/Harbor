@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe('permission-prompt.ts renders the agent-aware wording for model:prompt/model:tools', () => {
   it('attributes the reason to the site and describes the actual agent access separately', async () => {
-    const byId = makeFakeDom('?origin=https://tale.fyi&scopes=model:prompt&agent=goose&reason=Summarize+this+chapter');
+    const byId = makeFakeDom('?origin=https://tale.fyi&scopes=model:prompt&agent=goose&reason=Summarize+this+chapter&reasonFrom=site');
     await import('../permission-prompt');
 
     expect(byId.get('heading')!.textContent).toBe('Let tale.fyi send requests to goose?');
@@ -124,5 +124,37 @@ describe('permission-prompt.ts merges model:prompt and model:tools into one row 
 
     const scopesList = byId.get('scopes-list')!;
     expect(scopesList.children).toHaveLength(2);
+  });
+});
+
+describe('permission-prompt.ts labels its refusing button by whether Harbor remembers it', () => {
+  it('reads "Deny" when the URL says the refusal is remembered', async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=model:prompt&deny=remembered');
+    await import('../permission-prompt');
+
+    expect(byId.get('btn-deny')!.textContent).toBe('Deny');
+  });
+
+  it('reads "Not now" when the refusal only declines this request', async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=model:prompt');
+    await import('../permission-prompt');
+
+    expect(byId.get('btn-deny')!.textContent).toBe('Not now');
+  });
+});
+
+describe('permission-prompt.ts says who gave the reason', () => {
+  it("labels the site's own reason as stated by the site", async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=model:prompt&reason=Summarize&reasonFrom=site');
+    await import('../permission-prompt');
+
+    expect(byId.get('reason-label')!.textContent).toBe('Stated reason from example.test');
+  });
+
+  it("labels Harbor's description of the request as the request, not the site's statement", async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=chat:open&reason=Open+the+chat+surface+on+this+page');
+    await import('../permission-prompt');
+
+    expect(byId.get('reason-label')!.textContent).toBe('Request from example.test');
   });
 });

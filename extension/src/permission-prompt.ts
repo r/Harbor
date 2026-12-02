@@ -35,6 +35,9 @@ const params = new URLSearchParams(window.location.search);
 const origin = params.get('origin') || 'Unknown';
 const scopesParam = params.get('scopes') || '';
 const reason = params.get('reason') || '';
+// Present only when the reason is the site's own words (agent.requestPermissions()).
+// Otherwise it's Harbor's description of the request.
+const reasonFromSite = params.get('reasonFrom') === 'site';
 const toolsParam = params.get('tools') || '';
 const agentOriginsParam = params.get('agentOrigins') || '';
 const sessionName = params.get('sessionName') || '';
@@ -53,6 +56,10 @@ const agentName = params.get('agent') || null;
 // backend this prompt actually named, not whatever is selected by the
 // time they answer (item 3, docs/ACP_BACKEND_DESIGN.md).
 const backendTag = params.get('backendTag') || undefined;
+// Set when Harbor stores a refusal of this prompt (agent.requestPermissions()).
+// A prompt the policy engine raised on its own only declines this request,
+// so its refusing button says "Not now" rather than a lasting "Deny".
+const denyRemembered = params.get('deny') === 'remembered';
 
 const scopes = scopesParam.split(',').filter(Boolean) as PermissionScope[];
 const tools = toolsParam.split(',').filter(Boolean);
@@ -116,7 +123,7 @@ if (reason) {
   const reasonLabel = document.getElementById('reason-label');
   if (reasonContainer && reasonEl && reasonLabel) {
     reasonContainer.hidden = false;
-    reasonLabel.textContent = `Stated reason from ${site}`;
+    reasonLabel.textContent = reasonFromSite ? `Stated reason from ${site}` : `Request from ${site}`;
     reasonEl.textContent = reason;
   }
 }
@@ -206,6 +213,7 @@ if (agentOrigins.length > 0) {
 
 // Handle deny button
 const btnDeny = document.getElementById('btn-deny');
+if (btnDeny) btnDeny.textContent = denyRemembered ? 'Deny' : 'Not now';
 btnDeny?.addEventListener('click', () => {
   sendResponse({ granted: false, explicitDeny: true, backendTag });
 });

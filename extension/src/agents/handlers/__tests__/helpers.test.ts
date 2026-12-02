@@ -128,6 +128,54 @@ describe('requireAction', () => {
     handlePermissionPromptResponse({ granted: true, grantType: 'granted-once' });
     await resultPromise;
   });
+
+  // The engine's own reason is its trace ("default for effect=..."), not
+  // something to show a person as the reason for the request.
+  it("doesn't show the engine's trace as the prompt's reason", async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockResolvedValue({ id: 1 } as never);
+    const { sender: s } = sender();
+    const resultPromise = requireAction(ctx(), s, 'model.prompt.agent');
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+
+    const url = new URL((create.mock.calls[0][0] as { url: string }).url);
+    expect(url.searchParams.has('reason')).toBe(false);
+
+    const { handlePermissionPromptResponse } = await import('../../../policy/permissions');
+    handlePermissionPromptResponse({ granted: false });
+    await resultPromise;
+  });
+
+  it("shows the call's own description, not attributed to the site", async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockResolvedValue({ id: 1 } as never);
+    const { sender: s } = sender();
+    const resultPromise = requireAction(ctx(), s, 'model.prompt.agent', { reason: 'Send a message from this page\'s chat to your agent' });
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+
+    const url = new URL((create.mock.calls[0][0] as { url: string }).url);
+    expect(url.searchParams.get('reason')).toBe("Send a message from this page's chat to your agent");
+    expect(url.searchParams.has('reasonFrom')).toBe(false);
+
+    const { handlePermissionPromptResponse } = await import('../../../policy/permissions');
+    handlePermissionPromptResponse({ granted: false });
+    await resultPromise;
+  });
+
+  // A prompt the engine raises on its own stores a grant but never a
+  // refusal, so its refusing button reads "Not now", not "Deny".
+  it('asks without a remembered deny, and stores nothing when refused', async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockResolvedValue({ id: 1 } as never);
+    const { sender: s } = sender();
+    const resultPromise = requireAction(ctx({ tabId: 3 }), s, 'model.prompt.agent');
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+
+    const url = new URL((create.mock.calls[0][0] as { url: string }).url);
+    expect(url.searchParams.has('deny')).toBe(false);
+
+    const { handlePermissionPromptResponse, getPermissionStatus } = await import('../../../policy/permissions');
+    handlePermissionPromptResponse({ granted: false, explicitDeny: true });
+    await resultPromise;
+    expect((await getPermissionStatus('https://example.com', 3)).scopes['model:prompt']).toBe('not-granted');
+  });
 });
 
 describe('requireAction when the caller has stopped waiting', () => {
