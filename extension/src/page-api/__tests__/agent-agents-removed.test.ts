@@ -257,6 +257,21 @@ describe('agents:* permission scopes', () => {
     expect(result.missingScopes).toEqual([unknown]);
     expect(result.deniedScopes).toEqual([]);
   });
+
+  it('requesting it through the real request path fails the same way as the earlier removed model:list', async () => {
+    // Through the page port, the way a page actually asks: agent.requestPermissions
+    // forwards to harbor-core's 'permissions.request', which routes to
+    // extension-api.ts's handler — the same real dispatch path
+    // docs/agent-workflow.md's harbor-core pitfall asks for, so this can't
+    // pass by only checking the grant store directly (checkPermissions
+    // above can't tell an unknown scope from one simply never granted).
+    const request = connectPort('https://site.example/page');
+    const reply = await request('agent.requestPermissions', { scopes: ['agents:invoke'] });
+
+    expect(reply.ok).toBe(false);
+    expect(reply.error?.code).toBe('ERR_HARBOR_NOT_FOUND');
+    expect(reply.error?.message).toBe('permissions.request requires a non-empty list of known scopes');
+  });
 });
 
 // =============================================================================

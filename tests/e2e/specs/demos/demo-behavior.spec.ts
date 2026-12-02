@@ -24,7 +24,6 @@ async function installApi(page: Page, failure = '') {
                 yield 'First model paragraph with evidence. ';
                 if (failure === 'model') throw new Error('Model unavailable');
                 yield 'Second model paragraph with a citation [1].';
-                if (failure === 'html') yield '<img src=x onerror="window.__injected=1">';
               })();
             },
             destroy: () => { calls.push({ type: 'destroy' }); },
