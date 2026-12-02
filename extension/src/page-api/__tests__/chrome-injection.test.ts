@@ -126,6 +126,16 @@ describe('syncChromeInjection', () => {
     expect(registration.js).toEqual(['page-api/native-lm-override.js', 'page-api/injected.js']);
   });
 
+  it('asks Chrome to keep the registration across browser restarts, on register and on update', async () => {
+    // Chrome's updateContentScripts resets an unspecified
+    // persistAcrossSessions to false (seen in Chrome 158), so after a
+    // restart pages would get no page API until the service worker woke.
+    await syncChromeInjection(false);
+    expect(scripting.registerContentScripts.mock.calls[0][0][0]).toMatchObject({ persistAcrossSessions: true });
+    await syncChromeInjection(true);
+    expect(scripting.updateContentScripts.mock.calls[0][0][0]).toMatchObject({ persistAcrossSessions: true });
+  });
+
   it('is a no-op when the existing registration already matches — idempotent, no error spam', async () => {
     scripting.__reset([{ id: CHROME_INJECTED_SCRIPT_ID, js: ['page-api/injected.js'] }]);
     await syncChromeInjection(false);

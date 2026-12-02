@@ -251,6 +251,9 @@ function renderSetupStatus(): void {
   setupStatusList.appendChild(bridgeRow);
 }
 
+/** Whether the model list was already loaded once with the bridge down (Chrome only). */
+let modelsLoadedWithoutBridge = false;
+
 async function checkBridgeStatus(): Promise<void> {
   try {
     const response = await browserAPI.runtime.sendMessage({ type: 'bridge_check_health' }) as BridgeStatus;
@@ -265,6 +268,14 @@ async function checkBridgeStatus(): Promise<void> {
 
     updateBridgeStatusUI(isReady, response.error);
     renderSetupStatus();
+
+    // Chrome's on-device model needs no bridge, so in Chrome the model list
+    // is loaded once even while the bridge is down. Firefox has no native
+    // LanguageModel and keeps waiting for the bridge, as before.
+    if (!isReady && !modelsLoadedWithoutBridge && hasNativeLanguageModel()) {
+      modelsLoadedWithoutBridge = true;
+      loadLlmProviders().catch(e => console.error('[Sidebar] Failed to load LLM providers:', e));
+    }
 
     // If bridge just became fully ready, refresh all data immediately
     if (isReady && !wasReady) {

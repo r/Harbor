@@ -69,6 +69,10 @@ export async function syncChromeInjection(override: boolean): Promise<void> {
     runAt: 'document_start' as const,
     world: 'MAIN' as const,
     allFrames: false,
+    // Explicit: Chrome's updateContentScripts resets an unspecified value
+    // to false, which would leave pages without the page API after a
+    // browser restart until the service worker next runs.
+    persistAcrossSessions: true,
   };
 
   let existing: Array<{ js?: string[] }> = [];
