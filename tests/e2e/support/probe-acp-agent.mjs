@@ -42,10 +42,10 @@ import {
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-export const REPORT_BEGIN = 'HBR188_PROBE_REPORT_BEGIN';
-export const REPORT_END = 'HBR188_PROBE_REPORT_END';
+export const REPORT_BEGIN = 'HARBOR_PROBE_REPORT_BEGIN';
+export const REPORT_END = 'HARBOR_PROBE_REPORT_END';
 
-const app = agent({ name: 'hbr-188-probe-agent' });
+const app = agent({ name: 'harbor-probe-agent' });
 
 /** Set by `session/new`, read by `session/prompt`. One session at a time, matching this process's one-session-per-run lifetime. */
 let lastMcpServers = [];
@@ -53,12 +53,12 @@ let lastMcpServers = [];
 app.onRequest(AGENT_METHODS.initialize, async () => ({
   protocolVersion: 1,
   agentCapabilities: { mcpCapabilities: { http: true } },
-  agentInfo: { name: 'hbr-188-probe-agent', version: '0.0.0' },
+  agentInfo: { name: 'harbor-probe-agent', version: '0.0.0' },
 }));
 
 app.onRequest(AGENT_METHODS.session_new, async (ctx) => {
   lastMcpServers = ctx.params.mcpServers ?? [];
-  return { sessionId: 'hbr-188-probe-session' };
+  return { sessionId: 'harbor-probe-session' };
 });
 
 app.onNotification(AGENT_METHODS.session_cancel, async () => {
@@ -68,7 +68,7 @@ app.onNotification(AGENT_METHODS.session_cancel, async () => {
 
 /** Connects a real MCP SDK client to `url` and lists its tools, or reports why that failed. */
 async function listToolsFrom(url) {
-  const client = new Client({ name: 'hbr-188-probe-mcp-client', version: '0.0.0' });
+  const client = new Client({ name: 'harbor-probe-mcp-client', version: '0.0.0' });
   const transport = new StreamableHTTPClientTransport(new URL(url));
   try {
     await client.connect(transport);

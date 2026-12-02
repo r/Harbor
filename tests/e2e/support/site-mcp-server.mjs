@@ -80,7 +80,7 @@ export const TOOLS = Object.freeze([
 
 function createMcpServer() {
   const server = new Server(
-    { name: 'hbr-188-site-mcp-server', version: '1.0.0' },
+    { name: 'harbor-e2e-site-mcp-server', version: '1.0.0' },
     { capabilities: { tools: {} } },
   );
 
