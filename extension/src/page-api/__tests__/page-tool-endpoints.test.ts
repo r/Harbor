@@ -257,6 +257,26 @@ describe("the site's own MCP server tools, through the same endpoint", () => {
     expect(over).toMatchObject({ isError: true });
   });
 
+  it("lists a site tool's title, outputSchema and annotations as MCP Tool fields, and a tool without them as before", async () => {
+    mocks.listSiteTools.mockReturnValue([
+      {
+        serverId: 'site:tale.example:tale', name: 'read_tale', title: 'Read the tale', description: 'Read',
+        inputSchema: { type: 'object' }, outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      { serverId: 'site:tale.example:tale', name: 'plain', description: 'Plain', inputSchema: { type: 'object' } },
+    ]);
+    const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB))!;
+    const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId }) as { tools: Array<Record<string, unknown>> };
+    const provenance = { 'harbor/provenance': { source: 'site-server', origin: ORIGIN, server: 'site:tale.example:tale' } };
+    expect(listed.tools).toEqual([
+      {
+        name: 'tale__read_tale', title: 'Read the tale', description: 'From tale.example: Read', inputSchema: { type: 'object' },
+        outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false }, _meta: provenance,
+      },
+      { name: 'tale__plain', description: 'From tale.example: Plain', inputSchema: { type: 'object' }, _meta: provenance },
+    ]);
+  });
+
   it('leaves out a server policy refuses', async () => {
     mocks.listSiteTools.mockReturnValue(SITE);
     const { Policy } = await import('../../policy/store');
@@ -266,6 +286,24 @@ describe("the site's own MCP server tools, through the same endpoint", () => {
     const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB))!;
     const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId }) as { tools: Array<{ name: string }> };
     expect(listed.tools.map((t) => t.name)).toEqual(['go_to', 'reading_position']);
+  });
+});
+
+describe("the endpoint's inputSchema, as MCP's Tool requires", () => {
+  it("gives a page tool whose inputSchema isn't object-typed the empty object schema, keeping the rest of the list", async () => {
+    registry.syncPageTools(
+      { tabId: TAB, origin: ORIGIN, connection: 1, port: { postMessage: (m) => { posted.push(m); } } },
+      { tools: [
+        { name: 'count', description: 'Count', inputSchema: { type: 'string' } },
+        { name: 'go_to', description: 'Scroll', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+      ] },
+    );
+    const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB))!;
+    const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId }) as { tools: Array<{ name: string; inputSchema: unknown }> };
+    expect(listed.tools.map((t) => [t.name, t.inputSchema])).toEqual([
+      ['count', { type: 'object' }],
+      ['go_to', { type: 'object', properties: { id: { type: 'string' } } }],
+    ]);
   });
 });
 
