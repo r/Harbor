@@ -5,6 +5,7 @@
  */
 
 import { browserAPI } from '../browser-compat';
+import { parseToolId } from '../page-api/tool-id';
 import { resolveConsentAgentName } from './agent-consent';
 import { currentBackendTag, effectiveGrantForBackend, isBackendScopedScope, withBackendAllow, withUniversalDeny, type BackendTag } from './backend-grant';
 import { onceGrantLive, withEarlierTabs } from './once-grants';
@@ -62,8 +63,7 @@ function oneWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
 
 /**
  * `scope` and `currentBackend` are optional so every existing call site
- * that doesn't care about backend-scoping (`isToolAllowed`'s
- * `mcp:tools.call` check, `liveAgentOrigins`) keeps working — but every
+ * that doesn't care about backend-scoping (`liveAgentOrigins`) keeps working — but every
  * call site elsewhere in this file now passes both, since
  * `model:prompt`/`model:tools` are reachable from any of them.
  *
@@ -225,23 +225,6 @@ export async function checkPermissions(
   };
   console.log('[Permissions] checkPermissions result:', result);
   return result;
-}
-
-/**
- * Check if a specific tool is allowed for an origin.
- */
-export async function isToolAllowed(origin: string, toolName: string): Promise<boolean> {
-  const stored = await loadOriginPermissions(origin);
-  if (!stored) return false;
-
-  // Check if mcp:tools.call is granted
-  const toolsGrant = getEffectiveGrant(stored.scopes['mcp:tools.call']);
-  if (toolsGrant !== 'granted-always' && toolsGrant !== 'granted-once') {
-    return false;
-  }
-
-  // Check if tool is in allowlist
-  return stored.allowedTools.includes(toolName);
 }
 
 /**
@@ -1020,8 +1003,14 @@ export async function requestPermissions(
   tabId?: number,
   signal?: AbortSignal,
 ): Promise<PermissionGrantResult> {
-  const { scopes, reason, tools } = options;
+  const { scopes, reason } = options;
   const reasonFromSite = options.reasonFromHarbor !== true;
+  // Only `serverId/toolName` can ever be granted, so anything else the page
+  // named is dropped before the prompt shows or stores it.
+  const namedTools = Array.isArray(options.tools)
+    ? options.tools.filter((t): t is string => typeof t === 'string' && parseToolId(t) !== null)
+    : [];
+  const tools = namedTools.length > 0 ? [...new Set(namedTools)] : undefined;
 
   // agents:crossOrigin is granted per target site, so a request for it has
   // to say which sites. The other scopes are checked as before.

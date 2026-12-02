@@ -111,10 +111,6 @@ await grantPermission(
 const result = checkPermission(origin, profileId, scope);
 // Returns: { granted: boolean; grant?: PermissionGrant; error?: ApiError }
 
-// Check if a specific tool is allowed
-const result = isToolAllowed(origin, profileId, toolName);
-// Returns: { allowed: boolean; error?: ApiError }
-
 // Expire all tab-scoped grants when tab closes
 expireTabGrants(tabId: number);
 ```
@@ -128,6 +124,8 @@ Maintains a registry of tools from all connected MCP servers with namespacing.
 Tools are namespaced as: `{serverId}/{toolName}`
 
 Example: `filesystem/read_file`, `github/search_issues`
+
+Server IDs never contain `/`, so the identity splits at the first `/` and a tool name may contain `/` itself (`filesystem/dir/list` is the `dir/list` tool). `extension/src/page-api/tool-id.ts` defines it. A site's tool allowlist names tools this way; a bare tool name grants nothing.
 
 #### API
 

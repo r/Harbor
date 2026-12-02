@@ -193,6 +193,13 @@ describe('safety asks the upstream origin-grant consent does not cover', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  it('asks to grant the tool as serverId/name, the form the allowlist stores', async () => {
+    setWatchdogResolver(() => ({ status: 'restricted', reason: 'tool-call burst' }));
+    vi.mocked(showPermissionPrompt).mockResolvedValueOnce({ granted: false } as never);
+    await callTool_();
+    expect(vi.mocked(showPermissionPrompt).mock.calls[0][3]).toEqual(['clock/now']);
+  });
+
   it('judges the rule that matched, even when another rule reuses its id', async () => {
     loadRules([
       { id: 'shared', effect: 'allow', principal: { origin: '*' }, action: 'tool.call', resource: { tool: 'harmless' } },
