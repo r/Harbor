@@ -1,6 +1,6 @@
 # Sessions Guide
 
-**Choosing Between `window.ai.createTextSession()` and `agent.sessions.create()`**
+**Choosing Between `LanguageModel.create()` and `agent.sessions.create()`**
 
 Harbor provides two ways to create AI sessions, each designed for different use cases. This guide helps you choose the right one.
 
@@ -9,77 +9,79 @@ Harbor provides two ways to create AI sessions, each designed for different use 
 ## Quick Decision Tree
 
 ```
-Do you need tools, browser access, or explicit limits?
+Do you need browser access or explicit limits?
 │
-├── NO  → Use window.ai.createTextSession()
-│         (Simple, Chrome-compatible, LLM-only)
+├── NO  → Use LanguageModel.create()
+│         (Simple, Prompt API, LLM-only)
 │
 └── YES → Use agent.sessions.create()
-          (Full capabilities, tool allowlisting, budgets)
+          (LLM + browser capabilities, a TTL)
 ```
+
+Sessions carry LLM and browser capabilities only. Neither session type
+calls tools directly. A page's own tools go through
+`document.modelContext`; the person's installed tools are reachable only
+through their agent, in `agent.run()` or `agent.chat.open()`.
 
 ---
 
 ## Summary Table
 
-| Feature | `window.ai.createTextSession()` | `agent.sessions.create()` |
+| Feature | `LanguageModel.create()` | `agent.sessions.create()` |
 |---------|--------------------------------|---------------------------|
-| **Purpose** | Simple text generation | Full agent capabilities |
-| **Chrome Prompt API Compatible** | Yes | No |
+| **Purpose** | Simple text generation | LLM + browser capabilities |
+| **Implements the Prompt API** | Yes | No |
 | **LLM Access** | Yes | Yes |
-| **Tool Calling** | No | Yes (allowlisted) |
+| **Tool Calling** | No | No (reach tools via `agent.run()`/`agent.chat.open()` instead) |
 | **Browser Access** | No | Yes (read, interact, screenshot) |
-| **Explicit Limits** | No | Yes (maxToolCalls, TTL) |
+| **Explicit Limits** | No | Yes (TTL) |
 | **Session Type** | Implicit | Explicit |
 | **Permission Required** | `model:prompt` | Varies by capabilities |
 | **Best For** | Chatbots, text generation | Agents, sandboxed execution |
 
 ---
 
-## Implicit Sessions (`window.ai`)
+## Implicit Sessions (`LanguageModel`)
 
 ### When to Use
 
 - Building a simple chatbot or text completion feature
 - You only need LLM prompting (no tools)
-- You want Chrome Prompt API compatibility
+- You want standard Prompt API behavior
 - You want the simplest possible API
 
 ### API
 
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7,
-  model: 'llama3.2:3b',      // Optional: specific model
-  provider: 'ollama'          // Optional: specific provider
+// create() asks for model:prompt itself if you don't already have it
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 
 // Simple prompt
 const response = await session.prompt('Hello!');
 
-// Streaming
-for await (const event of session.promptStreaming('Write a story')) {
-  if (event.type === 'token') {
-    console.log(event.token);
-  }
+// Streaming — a ReadableStream of string deltas, readable with for-await
+for await (const chunk of session.promptStreaming('Write a story')) {
+  console.log(chunk);
 }
 
 // Clean up
-await session.destroy();
+session.destroy();
 ```
+
+There's no `model` or `provider` option: the person picks what answers, in Harbor.
 
 ### Capabilities
 
 Implicit sessions have **default capabilities**:
-- **LLM**: Allowed (whichever provider is active or specified)
-- **Tools**: Not allowed
+- **LLM**: Allowed (whichever the person has selected in Harbor)
 - **Browser**: Not allowed
-- **Limits**: None (no tool call budget)
+- **Limits**: None
 
 ### Permission
 
-Requires the `model:prompt` permission. If not already granted, Harbor will auto-request it when you call `createTextSession()`.
+Requires the `model:prompt` permission. If not already granted, `LanguageModel.create()` asks for it itself, and rejects with `NotAllowedError` on Deny.
 
 ---
 
@@ -87,11 +89,9 @@ Requires the `model:prompt` permission. If not already granted, Harbor will auto
 
 ### When to Use
 
-- You need tool calling capabilities
 - You need browser access (read pages, interact, screenshots)
-- You want to enforce limits (max tool calls, session TTL)
-- You're building a sandboxed agent execution environment
-- You need fine-grained control over what the session can do
+- You want to enforce a session TTL
+- You need fine-grained control over what the session can do, short of tools
 
 ### API
 
@@ -104,14 +104,9 @@ const session = await agent.sessions.create({
       provider: 'ollama',               // Optional: specific provider
       model: 'llama3.2:3b'              // Optional: specific model
     },
-    tools: [
-      'brave-search/search',
-      'memory-server/save_memory'
-    ],
     browser: ['read', 'screenshot']     // 'read' | 'interact' | 'screenshot'
   },
   limits: {
-    maxToolCalls: 10,                   // Budget for tool invocations
     ttlMinutes: 30                      // Session expires after 30 minutes
   },
   options: {
@@ -122,14 +117,13 @@ const session = await agent.sessions.create({
 
 // Check granted capabilities
 console.log('LLM allowed:', session.capabilities.llm.allowed);
-console.log('Tools allowed:', session.capabilities.tools.allowedTools);
 console.log('Browser read:', session.capabilities.browser.readActiveTab);
 
 // Use LLM
 const response = await session.prompt('What should I research?');
 
-// Call tools (if allowed)
-const result = await session.callTool('brave-search/search', { query: 'AI news' });
+// To use tools, ask the person's agent instead of this session:
+// for await (const event of agent.run({ task: '…', tools: [...] })) { … }
 
 // Clean up
 await session.terminate();
@@ -139,9 +133,8 @@ await session.terminate();
 
 Explicit sessions have **requested capabilities** bounded by the origin's permissions:
 - **LLM**: Allowed if requested and origin has `model:prompt`
-- **Tools**: Only the allowlisted tools that the origin can access
 - **Browser**: Only the requested browser capabilities
-- **Limits**: `ttlMinutes` ends the session when it runs out. `maxToolCalls` caps the session's `callTool()` calls: once it's spent, `callTool()` fails with `ERR_BUDGET_EXCEEDED` and the tool doesn't run. A refused call doesn't count, whether the page-side permission or allowlist check refuses it or the policy engine does (a deny rule, or a prompt the person declines). A call whose tool runs and fails does count. A call holds its budget slot while Harbor checks it, so while one call waits on a permission prompt, a parallel call that needs the same last slot fails with `ERR_BUDGET_EXCEEDED` instead of prompting too.
+- **Limits**: `ttlMinutes` ends the session when it runs out. There's no session-side tool budget; `agent.run()`'s own `maxToolCalls` governs tool calls the agent makes on the person's behalf.
 
 ### Permissions
 
@@ -149,9 +142,9 @@ The session's effective capabilities are the **intersection** of:
 1. What you request in `capabilities`
 2. What the origin has permission to use
 
-For example, if you request `tools: ['brave-search/search', 'filesystem/read_file']` but the origin only has permission for `brave-search/search`, the session will only have access to `brave-search/search`.
-
 Harbor checks that a session is still alive, and belongs to your origin, before every `prompt()` and `promptStreaming()`. A terminated or expired session fails with `ERR_SESSION_NOT_FOUND`.
+
+Each session also keeps its own internal information-flow labels. Output from a site-owned tool, including tool error text, adds the sensitivity labels Harbor assigns to that site. Those labels carry into later tool calls and model prompts, including streaming and ACP prompts. A destination that does not accept them is refused with `ERR_LABEL_FLOW_BLOCKED`. Pages cannot clear these labels or supply trusted labels themselves; separate sessions keep separate label state. This does not associate native browser reads with a session.
 
 ---
 
@@ -159,12 +152,12 @@ Harbor checks that a session is still alive, and belongs to your origin, before 
 
 ### Example 1: Simple Chatbot
 
-**Use `window.ai.createTextSession()`** — You only need text generation.
+**Use `LanguageModel.create()`** — You only need text generation.
 
 ```javascript
 // Simple and sufficient
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a friendly chatbot.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a friendly chatbot.' }],
 });
 
 const response = await session.prompt(userMessage);
@@ -173,25 +166,17 @@ displayMessage(response);
 
 ### Example 2: Research Agent with Tools
 
-**Use `agent.sessions.create()`** — You need tool access with limits.
+**Use `agent.run()`**, not a session — tool calls go through the person's
+agent, with its own `maxToolCalls` limiting the run.
 
 ```javascript
-// Need tools and want to limit tool calls
-const session = await agent.sessions.create({
-  name: 'Research Agent',
-  capabilities: {
-    llm: {},
-    tools: ['brave-search/search', 'memory-server/save_memory']
-  },
-  limits: {
-    maxToolCalls: 5  // Prevent runaway tool loops
-  }
-});
-
-// Safe execution with enforced limits
-const searchResult = await session.callTool('brave-search/search', {
-  query: 'latest AI developments'
-});
+for await (const event of agent.run({
+  task: 'Find the latest AI developments and save a note about them',
+  tools: ['brave-search/search', 'memory-server/save_memory'],
+  maxToolCalls: 5  // Prevent runaway tool loops
+})) {
+  if (event.type === 'final') console.log(event.output);
+}
 ```
 
 ### Example 3: Page Analyzer
@@ -210,14 +195,14 @@ const session = await agent.sessions.create({
 // Now you can read the active tab within this session's context
 ```
 
-### Example 4: Chrome-Compatible App
+### Example 4: Prompt API–compatible app
 
-**Use `window.ai.createTextSession()`** — You want code that works with Chrome's built-in AI too.
+**Use `LanguageModel.create()`** — You want code that works with a browser's native Prompt API too.
 
 ```javascript
-// This code works with both Harbor and Chrome's Prompt API
-const session = await window.ai.languageModel.create({
-  systemPrompt: 'Be concise.'
+// This code works with both Harbor and a browser that ships LanguageModel natively
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'Be concise.' }],
 });
 
 const response = await session.prompt('Explain quantum computing');
@@ -235,9 +220,9 @@ const sessions = await agent.sessions.list();
 
 for (const summary of sessions) {
   console.log(`${summary.sessionId}: ${summary.name || 'Unnamed'}`);
-  console.log(`  Type: ${summary.type}`);  // 'implicit' or 'explicit'
+  console.log(`  Type: ${summary.type}`);  // always 'explicit' — only agent.sessions.create() sessions are listed here
   console.log(`  Status: ${summary.status}`);
-  console.log(`  Tool calls: ${summary.usage.toolCallCount}`);
+  console.log(`  Prompts: ${summary.usage.promptCount}`);
 }
 ```
 
@@ -253,10 +238,10 @@ if (info) {
 ### Terminating Sessions
 
 ```javascript
-// For implicit sessions
+// For LanguageModel sessions
 await session.destroy();
 
-// For explicit sessions
+// For agent.sessions sessions
 await session.terminate();
 
 // Or by ID
@@ -267,11 +252,11 @@ await agent.sessions.terminate(sessionId);
 
 ## Best Practices
 
-1. **Start Simple**: Use `window.ai.createTextSession()` unless you need explicit capabilities.
+1. **Start Simple**: Use `LanguageModel.create()` unless you need explicit capabilities.
 
-2. **Request Minimum Capabilities**: Only request the tools and browser access you actually need.
+2. **Request Minimum Capabilities**: Only request the browser access you actually need.
 
-3. **Set Limits**: For explicit sessions, always set `maxToolCalls` to prevent runaway agents.
+3. **Set Limits**: For `agent.run()`, always set `maxToolCalls` to prevent runaway agents.
 
 4. **Clean Up**: Always destroy/terminate sessions when done to free resources.
 
@@ -279,14 +264,14 @@ await agent.sessions.terminate(sessionId);
 
 ```javascript
 const session = await agent.sessions.create({
-  capabilities: { tools: ['some-tool/action'] }
+  capabilities: { browser: ['read'] }
 });
 
 // Check before using
-if (session.capabilities.tools.allowed) {
-  await session.callTool('some-tool/action', {});
+if (session.capabilities.browser.readActiveTab) {
+  await agent.browser.activeTab.readability();
 } else {
-  console.log('Tool access was not granted');
+  console.log('Browser access was not granted');
 }
 ```
 

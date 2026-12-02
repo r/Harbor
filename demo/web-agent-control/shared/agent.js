@@ -5,7 +5,7 @@
  *   <script src="../shared/agent.js"></script>
  *   <script>
  *     const agent = getWebAgent(); // Lazy lookup
- *     await waitForWebAgent();     // Wait for injection
+ *     await waitForWebAgent();     // Same lookup, rejects if Harbor isn't installed
  *   </script>
  */
 
@@ -19,40 +19,13 @@ function getWebAgent() {
 }
 
 /**
- * Wait for the Web Agent API to be available.
- * Resolves when the API is injected, rejects after timeout.
- * @param {number} timeoutMs - Maximum time to wait (default 5000ms)
+ * The Web Agent API is there before this script runs; a visitor without
+ * Harbor (or an equivalent) installed just never gets window.agent.
  * @returns {Promise<object>} The agent API
  */
-function waitForWebAgent(timeoutMs = 5000) {
-  return new Promise((resolve, reject) => {
-    // Check immediately
-    const agent = getWebAgent();
-    if (agent) {
-      resolve(agent);
-      return;
-    }
-
-    // Set up timeout
-    const timeoutId = setTimeout(() => {
-      cleanup();
-      reject(new Error('Web Agent API not detected. Make sure Harbor is installed and enabled.'));
-    }, timeoutMs);
-
-    // Listen for ready events
-    const onReady = () => {
-      const agent = getWebAgent();
-      if (agent) {
-        cleanup();
-        resolve(agent);
-      }
-    };
-
-    const cleanup = () => {
-      clearTimeout(timeoutId);
-      window.removeEventListener('agent-ready', onReady);
-    };
-
-    window.addEventListener('agent-ready', onReady);
-  });
+function waitForWebAgent() {
+  const agent = getWebAgent();
+  return agent
+    ? Promise.resolve(agent)
+    : Promise.reject(new Error('Web Agent API not detected. Make sure Harbor is installed and enabled.'));
 }

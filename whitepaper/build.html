@@ -104,12 +104,9 @@ ollama pull llama3.2</pre>
 &lt;div id="out"&gt;&lt;/div&gt;
 &lt;script&gt;
 document.getElementById("ask").onclick = async () =&gt; {
-  await window.agent.requestPermissions({
-    scopes: ["model:prompt"],
-    reason: "To answer your question",
-  });
-
-  const session = await window.ai.createTextSession();
+  // create() asks you for the model:prompt grant itself, if this page
+  // doesn't already have it.
+  const session = await LanguageModel.create();
   const reply   = await session.prompt("What is 2 + 2?");
   document.getElementById("out").textContent = reply;
 };
@@ -117,27 +114,23 @@ document.getElementById("ask").onclick = async () =&gt; {
 
     <h2 id="agent">3. Run an agent</h2>
     <p>
-      Real agents request a session scoped to the capabilities they need,
-      and ask for more only when the user gives them a reason to. The
-      origin's grants bound everything the agent can do.
-      <code>agent.run</code> remains gated by the
+      Real agents ask for only the scopes they need, and ask for more
+      only when the user gives them a reason to. The origin's grants
+      bound everything the agent can do. A page never calls an installed
+      tool directly; only the person's agent does, inside
+      <code>agent.run</code>, which remains gated by the
       <code>toolCalling</code> feature flag in Harbor's sidebar — flip it
       on for development.
     </p>
-    <pre class="ex-code" style="white-space: pre">const session = await agent.requestCapabilities({
-  name: "Research assistant",
+    <pre class="ex-code" style="white-space: pre">await agent.requestPermissions({
+  scopes: ["model:tools", "mcp:tools.list", "mcp:tools.call"],
   reason: "Research assistant needs search and memory.",
-  require: [
-    { action: "model.prompt.local" },
-    { action: "tool.call", server: "brave-search", toolNames: ["search"] },
-    { action: "tool.call", server: "memory", toolNames: ["save"] },
-  ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  tools: ["brave-search/search", "memory/save"],
 });
 
 for await (const ev of agent.run({
-  sessionId: session.id,
   task: "Find recent press on AI safety",
+  tools: ["brave-search/search", "memory/save"],
   maxToolCalls: 10,
 })) {
   if (ev.type === "thinking")  console.log(ev.content);
@@ -146,7 +139,8 @@ for await (const ev of agent.run({
 }
 
 // To gain write authority later, ask for it (the user sees one
-// prompt), then request a new session and terminate it when done:
+// prompt), then request a session scoped to it, and terminate it
+// when done:
 await agent.requestPermissions({
   scopes:  ["browser:activeTab.interact"],
   reason:  "Apply the changes you approved",
@@ -162,11 +156,11 @@ const writeSession = await agent.requestCapabilities({
       Pages can declare JavaScript-backed tools the user's agent can call. No
       server, no auth — the function lives in the page.
     </p>
-    <pre class="ex-code" style="white-space: pre">navigator.modelContext.addTool({
+    <pre class="ex-code" style="white-space: pre">document.modelContext.registerTool({
   name:        "search_archive",
   description: "Search our 20-year archive",
   inputSchema: { type: "object", properties: { query: { type: "string" } } },
-  handler:     ({ query }) =&gt; searchArchive(query),
+  execute:     ({ query }) =&gt; searchArchive(query),
 });</pre>
 
     <hr/>

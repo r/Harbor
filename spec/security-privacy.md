@@ -46,9 +46,8 @@ Each permission scope grants the minimum access needed:
 
 | Scope | Access Level | Justification |
 |-------|-------------|---------------|
-| `model:prompt` | Text generation only | No tool execution, no browser access |
+| `model:prompt` | Text generation only | No tool execution, no browser access. Asked for by `LanguageModel.create()` itself |
 | `model:tools` | AI decides tool usage | User controls which tools via `mcp:tools.call` |
-| `model:list` | Read-only metadata | No execution capability |
 | `mcp:tools.list` | Read-only metadata | Discovery without execution |
 | `mcp:tools.call` | Execute specific tools | Subject to allowlist |
 | `browser:activeTab.read` | Read current tab | No modification, no other tabs |
@@ -163,25 +162,20 @@ Users can restrict which tools each origin may call:
 
 ### Per-Call Validation
 
-Every tool call is validated:
+A page can't call the person's installed tools itself. When the person's agent calls one while working for a site, in `agent.run()`, every call is checked:
 
 ```
-tool.call("filesystem/read_file", {...})
+agent wants "filesystem/read_file"
         │
         ▼
 ┌─────────────────────────────┐
-│ 1. Check mcp:tools.call     │──▶ ERR_SCOPE_REQUIRED
-│    permission               │
+│ 1. Check mcp:tools.call     │──▶ the agent is told tools aren't
+│    permission               │    allowed, and answers without them
 └─────────────────────────────┘
         │ ✓
         ▼
 ┌─────────────────────────────┐
-│ 2. Check tool in allowlist  │──▶ ERR_TOOL_NOT_ALLOWED
-└─────────────────────────────┘
-        │ ✓
-        ▼
-┌─────────────────────────────┐
-│ 3. Check rate limits        │──▶ ERR_RATE_LIMITED
+│ 2. Check tool in allowlist  │──▶ not listed: Harbor asks the person
 └─────────────────────────────┘
         │ ✓
         ▼
@@ -275,7 +269,7 @@ Users control both of these through:
 
 ### Against Prompt Injection
 
-A page that calls the Web Agent API directs the agent on purpose. It writes the task, and it can set the system prompt (`systemPrompt` on `agent.run()` and `ai.createTextSession()`). Page text reaching the model isn't a flaw in the API; it is the API. Injection becomes an attack when text from the page, or from a tool result, gets the agent to act against the user.
+A page that calls the Web Agent API directs the agent on purpose. It writes the task, and it can set the system prompt (`systemPrompt` on `agent.run()`, a `"system"` message in `LanguageModel.create()`'s `initialPrompts`). Page text reaching the model isn't a flaw in the API; it is the API. Injection becomes an attack when text from the page, or from a tool result, gets the agent to act against the user.
 
 This spec assumes the model will sometimes be tricked. The defense is scope, not filtering: whatever text the model was given, a page's session can only reach what the user granted that origin.
 
@@ -285,7 +279,7 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 |-------|----------------|
 | The origin comes from the browser, not from the page. Calls without an origin are refused. | `extension/src/page-api/background.ts` (`originFromSender`), `extension/src/agents/background-router.ts` (`routeAgentMessage`) |
 | `agent.run()` offers the model only the tools the user allowed for that origin. With no allowlist, it offers none. | `extension/src/page-api/background.ts` (the `agent.run` handler) |
-| A direct tool call outside the allowlist is refused with `ERR_TOOL_NOT_ALLOWED`. | `extension/src/page-api/handlers/tool-handlers.ts` |
+| A page has no direct way to call the person's installed tools. Only the person's agent can call them, through `agent.run()`. | `extension/src/page-api/injected.ts` (no `agent.tools`), `extension/src/page-api/agent-backend.ts` |
 | Each session keeps its own history. Every prompt is checked against the origin that created the session, so one origin can't read or extend another's session. | `extension/src/page-api/handlers/ai-handlers.ts` (`resolveTextSession`), `extension/src/sessions/registry.ts` (`getValidatedSession`) |
 | The model sees what the page passes in, the results of granted tools, and page content read through a granted browser API. It doesn't see other sessions, or tabs the site didn't open. | — |
 
@@ -302,7 +296,7 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 |-------|--------|
 | **User confirmation.** Before a tool call that can't be undone, the browser's own interface asks the user, naming the origin and the action: "paypa1.com wants to send $1,000 to billing@paypa1-support.com." Text from the page or from a tool can't give this approval. | Planned. Today the user's grant to the origin covers each call. A separate prompt appears only when a policy rule or the watchdog asks for one. For agents run over the Agent Client Protocol, [`docs/ACP_BACKEND_DESIGN.md`](../docs/ACP_BACKEND_DESIGN.md) proposes approval for every tool call. |
 | **Origin in the prompt.** A system message the page can't override tells the model which origin is asking. | Planned. |
-| **Data-flow checks.** The policy engine tracks where data came from, so data from one source can't reach a sending tool without consent. | Partial. Page calls to the model and to tools pass the policy engine (`extension/src/extension-api.ts`, `PAGE_GATES`), but without data labels, so no data-flow checks apply to them yet. |
+| **Data-flow checks.** The policy engine tracks where data came from, so data from one source can't reach a sending tool without consent. | Within a run or session, Harbor carries labels from a site's tool results into later policy checks. A destination that refuses any carried label is blocked. Separate runs, sessions and standalone calls have independent scope. |
 
 **For site developers:** Ask only for the tools the task needs. Every extra tool you request widens what an injected instruction can do. Treat what the agent returns as untrusted input: escape it before you render it, and never run it.
 

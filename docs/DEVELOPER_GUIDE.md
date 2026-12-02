@@ -2,7 +2,7 @@
 
 **Build web applications using the Web Agent API.**
 
-This guide is for developers who want to build web applications using the **[Web Agent API](../spec/)** — the JavaScript APIs (`window.ai` and `window.agent`) that enable AI agent capabilities in web pages.
+This guide is for developers who want to build web applications using the **[Web Agent API](../spec/)** — the JavaScript APIs (`LanguageModel`, the Prompt API, and `window.agent`) that enable AI agent capabilities in web pages.
 
 Harbor is an implementation of the Web Agent API. If you're looking to install Harbor as an end user, see [User Guide](USER_GUIDE.md). If you're contributing to Harbor itself, see [Contributing](../CONTRIBUTING.md).
 
@@ -16,8 +16,8 @@ Harbor is an implementation of the Web Agent API. If you're looking to install H
 | [Web Agent API Docs](./WEB_AGENTS_API.md) | Complete injected API documentation with examples |
 | **[Testing your app](./TESTING_YOUR_APP.md)** | Unit tests (mock) and E2E (Playwright + Harbor) — generate harness from `scripts/generate-test-harness.mjs` |
 | **[LLMS.txt](./LLMS.txt)** | **AI-optimized reference for Claude, Cursor, Copilot** |
-| [JS API Reference](./JS_AI_PROVIDER_API.md) | Detailed `window.ai` and `window.agent` reference |
-| [Sessions Guide](./SESSIONS_GUIDE.md) | When to use `window.ai` vs `agent.sessions` |
+| [JS API Reference](./JS_AI_PROVIDER_API.md) | Detailed `window.agent` reference |
+| [Sessions Guide](./SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
 | [Demo Code](../demo/) | Working examples you can run locally |
 | [Architecture](../ARCHITECTURE.md) | Harbor's system design |
 
@@ -42,7 +42,7 @@ All with user consent and local-first privacy.
 1. [Architecture Overview](#architecture-overview)
 2. [Getting Started](#getting-started)
 3. [Web Page APIs](#web-page-apis)
-   - [window.ai API](#windowai-api)
+   - [LanguageModel API](#languagemodel-api)
    - [window.agent API](#windowagent-api)
 4. [Permission System](#permission-system)
 5. [Bridge Protocol](#bridge-protocol)
@@ -64,7 +64,7 @@ Harbor has a hybrid architecture with two execution paths:
 ```
 ┌─────────────────────────┐   postMessage    ┌──────────────────────────┐
 │      Web Page           │ ◄───────────────► │  Content Script          │
-│  window.ai / agent      │                   │  (injected.ts)           │
+│  LanguageModel / agent  │                   │  (injected.ts)           │
 └─────────────────────────┘                   └───────────┬──────────────┘
                                                           │ chrome.runtime
                                                           ▼
@@ -94,13 +94,13 @@ Harbor has a hybrid architecture with two execution paths:
 ### Data Flow
 
 **In-Browser Path (WASM/JS MCP servers):**
-1. **Web Page** → Calls `window.agent.tools.call()`
+1. **Web Page** → Starts `window.agent.run()`, which may use the person's installed tools
 2. **Content Script** → Routes to background script
 3. **Background Script** → Executes via in-browser WASM or JS runtime
 4. **Response** → Flows back through the same chain
 
 **Native Bridge Path (LLM/Native MCP):**
-1. **Web Page** → Calls `window.ai.createTextSession().prompt()`
+1. **Web Page** → Calls `LanguageModel.create()` then `.prompt()`
 2. **Content Script** → Routes to background script
 3. **Background Script** → Sends native message to Rust bridge
 4. **Rust Bridge** → Executes via LLM provider or native MCP server
@@ -114,12 +114,12 @@ Harbor has a hybrid architecture with two execution paths:
 
 - **Node.js** 18+ and npm (for building extension)
 - **Rust** toolchain (for building bridge)
-- **Firefox** 109+ or **Chrome** 120+
+- **Firefox** 128+ or **Chrome** 120+
 - An LLM provider (Ollama or llamafile) - optional, for AI features
 
 ### Development Setup
 
-Harbor is a single browser extension: core platform (MCP servers, native bridge, chat) and page API (injects `window.ai` and `window.agent` into web pages) in one.
+Harbor is a single browser extension: core platform (MCP servers, native bridge, chat) and page API (injects `LanguageModel` and `window.agent` into web pages) in one.
 
 ```bash
 # 1. Clone with submodules
@@ -184,7 +184,7 @@ if (window.agent) {
 
 ## Web Page APIs
 
-The Web Agent API exposes two global objects to web pages: `window.ai` for text generation and `window.agent` for tools and agent capabilities.
+The Web Agent API exposes two global objects to web pages: `LanguageModel` for text generation and `window.agent` for tools and agent capabilities.
 
 ### Detecting the Web Agent API
 
@@ -202,52 +202,26 @@ window.addEventListener('harbor-provider-ready', () => {
 
 ---
 
-### window.ai API
+### LanguageModel API
 
-The `window.ai` API provides Chrome Prompt API-compatible text generation.
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, rather than a Harbor-specific API. See [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for the full Web IDL and where Harbor differs from the spec.
 
-#### ai.createTextSession(options?)
+#### LanguageModel.create(options?)
 
-Create a new text generation session with conversation history.
+Create a new text generation session with conversation history. **`create()` asks the person for the `model:prompt` grant itself** if the page doesn't already have it, and rejects with `NotAllowedError` on Deny — there's no separate `requestPermissions()` step for this one scope.
 
 **Signature:**
 ```typescript
-ai.createTextSession(options?: {
-  model?: string;        // Model identifier (default: "default")
-  temperature?: number;  // Sampling temperature 0.0-2.0
-  top_p?: number;        // Nucleus sampling 0.0-1.0
-  systemPrompt?: string; // System prompt for the session
-}): Promise<TextSession>
+LanguageModel.create(options?: LanguageModelCreateOptions): Promise<LanguageModel>
 ```
 
-**Returns:**
-```typescript
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;
-  error?: ApiError;
-}
-```
+There's no `model` or `provider` option: the person picks what answers, in Harbor, not your code.
 
 **Example:**
 ```javascript
-// Request permission first
-await window.agent.requestPermissions({
-  scopes: ['model:prompt'],
-  reason: 'Enable AI text generation'
-});
-
-// Create a session
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful coding assistant.',
-  temperature: 0.7
+// create() asks for the model:prompt grant itself, if this page doesn't have it yet
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful coding assistant.' }],
 });
 
 // Simple prompt
@@ -258,15 +232,13 @@ console.log(response);
 const followUp = await session.prompt('Show me an example');
 console.log(followUp);
 
-// Streaming
-for await (const event of session.promptStreaming('Write a haiku')) {
-  if (event.type === 'token') {
-    process.stdout.write(event.token);
-  }
+// Streaming — a ReadableStream of string deltas, readable with for-await
+for await (const chunk of session.promptStreaming('Write a haiku')) {
+  process.stdout.write(chunk);
 }
 
 // Clean up
-await session.destroy();
+session.destroy();
 ```
 
 ---
@@ -338,55 +310,15 @@ console.log('Scopes:', status.scopes);
 
 ---
 
-#### agent.tools.list()
+#### Tools
 
-List all available tools from connected MCP servers.
-
-**Requires:** `mcp:tools.list` permission
-
-```typescript
-const tools = await window.agent.tools.list();
-for (const tool of tools) {
-  console.log(`${tool.name}: ${tool.description}`);
-  // Example output:
-  // memory-server/save_memory: Save a memory to long-term storage
-  // filesystem/read_file: Read contents of a file
-}
-```
-
----
-
-#### agent.tools.call(options)
-
-Execute a specific MCP tool.
-
-**Requires:** `mcp:tools.call` permission
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;  // Format: "serverId/toolName"
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Example:**
-```javascript
-// Save a memory
-const result = await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-
-// Read a file
-const content = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches
+its own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`, below). A page cannot list or call the
+person's installed MCP tools directly — only the person's agent does,
+inside `agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus
+the origin's tool allowlist) or `agent.chat.open()` on the person's own
+agent.
 
 ---
 
@@ -513,12 +445,10 @@ extension code.
    Default-for-Effect. Tiers 1–4 are a safety floor that user policy
    cannot override.
 4. **Sessions.** Every active agent session is origin-bound state:
-   the capabilities it asked for, its limits (`maxToolCalls`, TTL),
-   its history, and its usage. The engine checks origin grants, not
-   sessions; `SessionRegistry` enforces a session's tool budget in the
-   background, holding a slot while a call is checked
-   (`reserveToolCall`) and counting it once the call is allowed
-   (`commitToolCall`).
+   the capabilities it asked for (LLM and browser only; no tool
+   capability), its limits (TTL), its history, and its usage. The
+   engine checks origin grants, not sessions. Tool budgets live on
+   `agent.run()`'s own `maxToolCalls`, not on a session.
 5. **Audit + simulator.** Every decision lands in
    `extension/src/policy/audit.ts` and shows up in the sidebar's
    Activity panel, with a "Why?" trace. The decision simulator
@@ -976,39 +906,28 @@ manager.setSecrets('server-id', {
 
 ## Error Handling
 
-All APIs use consistent error codes:
+All APIs use consistent error codes. See [docs/WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list; the ones you'll hit most from this guide's APIs:
 
 | Code | Description |
 |------|-------------|
-| `ERR_NOT_INSTALLED` | Extension not installed |
+| `ERR_HARBOR_NOT_FOUND` | Harbor extension not found |
 | `ERR_PERMISSION_DENIED` | User denied permission, or declined Harbor's prompt for this call |
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call |
 | `ERR_QUARANTINED` | Harbor has quarantined the site |
-| `ERR_LABEL_FLOW_BLOCKED` | Reserved for data-label flow checks; not produced on page calls yet |
-| `ERR_USER_GESTURE_REQUIRED` | Needs user interaction (click) |
-| `ERR_SCOPE_REQUIRED` | Missing required permission scope |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
-| `ERR_TOOL_NOT_FOUND` | Tool does not exist |
-| `ERR_TOOL_FAILED` | Tool execution failed |
-| `ERR_TOOL_TIMEOUT` | Tool call timed out |
+| `ERR_LABEL_FLOW_BLOCKED` | The call carries a data label the destination doesn't accept |
+| `ERR_TOOL_FAILED` | Tool execution failed, or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_NOT_IMPLEMENTED` | Feature not available |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_SERVER_UNAVAILABLE` | MCP server not available |
-| `ERR_RATE_LIMITED` | Rate limit exceeded |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded for run |
 | `ERR_INTERNAL` | Internal error |
 
 **Example:**
 ```javascript
 try {
-  const tools = await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
-    case 'ERR_SCOPE_REQUIRED':
-      await window.agent.requestPermissions({ scopes: ['mcp:tools.list'] });
-      break;
     case 'ERR_PERMISSION_DENIED':
       console.log('User denied permission');
       break;
@@ -1022,14 +941,11 @@ try {
 
 ## TypeScript Definitions
 
-For TypeScript projects, use these type definitions:
+For TypeScript projects, use these type definitions. `LanguageModel`'s own types come from the Prompt API spec, not from Harbor — see [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for its Web IDL.
 
 ```typescript
 declare global {
   interface Window {
-    ai: {
-      createTextSession(options?: TextSessionOptions): Promise<TextSession>;
-    };
     agent: {
       requestPermissions(options: {
         scopes: PermissionScope[];
@@ -1084,26 +1000,6 @@ interface ActiveTabReadability {
   text: string;
 }
 
-interface TextSessionOptions {
-  model?: string;
-  temperature?: number;
-  top_p?: number;
-  systemPrompt?: string;
-}
-
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;
-  error?: ApiError;
-}
-
 interface AgentRunOptions {
   task: string;
   tools?: string[];
@@ -1142,7 +1038,7 @@ BYOC allows websites to integrate with the user's own AI chatbot instead of embe
 
 ### Declaring MCP Servers (HTML)
 
-Add a `<link>` element to declare your MCP server:
+Add a `<link>` element to declare your MCP server. Harbor also accepts `rel="mcp"`. Without `data-transport`, Harbor assumes streamable HTTP; set `data-transport="sse"` or `"websocket"` for those servers:
 
 ```html
 <link 
@@ -1192,7 +1088,7 @@ document.getElementById('chat-btn').onclick = () => {
 
 ### Implementing Your MCP Server
 
-Your MCP server needs to support HTTP/SSE transport. See the [BYOC demo](../demo/bring-your-chatbot/) for a complete example.
+Harbor connects to your MCP server over streamable HTTP unless you pass `transport: 'sse'` or `transport: 'websocket'` to `register()`. The [BYOC demo](../demo/web-agents/bring-your-chatbot/) is a complete example; its server speaks SSE, so its `<link>` says `data-transport="sse"`.
 
 ### Graceful Degradation
 

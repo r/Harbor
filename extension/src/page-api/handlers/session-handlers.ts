@@ -4,11 +4,11 @@
  * Handles explicit sessions via Harbor.
  */
 
-import { harborRequest } from '../harbor-core';
+import { harborRequest, getSessionLabelFlow } from '../harbor-core';
 import type { PermissionScope, CreateSessionOptions, SessionSummary } from '../types';
 import type { RequestContext, HandlerResponse } from './types';
 import { errorResponse, successResponse } from './types';
-import { hasPermission, getPermissions } from './permission-handlers';
+import { hasPermission } from './permission-handlers';
 import { policyRefusalCode } from '../policy-refusal';
 import { registerExplicitTextSession, endExplicitTextSession, AGENT_CHANGED_MESSAGE } from './ai-handlers';
 import { acpBackendChangeSignal } from '../acp-backend-generation';
@@ -41,9 +41,6 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
   if (options.capabilities.llm) {
     requiredScopes.push('model:prompt');
   }
-  if (options.capabilities.tools && options.capabilities.tools.length > 0) {
-    requiredScopes.push('mcp:tools.call');
-  }
 
   // A switch of the person's agent while this runs (including during
   // Harbor's own policy check of the create, which reads the setting)
@@ -57,10 +54,6 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
     }
   }
 
-  // Get allowed tools for this origin
-  const permissions = await getPermissions(ctx.origin, ctx.tabId);
-  const allowedTools = permissions.allowedTools || [];
-
   try {
     const result = await harborRequest<{
       sessionId: string;
@@ -69,18 +62,19 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
       origin: ctx.origin,
       tabId: ctx.tabId,
       options,
-      allowedTools,
     }, { signal: ctx.signal });
 
     if (!result.sessionId) {
       return errorResponse(ctx.id, 'ERR_INTERNAL', 'Harbor did not create a session');
     }
 
+    const labelFlow = getSessionLabelFlow(result.sessionId, ctx.origin);
+
     // With an agent selected, the session's prompts run on it, like every
     // other model call (docs/ACP_BACKEND_DESIGN.md section 2). Open the
-    // agent session now so the first prompt has one ready. The session's
-    // tool allowlist and budget still govern session.callTool(); the
-    // agent's own tools are its own.
+    // agent session now so the first prompt has one ready. The agent's own
+    // tools are its own; a session has no tool-call capability of its own
+    // (maintainer decision, 2026-12-01).
     if (options.capabilities.llm && backendChanged.aborted) {
       await harborRequest('session.terminate', { sessionId: result.sessionId, origin: ctx.origin }).catch(() => {});
       return errorResponse(ctx.id, 'ERR_AGENT_FAILED', AGENT_CHANGED_MESSAGE);
@@ -92,7 +86,7 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
         const { createAcpTextSession } = await loadAcpTextSession();
         await createAcpTextSession(
           result.sessionId, backend.agentId, ctx.origin, ctx.tabId,
-          typeof systemPrompt === 'string' ? systemPrompt : undefined, ctx.signal,
+          typeof systemPrompt === 'string' ? systemPrompt : undefined, ctx.signal, labelFlow, 'agent.sessions',
         );
       } catch (e) {
         // Don't leave a Harbor session behind that the page never got.
@@ -108,7 +102,7 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
       systemPrompt: options.options?.systemPrompt,
       temperature: options.options?.temperature,
       model: options.capabilities.llm?.model,
-    }, Boolean(options.capabilities.llm));
+    }, Boolean(options.capabilities.llm), labelFlow);
 
     if (options.capabilities.llm && backendChanged.aborted) {
       await harborRequest('session.terminate', { sessionId: result.sessionId, origin: ctx.origin }).catch(() => {});

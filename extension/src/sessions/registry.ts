@@ -1,8 +1,7 @@
 /**
  * Session Registry
  *
- * Central registry for all agent sessions. Tracks both implicit sessions
- * (from ai.createTextSession) and explicit sessions (from agent.sessions.create).
+ * Central registry for agent sessions (from agent.sessions.create).
  *
  * Sessions are ephemeral - stored in memory and cleared on extension restart.
  * This is intentional: agents should re-request capabilities on restart.
@@ -19,11 +18,11 @@ import type {
   CreateSessionOptions,
   CreateSessionResult,
   ListSessionsOptions,
-  SessionOptions,
   SessionUsage,
 } from './types';
-import { getDefaultImplicitCapabilities, buildCapabilitiesFromRequest } from './types';
+import { buildCapabilitiesFromRequest } from './types';
 import type { ConversationMessage } from '../agents/types';
+import { LabelFlow } from '../policy/label-flow';
 
 // =============================================================================
 // Session Registry
@@ -31,8 +30,8 @@ import type { ConversationMessage } from '../agents/types';
 
 class SessionRegistryImpl {
   private sessions = new Map<string, AgentSession>();
-  /** Tool call slots held for calls still waiting on the policy engine. */
-  private reservedToolCalls = new Map<string, number>();
+  /** Internal flow state never enters session summaries or page responses. */
+  private labelFlows = new WeakMap<AgentSession, LabelFlow>();
   private listeners = new Set<SessionEventListener>();
 
   // Cleanup interval (10 minutes)
@@ -48,63 +47,23 @@ class SessionRegistryImpl {
   // ===========================================================================
 
   /**
-   * Create an implicit session (from ai.createTextSession).
-   * These have default capabilities (LLM only, no tools/browser).
-   */
-  createImplicitSession(
-    origin: string,
-    options: SessionOptions = {},
-    tabId?: number,
-  ): AgentSession {
-    const sessionId = crypto.randomUUID();
-    const now = Date.now();
-
-    const capabilities = getDefaultImplicitCapabilities();
-
-    const session: AgentSession = {
-      sessionId,
-      type: 'implicit',
-      origin,
-      tabId,
-      status: 'active',
-      createdAt: now,
-      lastActiveAt: now,
-      capabilities,
-      history: [],
-      options,
-      usage: {
-        promptCount: 0,
-        toolCallCount: 0,
-      },
-    };
-
-    this.sessions.set(sessionId, session);
-    this.emit({ type: 'session_created', session: this.toSummary(session) });
-
-    console.log('[SessionRegistry] Created implicit session:', sessionId, 'for', origin);
-    return session;
-  }
-
-  /**
    * Create an explicit session (from agent.sessions.create).
    * Capabilities are specified by the caller and bounded by origin permissions.
    */
   createExplicitSession(
     origin: string,
     request: CreateSessionOptions,
-    allowedTools: string[] = [],
     tabId?: number,
   ): CreateSessionResult {
     const sessionId = crypto.randomUUID();
     const now = Date.now();
 
-    // Build capabilities from request, filtered by what's allowed
-    const capabilities = buildCapabilitiesFromRequest(request.capabilities, allowedTools);
+    // Build capabilities from request
+    const capabilities = buildCapabilitiesFromRequest(request.capabilities);
 
     // Apply limits
     if (request.limits) {
       capabilities.limits = {
-        maxToolCalls: request.limits.maxToolCalls,
         expiresAt: request.limits.ttlMinutes
           ? now + request.limits.ttlMinutes * 60 * 1000
           : undefined,
@@ -126,7 +85,6 @@ class SessionRegistryImpl {
       options: request.options || {},
       usage: {
         promptCount: 0,
-        toolCallCount: 0,
       },
     };
 
@@ -183,6 +141,17 @@ class SessionRegistryImpl {
     }
 
     return session;
+  }
+
+  /** Retrieve flow state only after checking the session's origin and lifetime. */
+  getLabelFlow(sessionId: string, origin: string): LabelFlow {
+    const session = this.getValidatedSession(sessionId, origin);
+    let flow = this.labelFlows.get(session);
+    if (!flow) {
+      flow = new LabelFlow();
+      this.labelFlows.set(session, flow);
+    }
+    return flow;
   }
 
   /**
@@ -254,47 +223,6 @@ class SessionRegistryImpl {
   }
 
   /**
-   * Hold one of a session's tool call slots while the call waits for the
-   * policy engine, so parallel calls can't all be prompted for the last slot.
-   * Returns false if every slot is used or held. A session without
-   * `maxToolCalls` always has a slot. Follow with `commitToolCall` once the
-   * call is allowed, or `releaseToolCall` if it isn't.
-   */
-  reserveToolCall(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session) return false;
-    const limit = session.capabilities.limits?.maxToolCalls;
-    const held = this.reservedToolCalls.get(sessionId) ?? 0;
-    if (typeof limit === 'number' && session.usage.toolCallCount + held >= limit) {
-      return false;
-    }
-    this.reservedToolCalls.set(sessionId, held + 1);
-    return true;
-  }
-
-  /** Give back a slot held by `reserveToolCall`. */
-  releaseToolCall(sessionId: string): void {
-    const held = this.reservedToolCalls.get(sessionId) ?? 0;
-    if (held <= 1) this.reservedToolCalls.delete(sessionId);
-    else this.reservedToolCalls.set(sessionId, held - 1);
-  }
-
-  /** Count an allowed call, using the slot `reserveToolCall` held for it. */
-  commitToolCall(sessionId: string, toolName: string): void {
-    this.releaseToolCall(sessionId);
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    session.usage.toolCallCount++;
-    session.lastActiveAt = Date.now();
-    this.emit({
-      type: 'session_capability_used',
-      sessionId,
-      capability: 'tool',
-      detail: toolName,
-    });
-  }
-
-  /**
    * Add a message to session history.
    */
   addToHistory(sessionId: string, message: ConversationMessage): void {
@@ -358,41 +286,33 @@ class SessionRegistryImpl {
       return null;
     }
 
-    if (session.type === 'implicit') {
-      const newSession = this.createImplicitSession(origin, session.options, session.tabId);
-      return newSession.sessionId;
-    } else {
-      const result = this.createExplicitSession(
-        origin,
-        {
-          name: session.name ? `${session.name} (copy)` : undefined,
-          reason: session.reason,
-          capabilities: {
-            llm: session.capabilities.llm.allowed
-              ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
-              : undefined,
-            tools: session.capabilities.tools.allowedTools,
-            browser: [
-              ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
-              ...(session.capabilities.browser.interact ? ['interact' as const] : []),
-              ...(session.capabilities.browser.screenshot ? ['screenshot' as const] : []),
-            ],
-          },
-          limits: session.capabilities.limits
-            ? {
-                maxToolCalls: session.capabilities.limits.maxToolCalls,
-                ttlMinutes: session.capabilities.limits.expiresAt
-                  ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
-                  : undefined,
-              }
+    const result = this.createExplicitSession(
+      origin,
+      {
+        name: session.name ? `${session.name} (copy)` : undefined,
+        reason: session.reason,
+        capabilities: {
+          llm: session.capabilities.llm.allowed
+            ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
             : undefined,
-          options: session.options,
+          browser: [
+            ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
+            ...(session.capabilities.browser.interact ? ['interact' as const] : []),
+            ...(session.capabilities.browser.screenshot ? ['screenshot' as const] : []),
+          ],
         },
-        session.capabilities.tools.allowedTools,
-        session.tabId,
-      );
-      return result.sessionId || null;
-    }
+        limits: session.capabilities.limits
+          ? {
+              ttlMinutes: session.capabilities.limits.expiresAt
+                ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
+                : undefined,
+            }
+          : undefined,
+        options: session.options,
+      },
+      session.tabId,
+    );
+    return result.sessionId || null;
   }
 
   // ===========================================================================
@@ -406,18 +326,6 @@ class SessionRegistryImpl {
     const session = this.sessions.get(sessionId);
     if (!session || session.status !== 'active') return false;
     return session.capabilities.llm.allowed;
-  }
-
-  /**
-   * Check if a session can call a specific tool.
-   */
-  canCallTool(sessionId: string, toolName: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') return false;
-    if (!session.capabilities.tools.allowed) return false;
-
-    // Check if tool is in allowed list
-    return session.capabilities.tools.allowedTools.includes(toolName);
   }
 
   /**
@@ -524,7 +432,6 @@ class SessionRegistryImpl {
       lastActiveAt: session.lastActiveAt,
       capabilities: {
         hasLLM: session.capabilities.llm.allowed,
-        toolCount: session.capabilities.tools.allowedTools.length,
         hasBrowserAccess:
           session.capabilities.browser.readActiveTab ||
           session.capabilities.browser.interact ||
@@ -547,7 +454,7 @@ class SessionRegistryImpl {
       totalSessions: this.sessions.size,
       activeSessions: 0,
       sessionsByOrigin: {} as Record<string, number>,
-      sessionsByType: { implicit: 0, explicit: 0 } as Record<SessionType, number>,
+      sessionsByType: { explicit: 0 } as Record<SessionType, number>,
     };
 
     for (const session of this.sessions.values()) {

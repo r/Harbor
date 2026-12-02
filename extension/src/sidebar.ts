@@ -13,6 +13,7 @@ import {
 } from './sidebar-agents';
 import { AgentPanelController, type AgentBackendIO } from './sidebar-agent-controller';
 import { initOutsideAgentsSection } from './sidebar-outside-agents';
+import { initAgentTurnsSection } from './sidebar-agent-turns';
 import { AgentFormState } from './agent-form-state';
 import { buildAgentPresetDocsHint } from './agent-preset-docs-hint';
 
@@ -1738,7 +1739,34 @@ const activityFilterEffect = document.getElementById('activity-filter-effect') a
 
 if (activityPanelHeader && activityPanelToggle && activityBody) {
   setupPanelToggle(activityPanelHeader, activityPanelToggle, activityBody);
+  // Opening the panel is what clears the toolbar badge for unseen turns, so
+  // reload it now rather than on the next 5-second tick.
+  activityPanelHeader.addEventListener('click', () => {
+    if (!activityBody.classList.contains('collapsed')) loadActivity();
+  });
 }
+
+const agentTurnsListEl = document.getElementById('agent-turns-list') as HTMLDivElement | null;
+const agentTurns = agentTurnsListEl && activityBody && activityPanelToggle
+  ? initAgentTurnsSection({
+      list: agentTurnsListEl,
+      panelBody: activityBody,
+      openPanel: () => {
+        activityBody.classList.remove('collapsed');
+        activityPanelToggle.classList.remove('collapsed');
+        document.getElementById('activity-panel')?.scrollIntoView({ block: 'start' });
+      },
+      io: {
+        list: async () => {
+          const res = await browserAPI.runtime.sendMessage({ type: 'agent_turns.list' }) as {
+            ok?: boolean; turns?: import('./page-api/agent-turns').AgentTurnRecord[]; unseen?: number;
+          };
+          return res?.ok && res.turns ? { turns: res.turns, unseen: res.unseen ?? 0 } : null;
+        },
+        markSeen: async () => { await browserAPI.runtime.sendMessage({ type: 'agent_turns.mark_seen' }); },
+      },
+    })
+  : null;
 
 type AuditTraceStep = {
   tier: number;
@@ -1859,6 +1887,7 @@ function toggleActivityDetail(row: HTMLElement): void {
 async function loadActivity(): Promise<void> {
   if (!activityList || !activitySummary) return;
   const filterEffect = activityFilterEffect?.value || undefined;
+  void agentTurns?.refresh();
   try {
     const [recordsResp, summaryResp] = await Promise.all([
       browserAPI.runtime.sendMessage({
@@ -2579,7 +2608,7 @@ toolTesterHeader.addEventListener('click', () => {
 
 type SessionSummary = {
   sessionId: string;
-  type: 'implicit' | 'explicit';
+  type: 'explicit';
   origin: string;
   status: 'active' | 'suspended' | 'terminated';
   name?: string;
@@ -2587,12 +2616,10 @@ type SessionSummary = {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: {
     promptCount: number;
-    toolCallCount: number;
   };
 };
 
@@ -2662,17 +2689,14 @@ function renderSessions(sessions: SessionSummary[]): void {
   });
 
   sessionsList.innerHTML = sorted.map((session) => {
-    const typeClass = session.type === 'explicit' ? 'explicit' : 'implicit';
+    const typeClass = 'explicit';
     const statusClass = session.status === 'terminated' ? 'terminated' : '';
-    const displayName = session.name || (session.type === 'implicit' ? 'Anonymous session' : 'Agent session');
+    const displayName = session.name || 'Agent session';
     
     // Build capability badges
     const capBadges: string[] = [];
     if (session.capabilities.hasLLM) {
       capBadges.push('<span class="session-cap-badge llm">LLM</span>');
-    }
-    if (session.capabilities.toolCount > 0) {
-      capBadges.push(`<span class="session-cap-badge tools">${session.capabilities.toolCount} Tools</span>`);
     }
     if (session.capabilities.hasBrowserAccess) {
       capBadges.push('<span class="session-cap-badge browser">Browser</span>');
@@ -2698,7 +2722,6 @@ function renderSessions(sessions: SessionSummary[]): void {
         </div>
         <div class="session-stats">
           <span class="session-stat">${icon('message-circle', { size: 12 })} ${session.usage.promptCount} prompts</span>
-          <span class="session-stat">${icon('wrench', { size: 12 })} ${session.usage.toolCallCount} tool calls</span>
         </div>
         ${session.status === 'active' ? `
           <div class="session-actions" style="display:flex;gap:6px;align-items:center;">

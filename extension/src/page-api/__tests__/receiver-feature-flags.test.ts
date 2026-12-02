@@ -12,7 +12,8 @@ import type { FeatureFlags } from '../policy/feature-flags';
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: vi.fn() }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: vi.fn(),
   getBridgeConnectionState: vi.fn(() => ({ connected: false, bridgeReady: false, error: undefined })),
   checkBridgeHealth: vi.fn(async () => false),
@@ -39,16 +40,12 @@ vi.mock('../../sessions', () => ({
     listSessions: vi.fn(() => []),
     terminateSession: vi.fn(),
     recordPrompt: vi.fn(),
-    // As the real registry does for a session without maxToolCalls.
-    reserveToolCall: vi.fn(() => true),
-    releaseToolCall: vi.fn(),
-    commitToolCall: vi.fn(),
     touchSession: vi.fn(),
   },
 }));
 
 type Listener = (port: unknown) => void;
-type Reply = { id?: string; ok?: boolean; error?: { code: string; message?: string }; event?: { type: string; error?: { code: string; message?: string } } };
+type Reply = { id?: string; ok?: boolean; result?: unknown; error?: { code: string; message?: string }; event?: { type: string; error?: { code: string; message?: string } } };
 
 const ORIGIN = 'https://a.example';
 let onConnect: Listener;
@@ -114,17 +111,15 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
-  ['textGeneration', 'ai.canCreateTextSession'],
-  ['textGeneration', 'ai.createTextSession', {}],
-  ['textGeneration', 'ai.languageModel.create', {}],
-  ['textGeneration', 'ai.languageModel.capabilities'],
-  ['textGeneration', 'ai.providers.list'],
-  ['textGeneration', 'ai.providers.getActive'],
-  ['toolAccess', 'agent.tools.list'],
-  ['toolAccess', 'agent.tools.call', { tool: 'time/now', args: {} }],
-  // An explicit session's callTool sends the same message with a sessionId,
-  // which the handler doesn't validate, so it can't be an exemption.
-  ['toolAccess', 'agent.tools.call', { tool: 'time/now', args: {}, sessionId: 'made-up' }],
+  // languageModel.availability is deliberately not in this list:
+  // it always resolves, "unavailable" when textGeneration is off, never a
+  // refusal — see the dedicated describe block below.
+  ['textGeneration', 'languageModel.create', {}],
+  ['textGeneration', 'languageModel.prompt', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.promptStreaming', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.append', { sessionId: 'x', input: 'hi' }],
+  ['textGeneration', 'languageModel.clone', { sessionId: 'x' }],
+  ['textGeneration', 'languageModel.destroy', { sessionId: 'x' }],
   ['browserInteraction', 'agent.browser.activeTab.click', { ref: 'e1' }],
   ['browserInteraction', 'agent.browser.activeTab.fill', { ref: 'e1', value: 'x' }],
   ['browserInteraction', 'agent.browser.activeTab.select', { ref: 'e1', value: 'x' }],
@@ -170,18 +165,67 @@ describe('a disabled feature is refused at the receiver', () => {
   });
 });
 
+describe('languageModel.availability always resolves, never refuses', () => {
+  it('textGeneration off resolves "unavailable" rather than ERR_FEATURE_DISABLED', async () => {
+    await setFlags({ textGeneration: false });
+    const reply = await send('languageModel.availability');
+    expect(reply.ok).toBe(true);
+    expect(reply.result).toBe('unavailable');
+  });
+
+  it('textGeneration on reaches the same checkAvailability() as a direct call — still no refusal', async () => {
+    await setFlags({});
+    const reply = await send('languageModel.availability');
+    expect(reply.ok).toBe(true);
+    expect(errorCode(reply)).toBeUndefined();
+    // This file's bridge mock reports not ready and no agent configured,
+    // so the real outcome is "unavailable" here too — the point is that
+    // it's a successful answer either way, not a refusal.
+    expect(reply.result).toBe('unavailable');
+  });
+
+  it('flips back on without a reload — same background module throughout, no vi.resetModules in between', async () => {
+    await setFlags({ textGeneration: false });
+    expect((await send('languageModel.availability')).result).toBe('unavailable');
+    expect(errorCode(await send('languageModel.create', {}))).toBe('ERR_FEATURE_DISABLED');
+
+    await setFlags({ textGeneration: true });
+    expect(errorCode(await send('languageModel.create', {}))).not.toBe('ERR_FEATURE_DISABLED');
+  });
+});
+
+describe('Tool Access flips back on without a reload', () => {
+  it('agent.mcp.register rejects while off, then reaches its own checks once back on — no reload in between', async () => {
+    // No name, so once the flag allows it the handler's own payload check
+    // answers at once, without a prompt or a connection attempt.
+    const server = { url: 'https://a.example/mcp' };
+    await setFlags({ toolAccess: false });
+    expect(errorCode(await send('agent.mcp.register', server))).toBe('ERR_FEATURE_DISABLED');
+
+    await setFlags({ toolAccess: true });
+    const reply = await send('agent.mcp.register', server);
+    expect(errorCode(reply)).not.toBe('ERR_FEATURE_DISABLED');
+    expect(JSON.stringify(reply)).toContain('Missing url or name');
+  });
+});
+
 describe('text sessions follow Text Generation', () => {
-  it.each(['session.prompt', 'session.promptStreaming'])(
-    'refuses %s on a window.ai session made before Text Generation was turned off',
+  it.each(['languageModel.prompt', 'languageModel.promptStreaming'])(
+    'refuses %s on a LanguageModel session made before Text Generation was turned off',
     async (type) => {
       const created = await (async () => {
         await setFlags({});
         await permissions.grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
-        return send('ai.createTextSession', {}) as Promise<Reply & { result?: string }>;
+        // languageModel.create checks availability itself; this file's
+        // bridge mock otherwise reports not-ready for
+        // every other test here, which isn't this test's concern.
+        const { isNativeBridgeReady } = await import('../../llm/native-bridge');
+        vi.mocked(isNativeBridgeReady).mockReturnValueOnce(true);
+        return send('languageModel.create', {}) as Promise<Reply & { result?: { sessionId: string } }>;
       })();
       expect(created.ok).toBe(true);
       await setFlags({ textGeneration: false });
-      expect(errorCode(await send(type, { sessionId: created.result, input: 'hi' }))).toBe('ERR_FEATURE_DISABLED');
+      expect(errorCode(await send(type, { sessionId: created.result?.sessionId, input: 'hi' }))).toBe('ERR_FEATURE_DISABLED');
     },
   );
 

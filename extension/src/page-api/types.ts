@@ -11,7 +11,6 @@
 export type PermissionScope =
   | 'model:prompt'              // Text generation
   | 'model:tools'               // Autonomous agent (model picks and calls tools)
-  | 'model:list'                // List providers/models
   | 'mcp:tools.list'            // List available tools
   | 'mcp:tools.call'            // Execute tools
   | 'mcp:servers.register'      // Register a website-provided MCP server (BYOC)
@@ -129,9 +128,12 @@ export interface ToolResult {
 // =============================================================================
 
 /**
- * Session type - how was this session created?
+ * Session type. Only 'explicit' (from `agent.sessions.create`) is ever
+ * produced now; `LanguageModel` sessions keep their own state in
+ * page-api/handlers/language-model-handlers.ts and never go through this
+ * registry.
  */
-export type SessionType = 'implicit' | 'explicit';
+export type SessionType = 'explicit';
 
 /**
  * Session status.
@@ -148,14 +150,6 @@ export interface LLMCapabilities {
 }
 
 /**
- * Capabilities for tool access in a session.
- */
-export interface ToolCapabilities {
-  allowed: boolean;
-  allowedTools: string[];
-}
-
-/**
  * Capabilities for browser API access in a session.
  */
 export interface BrowserCapabilities {
@@ -168,16 +162,16 @@ export interface BrowserCapabilities {
  * Session limits and budgets.
  */
 export interface SessionLimits {
-  maxToolCalls?: number;
   expiresAt?: number;
 }
 
 /**
- * Full capability set for a session.
+ * Full capability set for a session. Sessions have no tool-call capability
+ * of their own (maintainer decision, 2026-12-01) — a site reaches tools
+ * through WebMCP (`document.modelContext`) or `agent.run()`, not a session.
  */
 export interface SessionCapabilities {
   llm: LLMCapabilities;
-  tools: ToolCapabilities;
   browser: BrowserCapabilities;
   limits?: SessionLimits;
 }
@@ -187,7 +181,6 @@ export interface SessionCapabilities {
  */
 export interface SessionUsage {
   promptCount: number;
-  toolCallCount: number;
   tokensUsed?: number;
 }
 
@@ -204,7 +197,6 @@ export interface SessionSummary {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: SessionUsage;
@@ -224,12 +216,10 @@ export interface CreateSessionOptions {
       provider?: string;
       model?: string;
     };
-    tools?: string[];
     browser?: ('read' | 'interact' | 'screenshot')[];
   };
   /** Session limits */
   limits?: {
-    maxToolCalls?: number;
     ttlMinutes?: number;
   };
   /** Session options */
@@ -263,11 +253,7 @@ export interface AgentSessionHandle {
   /** LLM operations (if llm.allowed) */
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
-  
-  /** Tool operations (if tools.allowed) */
-  callTool(tool: string, args?: Record<string, unknown>): Promise<unknown>;
-  listAllowedTools(): string[];
-  
+
   /** Session management */
   terminate(): Promise<void>;
 }
@@ -328,19 +314,17 @@ export interface ApiError {
   message: string;
 }
 
-// Error codes
+/**
+ * Harbor's one list of the error codes a page can see. Everything that sends
+ * a page an error uses one of these; `error-codes-list.test.ts` fails if the
+ * source emits an `ERR_*` code that isn't here.
+ */
 export const ErrorCodes = {
-  NOT_INSTALLED: 'ERR_NOT_INSTALLED',
   PERMISSION_DENIED: 'ERR_PERMISSION_DENIED',
-  SCOPE_REQUIRED: 'ERR_SCOPE_REQUIRED',
   FEATURE_DISABLED: 'ERR_FEATURE_DISABLED',
-  TOOL_NOT_ALLOWED: 'ERR_TOOL_NOT_ALLOWED',
-  TOOL_NOT_FOUND: 'ERR_TOOL_NOT_FOUND',
   TOOL_FAILED: 'ERR_TOOL_FAILED',
-  TOOL_TIMEOUT: 'ERR_TOOL_TIMEOUT',
   MODEL_FAILED: 'ERR_MODEL_FAILED',
   SESSION_NOT_FOUND: 'ERR_SESSION_NOT_FOUND',
-  BUDGET_EXCEEDED: 'ERR_BUDGET_EXCEEDED',
   HARBOR_NOT_FOUND: 'ERR_HARBOR_NOT_FOUND',
   TIMEOUT: 'ERR_TIMEOUT',
   INVALID_REQUEST: 'ERR_INVALID_REQUEST',
@@ -360,7 +344,32 @@ export const ErrorCodes = {
    * See docs/ACP_BACKEND_DESIGN.md sections 2 and 3.
    */
   AGENT_BUSY: 'ERR_AGENT_BUSY',
+  NOT_IMPLEMENTED: 'ERR_NOT_IMPLEMENTED',
+  /** LanguageModel.create()/availability(): neither backend can answer — maps to NotSupportedError. */
+  NOT_SUPPORTED: 'ERR_NOT_SUPPORTED',
+
+  // The policy engine's refusals (see POLICY_REFUSAL_CODES and
+  // docs/PERMISSIONS.md).
+  BLOCKED_BY_POLICY: 'ERR_BLOCKED_BY_POLICY',
+  QUARANTINED: 'ERR_QUARANTINED',
+  LABEL_FLOW_BLOCKED: 'ERR_LABEL_FLOW_BLOCKED',
+  UNKNOWN_ACTION: 'ERR_UNKNOWN_ACTION',
+
+  // Multi-agent registration and orchestration.
+  NOT_REGISTERED: 'ERR_NOT_REGISTERED',
+  NO_ROUTE: 'ERR_NO_ROUTE',
+
+  // agent.chat and agent.mcp calls that failed for a reason other than policy.
+  CHAT: 'ERR_CHAT',
+  CHAT_OPEN: 'ERR_CHAT_OPEN',
+  CHAT_CLOSE: 'ERR_CHAT_CLOSE',
+  MCP_DISCOVER: 'ERR_MCP_DISCOVER',
+  MCP_REGISTER: 'ERR_MCP_REGISTER',
+  MCP_UNREGISTER: 'ERR_MCP_UNREGISTER',
 } as const;
+
+/** One of Harbor's error codes. */
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
 // =============================================================================
 // Multi-Agent Types
@@ -467,8 +476,19 @@ export interface AgentInvocationRequest {
   task: string;
   /** Input data for the task */
   input?: unknown;
-  /** Timeout in milliseconds (default: 30000) */
+  /** Timeout in milliseconds (default: 30000, capped at 300000) */
   timeout?: number;
+}
+
+/**
+ * Which site's agent produced an answer. Harbor sets it from its own
+ * registry, never from the agent, so the receiver can judge how sensitive
+ * the answer is.
+ */
+export interface AgentProvenance {
+  source: 'agent';
+  origin: string;
+  agentId: AgentId;
 }
 
 /**
@@ -482,6 +502,8 @@ export interface AgentInvocationResponse {
     message: string;
   };
   executionTime?: number;
+  /** Absent when Harbor answered instead of the agent (not found, refused, timed out). */
+  provenance?: AgentProvenance;
 }
 
 /**
@@ -495,6 +517,7 @@ export interface AgentMessage {
   payload: unknown;
   correlationId?: string;
   timestamp: number;
+  provenance?: AgentProvenance;
 }
 
 /**
@@ -505,6 +528,7 @@ export interface AgentEvent {
   data: unknown;
   source: AgentId;
   timestamp: number;
+  provenance?: AgentProvenance;
 }
 
 /**

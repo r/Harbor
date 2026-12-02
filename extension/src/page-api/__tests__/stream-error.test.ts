@@ -1,6 +1,6 @@
 /// <reference types="node" />
 /**
- * A stream that fails must end the page's `for await`, whether the error
+ * A stream that fails must end the page's read loop, whether the error
  * arrives before or while the page is waiting for the next chunk.
  *
  * Runs the real injected.ts in a `vm` sandbox (as support/api-shape.ts does)
@@ -13,12 +13,11 @@ import { describe, expect, it } from 'vitest';
 import { resolveFromModule, ALL_FLAGS_TRUE } from './support/api-shape';
 
 const CHANNEL = 'harbor_page_api';
-const FLAGS_ELEMENT_ID = 'harbor-page-api-flags';
 
 type Message = { channel: string; request?: { id: string; type: string; payload?: unknown } };
 type PageApi = {
-  ai: {
-    createTextSession(): Promise<{ promptStreaming(input: string): AsyncIterable<string> }>;
+  LanguageModel: {
+    create(): Promise<{ promptStreaming(input: string): ReadableStream<string> }>;
   };
 };
 
@@ -43,8 +42,11 @@ function loadPage() {
   const sandbox = {
     window: win,
     document: {
-      getElementById: (id: string) => (id === FLAGS_ELEMENT_ID ? { textContent: JSON.stringify(ALL_FLAGS_TRUE) } : null),
+      readyState: 'complete',
+      getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     navigator: {},
     crypto: { randomUUID: () => `id-${++n}` },
@@ -53,9 +55,24 @@ function loadPage() {
     console: { ...console, log() {}, debug() {} },
     setTimeout,
     clearTimeout,
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent extends
+    // Event`, evaluated the moment the class declaration runs — not just
+    // when a page actually registers or uses it — so a vm sandbox needs
+    // these even for a test that never touches them at all. ReadableStream
+    // is `promptStreaming()`'s own return type (the Prompt API's WebIDL).
+    EventTarget,
+    Event,
+    DOMException,
+    ReadableStream,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
+
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it, then every flag on
+  // — this file's own concern is stream errors, not flags.
+  deliver({ channel: CHANNEL, contentScriptReady: true });
+  deliver({ channel: CHANNEL, flags: ALL_FLAGS_TRUE });
 
   const respond = (type: string, result: unknown) => {
     const req = requests.find((r) => r.type === type)!;
@@ -71,52 +88,52 @@ function loadPage() {
 
 async function streamingSession() {
   const page = loadPage();
-  const pending = page.api.ai.createTextSession();
+  const pending = page.api.LanguageModel.create();
   await page.tick();
-  page.respond('ai.createTextSession', 'session-1');
+  page.respond('languageModel.create', { sessionId: 'session-1', samplingMode: 'balanced' });
   const session = await pending;
-  const iterator = session.promptStreaming('hi')[Symbol.asyncIterator]();
-  return { ...page, iterator };
+  const reader = session.promptStreaming('hi').getReader();
+  return { ...page, reader };
 }
 
 const modelError = { type: 'error', error: { code: 'ERR_MODEL_FAILED', message: 'Provider unavailable' } };
 
 describe('page stream errors', () => {
-  it('rejects a next() that is already waiting when the error arrives', async () => {
-    const { iterator, streamEvent, tick } = await streamingSession();
-    const next = iterator.next();
+  it('rejects a read() that is already waiting when the error arrives', async () => {
+    const { reader, streamEvent, tick } = await streamingSession();
+    const next = reader.read();
     await tick();
-    streamEvent('session.promptStreaming', modelError, true);
+    streamEvent('languageModel.promptStreaming', modelError, true);
 
     const outcome = await Promise.race([
-      next.then(() => 'resolved', (e: Error & { code?: string }) => `${e.code}: ${e.message}`),
+      next.then(() => 'resolved', (e: DOMException) => `${e.name}: ${e.message}`),
       new Promise((r) => setTimeout(() => r('still waiting'), 50)),
     ]);
-    expect(outcome).toBe('ERR_MODEL_FAILED: Provider unavailable');
+    expect(outcome).toBe('OperationError: Provider unavailable');
   });
 
-  it('rejects the next next() when the error arrived first', async () => {
-    const { iterator, streamEvent } = await streamingSession();
-    streamEvent('session.promptStreaming', modelError, true);
-    await expect(iterator.next()).rejects.toThrow('Provider unavailable');
+  it('rejects the next read() when the error arrived first', async () => {
+    const { reader, streamEvent } = await streamingSession();
+    streamEvent('languageModel.promptStreaming', modelError, true);
+    await expect(reader.read()).rejects.toThrow('Provider unavailable');
   });
 
   it('hands over tokens that arrived before the error, then the error', async () => {
-    const { iterator, streamEvent } = await streamingSession();
-    streamEvent('session.promptStreaming', { type: 'token', token: 'a' });
-    streamEvent('session.promptStreaming', { type: 'token', token: 'b' });
-    streamEvent('session.promptStreaming', modelError, true);
+    const { reader, streamEvent } = await streamingSession();
+    streamEvent('languageModel.promptStreaming', { type: 'token', token: 'a' });
+    streamEvent('languageModel.promptStreaming', { type: 'token', token: 'b' });
+    streamEvent('languageModel.promptStreaming', modelError, true);
 
-    expect((await iterator.next()).value).toBe('a');
-    expect((await iterator.next()).value).toBe('b');
-    await expect(iterator.next()).rejects.toThrow('Provider unavailable');
+    expect((await reader.read()).value).toBe('a');
+    expect((await reader.read()).value).toBe('b');
+    await expect(reader.read()).rejects.toThrow('Provider unavailable');
   });
 
-  it('ends a waiting next() when the page stops the stream', async () => {
-    const { iterator, tick } = await streamingSession();
-    const next = iterator.next();
+  it('ends a waiting read() when the page cancels the stream', async () => {
+    const { reader, tick } = await streamingSession();
+    const next = reader.read();
     await tick();
-    await iterator.return!();
+    await reader.cancel();
 
     const outcome = await Promise.race([
       next.then((r) => (r.done ? 'done' : 'value')),

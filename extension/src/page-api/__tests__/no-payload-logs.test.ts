@@ -11,8 +11,19 @@ const SECRET = 'MARKER-7f3a-private-content';
 const mocks = vi.hoisted(() => ({ hasPermission: vi.fn() }));
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
-vi.mock('../harbor-core', () => ({
+vi.mock('../harbor-core', async () => {
+  const { LabelFlow } = await import('../../policy/label-flow');
+  return ({
+  createLabelFlow: () => new LabelFlow(),
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null),
@@ -21,7 +32,8 @@ vi.mock('../harbor-core', () => ({
     ? { tools: [] } : { content: 'ok' }),
   harborStreamRequest: vi.fn(),
   checkPageAction: vi.fn(async () => null),
-}));
+  });
+});
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getFeatureFlags: async () => ({
@@ -52,12 +64,14 @@ beforeEach(() => {
   vi.stubGlobal('chrome', {
     storage: { local: { set: vi.fn(async () => {}), get: vi.fn(async () => ({})) } },
     tabs: {
+      get: vi.fn(async () => ({ windowId: 1, incognito: false })),
       create: vi.fn(async ({ url }: { url: string }) => ({ id: 7, url, status: 'complete' })),
       onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
       onRemoved: { addListener: vi.fn() },
     },
     windows: { onRemoved: { addListener: vi.fn() } },
     runtime: {
+      getURL: () => 'chrome-extension://harbor/',
       onConnect: { addListener: vi.fn() },
       onMessage: { addListener: vi.fn() },
       onMessageExternal: { addListener: vi.fn() },
@@ -76,9 +90,11 @@ const ctx = (type: string, payload: unknown) => ({
 });
 
 describe('page requests are not logged with their content', () => {
-  it('ai.createTextSession does not log the system prompt', async () => {
-    const { handleAiCreateTextSession } = await import('../handlers/ai-handlers');
-    await handleAiCreateTextSession(ctx('ai.createTextSession', { systemPrompt: SECRET }) as never);
+  it('languageModel.create does not log the system prompt', async () => {
+    const { handleLanguageModelCreate } = await import('../handlers/language-model-handlers');
+    await handleLanguageModelCreate(ctx('languageModel.create', {
+      initialPrompts: [{ role: 'system', content: SECRET }],
+    }) as never);
     expectNoSecretLogged();
   });
 

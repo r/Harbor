@@ -127,7 +127,7 @@ So the server does **not** use `fetch()` with a stored cookie; it asks the host 
    - In the **Harbor extension**: when receiving a message from the bridge, if `type === 'host_request'`, do not treat it as an RPC response; handle it, then send `host_response` back to the bridge.
 
 2. **Request context**
-   - Thread `context: { origin?, tabId? }` from the caller of `callTool` (e.g. Web Agents or Harbor session) into the payload that eventually becomes `js.call` (and, for bridge, into `mcp.call_tool` if we ever add host_request for non-JS). So when the extension sends `js.call` to the bridge, include `context`. Bridge stores it for the duration of that call and attaches it to any `host_request`.
+   - Thread `context: { origin?, tabId? }` from the tool caller (e.g. `agent.run` or the Web Agents surface) into the payload that eventually becomes `js.call` (and, for bridge, into `mcp.call_tool` if we ever add host_request for non-JS). So when the extension sends `js.call` to the bridge, include `context`. Bridge stores it for the duration of that call and attaches it to any `host_request`.
 
 3. **Harbor → Web Agents**
    - Harbor, when it receives `host_request`, sends a message to the **Web Agents extension** (e.g. `agent.host.run` or similar) with `method`, `params`, and `context.origin`. Web Agents checks permissions for that origin, runs `browser.capturePage` or `browser.getCookies`, and returns the result to Harbor. Harbor then sends `host_response` to the bridge.
@@ -158,7 +158,7 @@ Host methods (e.g. `browser.capturePage`, `browser.getCookies`, `http.get`) are 
 
 **Rationale:** MCP servers are Harbor's domain; host_request (open tab, capture, login) exists only to serve those servers. Relying on Web Agents for this path is architecturally awkward. Centralizing browser capture (and future login flows) in Harbor keeps the stack simple: **bridge → Harbor** only. Harbor already has the needed permissions (`tabs`, `scripting`, `cookies`, `host_permissions`).
 
-**Target flow:** Bridge → Harbor (local capture) → bridge. Harbor's background handles `host_request` itself: open tab, wait for load, run `scripting.executeScript` to read content/cookies, send `host_response`. Allowed context for MCP-initiated calls: `origin: 'harbor-extension'`. Future: `browser.loginThenCapture` can also live in Harbor. Web Agents remains for the **page-facing API** (`window.ai`, etc.); it is not in the loop for MCP host_request.
+**Target flow:** Bridge → Harbor (local capture) → bridge. Harbor's background handles `host_request` itself: open tab, wait for load, run `scripting.executeScript` to read content/cookies, send `host_response`. Allowed context for MCP-initiated calls: `origin: 'harbor-extension'`. Future: `browser.loginThenCapture` can also live in Harbor. Web Agents remains for the **page-facing API** (`LanguageModel`, etc.); it is not in the loop for MCP host_request.
 
 ### 12. Summary
 

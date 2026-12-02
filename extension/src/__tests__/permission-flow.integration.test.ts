@@ -44,7 +44,7 @@ describe('permission flow integration', () => {
 
     const created = SessionRegistry.createExplicitSession(origin, {
       name: 'Article assistant',
-      capabilities: { llm: {}, tools: [], browser: ['read'] },
+      capabilities: { llm: {}, browser: ['read'] },
     });
     expect(created.success).toBe(true);
     const sessionId = created.sessionId!;

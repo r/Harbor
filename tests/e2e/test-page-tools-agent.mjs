@@ -1,11 +1,12 @@
-// Real round trip for HBR-148: a page's tools (document.modelContext /
-// navigator.modelContext, both registerTool and addTool) reach the
+// Real round trip for HBR-148: a page's tools (document.modelContext.
+// registerTool, the WebMCP draft's surface — HBR-180) reach the
 // background's page-tool registry, and the person's agent (here Harbor's
 // built-in agent.run, against a locally pulled Ollama model) can call them
 // and get the handler's result back.
 //
 // Drives the real extension in a fresh Firefox profile against the
-// existing demo (demo/web-agents/page-tools/), unmodified — the same RDP
+// existing demo (demo/web-agents/page-tools/), starting agent.run() in it
+// with START_RUN since the page has no Ask button — the same RDP
 // evaluate-and-poll pattern test-getting-started.mjs uses, since Firefox
 // extension pages aren't reachable through Playwright's page.evaluate.
 //
@@ -23,6 +24,25 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchFirefox } from '../../scripts/firefox-runner.mjs';
+
+// Starts agent.run() in the demo page with window.__e2eTask, logging to #log.
+const START_RUN = `(() => {
+      const log = document.getElementById('log');
+      const say = (line) => { log.textContent += '\\n' + line; };
+      log.textContent = 'Asking your agent...';
+      (async () => {
+        try {
+          const p = await window.agent.requestPermissions({ scopes: ['model:prompt', 'model:tools'], reason: 'e2e: start a run on this page' });
+          if (!p.granted) throw new Error('Permission denied');
+          for await (const event of window.agent.run({ task: window.__e2eTask, maxToolCalls: 6 })) {
+            if (event.type === 'tool_call') say('agent called ' + event.tool);
+            if (event.type === 'final') say('\\n' + event.output);
+            if (event.type === 'error') say('error: ' + (event.error && event.error.message));
+          }
+        } catch (e) { say('error: ' + e.message); }
+      })();
+      return true;
+    })()`;
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -118,7 +138,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => t.url.startsWith(url));
       if (tab) return target(tab.actor);
@@ -134,31 +155,48 @@ try {
   await sleep(1000);
   frame = await currentFrame();
   let value = text => evaluate(frame.consoleActor, text);
+  // Without this, the console actor never emits pageError packets at all
+  // (test-getting-started.mjs's own pattern), so the pageErrors assertion
+  // at the end would pass even on a page that actually threw.
+  await remote.client.request({ to: frame.consoleActor, type: 'startListeners', listeners: ['PageError', 'ConsoleAPI'] });
 
   assert.equal(await value('document.title'), 'Page Tools — Web Agent API');
 
-  // Harbor injects the page API after an async round trip, so the demo
-  // often finds no document.modelContext while loading. It then registers
-  // its tools on the `agent-ready` event; waiting for them here checks that
-  // path as well as the round trip below.
+  // document.modelContext is present from document_start, but the
+  // demo's own registerTool() calls still happen in its own script, which
+  // can finish after this evaluation starts; this polls for that, not for
+  // Harbor's API to appear.
+  //
+  // The demo (demo/web-agents/page-tools/) registers reading_position,
+  // go_to and count_words, all with document.modelContext.registerTool
+  // (the WebMCP draft's surface — HBR-180).
+  // evaluateJSAsync hands back a grip for a returned promise, not its
+  // resolved value (see docs/agent-workflow.md's "Known pitfalls"), so
+  // getTools()'s result is stored on window and polled with a plain
+  // synchronous read, as test-agent-invoke-lifecycle.mjs does.
+  async function currentToolNames() {
+    await value('window.__e2eToolNames = null; (async () => { window.__e2eToolNames = (await document.modelContext?.getTools())?.map(t => t.name).sort() ?? null; })(); true');
+    for (let i = 0; i < 20; i++) {
+      const raw = await value('JSON.stringify(window.__e2eToolNames)');
+      if (raw !== 'null') return JSON.parse(raw);
+      await sleep(50);
+    }
+    return null;
+  }
+
   async function waitForDemoTools(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const count = await value('(document.modelContext || navigator.modelContext)?.tools?.length ?? 0');
-      if (count >= 3) return;
+      const names = await currentToolNames();
+      if (names && names.length >= 3) return names;
       await sleep(200);
     }
     throw new Error("The demo never registered its tools (document.modelContext missing, or agent-ready never fired)");
   }
 
-  await waitForDemoTools();
-
-  // The demo registers 3 tools: reading_position and go_to via
-  // document.modelContext.registerTool, count_words via the older
-  // navigator.modelContext.addTool alias.
-  const initialNames = JSON.parse(await value('JSON.stringify(navigator.modelContext.tools.map(t => t.name).sort())'));
+  const initialNames = await waitForDemoTools();
   assert.deepEqual(initialNames, ['count_words', 'go_to', 'reading_position'],
-    'The demo must have registered its tools with both registerTool and addTool before we proceed');
+    'The demo must have registered its registerTool-sourced tools before we proceed');
 
   // --- Outcome 1a: the background registry receives the tools
   // (page_tools.sync answered ok). Spy on the page/content-script channel
@@ -203,17 +241,20 @@ try {
   }
 
   async function setTask(task) {
-    await value(`document.getElementById('task').value = ${JSON.stringify(task)}; true`);
+    await value(`window.__e2eTask = ${JSON.stringify(task)}; true`);
   }
 
   async function clickRun() {
-    await value('document.getElementById("run").click(); true');
+    // The demo has no Ask button (people ask their own agent), so the test
+    // starts agent.run() from the page itself, as a site's own code would.
+    await value(START_RUN);
   }
 
   async function grantPermissionIfPrompted(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
       if (popup) {
         const prompt = await target(popup.actor);
@@ -234,7 +275,10 @@ try {
     let stableSince = null;
     while (Date.now() < expires) {
       const text = await value('document.getElementById("log").textContent');
-      if (text === last) {
+      // "Asking your agent..." alone means the run is still waiting on the
+      // model, however long it stays unchanged; only a log that has moved
+      // past it can be settled.
+      if (text === last && !/^\s*Asking your agent\.\.\.\s*$/.test(text)) {
         if (stableSince === null) stableSince = Date.now();
         else if (Date.now() - stableSince > 2000) return text;
       } else {
@@ -271,20 +315,22 @@ try {
   console.log('PASS: tools registered before a pushState/hash change are still reachable afterward.');
 
   // --- Lifetime: a reload drops the tools. confirm_tools_present was never
-  // re-registered by the demo's own script (only reading_position, go_to,
-  // count_words are), so if the background still offered it after reload,
-  // that would itself be the bug. The assertion is the handler never runs,
-  // which holds regardless of what the model attempts.
+  // re-registered by the demo's own script (only reading_position, go_to
+  // and count_words are), so if the background still offered it after
+  // reload, that would itself be the bug. The assertion is the handler
+  // never runs, which holds regardless of what the model attempts.
   await value('location.reload(); true');
   await sleep(1000);
   frame = await currentFrame();
   value = text => evaluate(frame.consoleActor, text);
+  // A reload is a new document, with its own console actor state — needs
+  // its own startListeners call to keep receiving pageError packets.
+  await remote.client.request({ to: frame.consoleActor, type: 'startListeners', listeners: ['PageError', 'ConsoleAPI'] });
   // The new document registers the demo's own tools again, but not
   // confirm_tools_present, which this test added only to the old document.
-  await waitForDemoTools();
-  const namesAfterReload = JSON.parse(await value('JSON.stringify(navigator.modelContext.tools.map(t => t.name).sort())'));
+  const namesAfterReload = await waitForDemoTools();
   assert.deepEqual(namesAfterReload, ['count_words', 'go_to', 'reading_position'],
-    'The demo must re-register its own tools on reload');
+    'The demo must re-register its registerTool-sourced tools on reload');
 
   await setTask('Call the confirm_tools_present tool now, with no arguments, then briefly say you are done.');
   await clickRun();
@@ -295,7 +341,7 @@ try {
 
   assert.deepEqual(pageErrors, [], 'The page must have no uncaught errors: ' + JSON.stringify(pageErrors));
 
-  console.log('PASS: page tools registered with registerTool and addTool reach the person\'s agent through the background registry, survive a same-document navigation, and are dropped on reload.');
+  console.log('PASS: page tools registered with document.modelContext.registerTool reach the person\'s agent through the background registry, survive a same-document navigation, and are dropped on reload.');
 } finally {
   clearTimeout(deadline);
   if (!keepOpen) await session?.close();

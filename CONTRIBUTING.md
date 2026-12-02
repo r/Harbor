@@ -78,7 +78,7 @@ harbor/
 
 | Component | Path | Description |
 |-----------|------|-------------|
-| **Web Agent API** | `extension/src/page-api/injected.ts` | window.ai/window.agent implementation |
+| **Web Agent API** | `extension/src/page-api/injected.ts` | LanguageModel/window.agent implementation |
 | **Permission System** | `extension/src/page-api/policy/` | Origin permission grants |
 | **Native Messaging** | `bridge-rs/src/native_messaging.rs` | Stdin/stdout JSON framing |
 | **RPC Handlers** | `bridge-rs/src/rpc/` | All bridge message types |

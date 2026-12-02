@@ -70,7 +70,7 @@ async function createPageSession(name: string): Promise<string> {
     id: 'req-create',
     type: 'agent.sessions.create',
     origin: ORIGIN,
-    payload: { name, capabilities: { tools: [], browser: [] } },
+    payload: { name, capabilities: { browser: [] } },
   } as never)) as { ok: boolean; result: { sessionId: string } };
   expect(res.ok).toBe(true);
   return res.result.sessionId;
@@ -111,11 +111,6 @@ describe('sidebar session handlers', () => {
       sessions: unknown[];
     };
     expect(other.sessions).toEqual([]);
-
-    const implicitOnly = (await sidebarSend({ type: 'session.list', sessionType: 'implicit' })) as {
-      sessions: unknown[];
-    };
-    expect(implicitOnly.sessions).toEqual([]);
 
     const explicitOnly = (await sidebarSend({ type: 'session.list', sessionType: 'explicit' })) as {
       sessions: unknown[];

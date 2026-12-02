@@ -1,15 +1,19 @@
+import { LabelFlow } from '../../policy/label-flow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   harborRequest: vi.fn(), hasPermission: vi.fn(), getFeatureFlags: vi.fn(),
   harborStreamRequest: vi.fn(), resolveTextSession: vi.fn(),
-  getPermissions: vi.fn(), pageToolsForAgent: vi.fn(),
+  getPermissions: vi.fn(), pageToolsForAgent: vi.fn(), siteToolsForAgent: vi.fn(),
 }));
 vi.mock('../harbor-core', () => ({
+  createLabelFlow: () => new LabelFlow(),
+  describedBySite: (origin: string, d?: string) => `From ${new URL(origin).host}: ${d}`,
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   onHarborSessionEnded: vi.fn(() => () => {}),
   pageToolsForAgent: mocks.pageToolsForAgent,
+  siteToolsForAgent: mocks.siteToolsForAgent,
   harborRequest: mocks.harborRequest, harborStreamRequest: mocks.harborStreamRequest,
 }));
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
@@ -21,7 +25,7 @@ vi.mock('../handlers', () => ({
   resolveTextSession: mocks.resolveTextSession, recordExplicitPrompt: vi.fn(),
   restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(),
   isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-  cleanupAgentsForTab: vi.fn(), agentInvocationTabs: new Map(),
+  cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
 }));
 
 let receive: (message: unknown) => Promise<void>;
@@ -33,6 +37,7 @@ beforeEach(async () => {
   mocks.hasPermission.mockResolvedValue(true);
   mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: [] });
   mocks.pageToolsForAgent.mockResolvedValue(null);
+  mocks.siteToolsForAgent.mockResolvedValue([]);
   mocks.harborRequest.mockImplementation(async (method) => method === 'mcp.listTools'
     ? { tools: [] } : { content: 'The time is noon.' });
   const event = () => ({ addListener: vi.fn() });
@@ -81,6 +86,54 @@ describe('agent.run receiving boundary', () => {
     expect(mocks.pageToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
     const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['page_example_test_go_to']);
+  });
+
+  it("tells the built-in model a page tool's annotation hints in its description, as the site's claims", async () => {
+    mocks.pageToolsForAgent.mockResolvedValue({
+      serverId: 'page:example.test', generation: 3,
+      tools: [
+        { name: 'where', description: 'Where the reader is', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+        { name: 'go_to', description: 'Scroll to an anchor', inputSchema: { type: 'object' } },
+      ],
+    });
+    await run();
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools.map((t: { description: string }) => t.description)).toEqual([
+      'From example.test: Where the reader is. The site says this tool only reads, changing nothing.',
+      'From example.test: Scroll to an anchor',
+    ]);
+  });
+
+  it("offers the site's own server tools with no MCP grants and no allowlist, and doesn't list them twice", async () => {
+    mocks.hasPermission.mockImplementation(async (_origin, scope) => !String(scope).startsWith('mcp:'));
+    mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
+    await run();
+    expect(mocks.siteToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['site_example_test_shop_search']);
+    expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search');
+  });
+
+  it("tells the built-in model a site server tool's MCP hints in its description, and sends no other new field", async () => {
+    mocks.siteToolsForAgent.mockResolvedValue([{
+      serverId: 'site:example.test:shop', name: 'search', title: 'Search the shop', description: 'Search',
+      inputSchema: { type: 'object' }, outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false },
+    }]);
+    await run();
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search. The site says this tool only reads, changing nothing; stays within the site.');
+    expect(Object.keys(modelCall?.[1].tools[0]).sort()).toEqual(['description', 'input_schema', 'name']);
+  });
+
+  it("drops site tools from the installed-tools listing even when they're allowlisted, so they aren't offered twice", async () => {
+    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['site:example.test:shop/search', 'clock/time'] });
+    mocks.harborRequest.mockImplementation(async (method) => method === 'mcp.listTools'
+      ? { tools: [{ serverId: 'clock', name: 'time' }, { serverId: 'site:example.test:shop', name: 'search' }] }
+      : { content: 'ok' });
+    mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
+    await run();
+    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    expect(modelCall?.[1].tools.map((t: { name: string }) => t.name).sort()).toEqual(['clock_time', 'site_example_test_shop_search']);
   });
 
   it('rejects a direct transport request when Agentic Tool Use is off', async () => {
@@ -240,7 +293,7 @@ describe('agent.run receiving boundary', () => {
   });
 });
 
-describe('window.ai session promptStreaming()', () => {
+describe('agent.sessions session promptStreaming()', () => {
   it('forwards the page origin and tab on llm.chatStream', async () => {
     mocks.resolveTextSession.mockResolvedValue({ session: {
       sessionId: 's1', origin: 'https://example.test', options: {}, history: [], createdAt: 0,
@@ -251,6 +304,6 @@ describe('window.ai session promptStreaming()', () => {
     await receive({ id: 'stream-1', type: 'session.promptStreaming', origin: 'https://example.test',
       payload: { sessionId: 's1', input: 'Hi' } });
     expect(mocks.harborStreamRequest).toHaveBeenCalledWith('llm.chatStream',
-      expect.objectContaining({ origin: 'https://example.test', tabId: 1 }), 'stream-1', expect.any(AbortSignal));
+      expect.objectContaining({ origin: 'https://example.test', tabId: 1 }), 'stream-1', expect.any(AbortSignal), undefined);
   });
 });

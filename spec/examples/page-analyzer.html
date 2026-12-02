@@ -187,14 +187,7 @@
     let session = null;
     
     async function init() {
-      // Harbor injects the API asynchronously; wait for it before giving up.
-      if (typeof window.agent === 'undefined') {
-        await new Promise((resolve) => {
-          window.addEventListener('agent-ready', resolve, { once: true });
-          setTimeout(resolve, 3000);
-        });
-      }
-      if (typeof window.agent === 'undefined') {
+      if (!window.agent) {
         tabInfoEl.innerHTML = '<div class="error">Web Agent API not available</div>';
         return;
       }
@@ -205,9 +198,10 @@
       tabInfoEl.innerHTML = '<div class="loading"><div class="spinner"></div>Reading tab...</div>';
       
       try {
-        // Request permissions
+        // Request permissions. LanguageModel.create() below asks for
+        // model:prompt itself.
         const result = await window.agent.requestPermissions({
-          scopes: ['model:prompt', 'browser:activeTab.read'],
+          scopes: ['browser:activeTab.read'],
           reason: 'This demo analyzes the content of your current tab.'
         });
         
@@ -243,8 +237,8 @@
         sentimentBtn.disabled = false;
         
         // Create AI session
-        session = await window.ai.createTextSession({
-          systemPrompt: 'You are a helpful assistant that analyzes web page content. Be concise but thorough.'
+        session = await LanguageModel.create({
+          initialPrompts: [{ role: 'system', content: 'You are a helpful assistant that analyzes web page content. Be concise but thorough.' }]
         });
         
       } catch (err) {

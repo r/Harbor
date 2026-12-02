@@ -7,13 +7,20 @@ const mocks = vi.hoisted(() => ({
   hasPermission: vi.fn(),
   getPermissions: vi.fn(),
 }));
-vi.mock('../harbor-core', () => ({
+vi.mock('../harbor-core', async () => {
+  const { LabelFlow } = await import('../../policy/label-flow');
+  return ({
+  createLabelFlow: () => new LabelFlow(),
+  getSessionLabelFlow: vi.fn(() => new LabelFlow()),
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null),
   harborRequest: mocks.harborRequest,
   harborStreamRequest: vi.fn(),
-}));
+  });
+});
 vi.mock('../handlers/permission-handlers', () => ({
   hasPermission: mocks.hasPermission,
   getPermissions: mocks.getPermissions,
@@ -45,7 +52,7 @@ beforeEach(() => {
         const s = harborSessions.get(payload.sessionId as string);
         if (!s || s.terminated) throw new Error('Session not found');
         if (s.origin !== payload.origin) throw new Error('Session belongs to different origin');
-        return { session: { sessionId: payload.sessionId, origin: s.origin, status: 'active', capabilities: { hasLLM: s.hasLLM, toolCount: 0, hasBrowserAccess: false } } };
+        return { session: { sessionId: payload.sessionId, origin: s.origin, status: 'active', capabilities: { hasLLM: s.hasLLM, hasBrowserAccess: false } } };
       }
       case 'session.terminate': {
         const s = harborSessions.get(payload.sessionId as string);
@@ -146,20 +153,10 @@ describe('prompting an explicit session', () => {
   });
 
   it('refuses a session created without the llm capability', async () => {
-    const sessionId = await createExplicit({ tools: ['time/now'] });
+    const sessionId = await createExplicit({});
     const res = await handleSessionPrompt(ctx('session.prompt', { sessionId, input: 'Hi' }));
     expect(res).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('llm.chat');
-  });
-});
-
-describe('creating an explicit session', () => {
-  it("sends Harbor the origin's granted tools", async () => {
-    await createExplicit({ llm: {}, tools: ['time/now', 'fs/write'] });
-    expect(mocks.harborRequest).toHaveBeenCalledWith('session.create', expect.objectContaining({
-      origin: ORIGIN,
-      allowedTools: ['time/now'],
-    }), expect.anything());
   });
 });
 

@@ -1,17 +1,7 @@
 {
-  "ai": {
-    "canCreateTextSession": "function",
-    "createTextSession": "function",
-    "languageModel": {
-      "capabilities": "function",
-      "create": "function"
-    },
-    "providers": {
-      "getActive": "function",
-      "getConfiguredModelsMetadata": "function",
-      "list": "function",
-      "listConfiguredModels": "function"
-    }
+  "languageModel": {
+    "availability": "function",
+    "create": "function"
   },
   "agent": {
     "agents": {
@@ -78,18 +68,15 @@
       "get": "function",
       "list": "function",
       "terminate": "function"
-    },
-    "tools": {
-      "call": "function",
-      "list": "function"
     }
   },
   "modelContext": {
-    "addTool": "function",
+    "executeTool": "function",
+    "getTools": "function",
+    "ontoolactivated": "null",
+    "ontoolcancel": "null",
+    "ontoolchange": "null",
     "registerTool": "function",
-    "removeTool": "function",
-    "tools": {
-      "__array": "empty"
-    }
+    "waitForToolsUntil": "function"
   }
 }

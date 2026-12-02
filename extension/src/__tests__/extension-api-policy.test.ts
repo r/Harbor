@@ -148,13 +148,13 @@ describe('page-facing calls go through the PolicyEngine', () => {
   });
 
   it('gates session.create by the capabilities it requests', async () => {
-    setOriginGrantResolver((_o, action) => (action === 'tool.call' ? { effect: 'deny' } : null));
+    setOriginGrantResolver((_o, action) => (action === 'browser.read.activeTab' ? { effect: 'deny' } : null));
     const res = await routeExtensionApiMessage(
       {
         type: 'session.create',
         payload: {
           origin: ORIGIN,
-          options: { capabilities: { llm: { model: 'openai:gpt-x' }, tools: ['clock/now'], browser: ['read'] } },
+          options: { capabilities: { llm: { model: 'openai:gpt-x' }, browser: ['read'] } },
         },
       },
       {},
@@ -163,7 +163,7 @@ describe('page-facing calls go through the PolicyEngine', () => {
     expect(SessionRegistry.createExplicitSession).not.toHaveBeenCalled();
     expect(Audit.query({ origin: ORIGIN }).map(r => [r.action, r.effect])).toEqual([
       ['model.prompt.remote.firstParty', 'ask'],
-      ['tool.call', 'deny'],
+      ['browser.read.activeTab', 'deny'],
     ]);
   });
 });

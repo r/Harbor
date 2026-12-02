@@ -11,7 +11,7 @@ This document describes Harbor's permission system: how it decides whether an ag
 | If you are... | Read |
 |---|---|
 | Curious about the design | [Part 1: How it works](#part-1-how-it-works) |
-| Building a website that uses `window.ai` / `window.agent` | [Part 2: For site authors](#part-2-for-site-authors) |
+| Building a website that uses `LanguageModel` / `window.agent` | [Part 2: For site authors](#part-2-for-site-authors) |
 | Hacking on Harbor itself | [Part 3: For extension contributors](#part-3-for-extension-contributors) |
 | Using Harbor as your browser AI | [Part 4: For users](#part-4-for-users) |
 
@@ -25,7 +25,7 @@ Harbor's permission system is built around a different assumption: **most decisi
 
 1. A **typed, declarative policy** so the user (or their org) can decide once, in advance, what's fine — and so a tool can statically reason about what a policy will do.
 2. **Asymmetric defaults** so reading is cheap, persisting reads is opt-in, and writing is expensive.
-3. **Information-flow labels** so sensitive data can't be sent somewhere that shouldn't receive it. Today a label comes from the call itself; carrying a label from one call's output to the next call's input is designed but not built (see [Information-flow labels](#information-flow-labels)).
+3. **Information-flow labels** so sensitive data can't be sent somewhere that shouldn't receive it. A run or session carries labels from tool results into its later policy checks (see [Information-flow labels](#information-flow-labels)).
 4. A **safety net** — sensitivity gates, watchdog containment, and a non-bypassable enforcement chokepoint — that catches misbehavior automatically before a human has to react.
 
 This guide describes what Harbor does today. Where the design goes further than the code, the text says so.
@@ -45,7 +45,7 @@ Nearly every API call from a website that reaches a model, a tool, the browser o
 It answers by walking a **tier ladder**, top to bottom, returning the first decisive answer.
 
 ```
-Page calls window.ai or window.agent
+Page calls LanguageModel or window.agent
             │
             ▼
    ┌────────────────────────────────────────────┐
@@ -78,7 +78,6 @@ The typed namespace is organized by what the action actually does. These are all
 
 | Action | What it does | Effect |
 |---|---|---|
-| `model.list` | Enumerate available providers and models | metadata |
 | `model.prompt.local` | Prompt a model on this device (Firefox-ML, Chrome AI, Ollama, llamafile, Apple's on-device model) | read |
 | `model.prompt.remote.firstParty` | Prompt a remote provider the person configured | egress |
 | `model.prompt.remote.thirdParty` | Prompt a remote provider the person doesn't control | egress |
@@ -125,7 +124,7 @@ type ActionMeta = {
 
 | Effect | Examples | Default (Tier 9) |
 |---|---|---|
-| **metadata** | `model.list`, `tool.list`, `agent.discover`, `agent.run` | Allow. A rule, a denied grant or the watchdog can still refuse it or make it ask, since the default comes last. |
+| **metadata** | `tool.list`, `agent.discover`, `agent.run` | Allow. A rule, a denied grant or the watchdog can still refuse it or make it ask, since the default comes last. |
 | **read** | `model.prompt.local`, `browser.read.activeTab`, `browser.read.screenshot` | Ask |
 | **egress** | `network.egress.cross_origin`, `model.prompt.remote.thirdParty`, `model.prompt.agent` | Ask |
 | **write** | `browser.write.interact`, `browser.write.navigate`, `tool.call` | Preview |
@@ -137,10 +136,10 @@ The `destructive` and `identity` effects exist in the type, and rules can name t
 
 ### Grants
 
-When the engine asks, the person answers in Harbor's permission prompt, which offers **This time only** (the default) or **Always allow**, then **Allow** or **Deny**:
+When the engine asks, the person answers in Harbor's permission prompt, with a direct choice to deny, allow temporarily, or grant ongoing access:
 
-- *This time only* lasts ten minutes, in the tab that asked. Another tab on the same site is asked again.
-- *Always allow* lasts until the person revokes the site in the sidebar.
+- Temporary access lasts ten minutes. Harbor restricts it to the requesting tab when the request carries a tab ID. If concurrent requests from the same origin share a prompt, each requesting tab receives its own grant.
+- Ongoing access lasts until the person revokes the site in the sidebar.
 - *Deny* is remembered until revoked when the prompt came from `agent.requestPermissions()`. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat) stores only a grant; denying it refuses that one call and stores nothing.
 
 Persisting a grant only after repeated trusted use, and a separate session-length grant, are designed but not built.
@@ -161,19 +160,18 @@ The label set, in order of severity:
 
 **What's built.** The engine works out a call's labels at Tier 2 from the call itself:
 
-- **A host**, through a built-in list in `sensitivity.ts`: sign-in providers (Google, Microsoft, Apple, Okta) carry `credentials` and `identity`; Stripe and PayPal carry `payments`, and bank-like names carry `payments` and `identity`; Gmail, Outlook, Slack, Notion and Google Docs carry `confidential`; patient-portal names carry `regulated` and `identity`. There's no setting to extend the list. Page browser calls record their host without classifying it (see [Page calls](#page-calls)). The one call that does classify its host, a remote A2A agent (`agent.delegate.remote`), has no page entry point, so in practice no call's host is classified today.
+- **A host**, through a built-in list in `sensitivity.ts`: sign-in providers (Google, Microsoft, Apple, Okta) carry `credentials` and `identity`; Stripe and PayPal carry `payments`, and bank-like names carry `payments` and `identity`; Gmail, Outlook, Slack, Notion and Google Docs carry `confidential`; patient-portal names carry `regulated` and `identity`. There's no setting to extend the list. Page browser calls record their host without classifying it (see [Page calls](#page-calls)). For page-owned tool results in a run or session, Harbor classifies the origin of the page that supplied the tool. A remote A2A agent call also classifies its host.
 - **A tool's manifest**, from its `riskTags` (`credentials`, `payments`, `identity`, `regulated`, `confidential` and a few synonyms), or, with no tags, from a tool name that suggests secrets or payments. No caller passes a tool manifest to the engine yet.
-- **The input's own labels**, when the caller supplies them. No caller does yet.
+- **Labels from earlier calls.** A run or session accumulates labels. Each subsequent model or tool call in that context checks the accumulated set, even if the page supplies fresh text. The labels expire with that run or session.
 
 At Tier 3, the engine compares those labels with the action's `acceptsLabels` and denies the call with `ERR_LABEL_FLOW_BLOCKED` if it carries any label the action doesn't accept. There's no "ask" outcome here. What each action accepts is fixed in `actions.ts`: `model.prompt.local` accepts every label, `browser.write.interact` accepts `credentials` and `payments` (so a page can be filled in), `model.prompt.remote.firstParty`, `model.prompt.agent` and `network.egress.same_origin` accept `confidential`, and every other action accepts none.
 
 **Not built yet.**
 
-- Carrying a label from one call's output to a later call's input, across a session or an agent run. The engine computes an output label set for each decision, but nothing passes it on.
 - Labelling page content as it's read (a password field in the page text, a `<meta name="harbor:confidential">` tag). The element classifier in `sensitivity.ts` exists but the engine doesn't call it.
 - Per-destination exceptions in the policy file, such as letting `confidential` data reach one company's API.
 
-So Tier 3 never fires today, and a site can't yet be stopped from reading a sensitive page and sending what it read somewhere else, unless a rule, a grant or the watchdog stops it. A page's calls never see `ERR_LABEL_FLOW_BLOCKED`.
+For example, a tool on a payments site can supply a result to a run. A later prompt to a remote model in that run fails because the destination does not accept the payments label. Standalone browser reads have no session identity. A separate session in the same tab starts with its own empty set.
 
 ## The policy file
 
@@ -283,14 +281,14 @@ A manifest's risk tags would count from any source, since they only make a tool 
 
 ## Sessions
 
-A **session** is origin-bound state for a task: the capabilities it requested, its limits (`maxToolCalls`, TTL), its history, and its usage so far. Each session is bound to:
+A **session** is origin-bound state for a task: the capabilities it requested, its limits (TTL), its history, and its usage so far. Each session is bound to:
 
 - An origin (the requesting site)
-- The capabilities it asked for: model access, a list of tools, browser access
+- The capabilities it asked for: model access, browser access
 
-Authority comes from the origin's grants — the permission prompt, `agent.requestPermissions`, per-tool allowlists — checked against the policy engine's tiers on every call. The engine sees the origin and the action, not the session. Harbor's background also refuses a prompt on a session that didn't ask for model access. The session's tool list and browser access are kept only by Harbor's page script, so a page can always use what its origin was granted. Treat the origin's grants as the boundary.
+Authority comes from the origin's grants — the permission prompt, `agent.requestPermissions`, per-tool allowlists — checked against the policy engine's tiers on every call. The engine sees the origin and the action, not the session. Harbor's background also refuses a prompt on a session that didn't ask for model access. The session's browser access is kept only by Harbor's page script, so a page can always use what its origin was granted. Treat the origin's grants as the boundary.
 
-Session tool budgets are enforced in the background, against the session's `maxToolCalls`; calls past the budget fail with `ERR_BUDGET_EXCEEDED` without running the tool. Before the policy engine checks a `callTool()`, the call holds one of the session's slots (`SessionRegistry.reserveToolCall`). If the engine allows it, the slot is counted (`commitToolCall`); if the engine refuses it (a deny rule, a quarantined origin, a declined prompt), the slot is given back. A call refused by the page-side permission or allowlist check never holds a slot. So refused calls don't count against the budget, and a call whose tool runs and fails does. A call that finds every slot counted or held is refused before the policy engine, so it never prompts, and parallel calls can't each be prompted for the last slot. While one call's prompt is open, its slot stays held: another call that needs it is refused, even if the person then declines the first.
+Sessions carry no tool capability: there is no session `tools` list, no `callTool()`/`listAllowedTools()`, and no session `maxToolCalls` limit. A page reaches its own tools through `document.modelContext`; the person's installed tools are reachable only through their agent, in `agent.run()` or `agent.chat.open()`, under `mcp:tools.list`/`mcp:tools.call` and the origin's tool allowlist — not through a session.
 
 ### Getting more authority later
 
@@ -322,11 +320,11 @@ normal
 | 20 tool calls | flagged |
 | 60 tool calls | restricted |
 | 5 cross-origin egresses (a page's own `fetch` isn't counted) | restricted (can't fire yet) |
-| 3 distinct sensitive labels (no window) | restricted (can't fire yet) |
-| 3 label-flow blocks | quarantined (can't fire yet) |
+| 3 distinct sensitive labels (no window) | restricted |
+| 3 label-flow blocks | quarantined |
 | 5 consecutive denials (no window) | quarantined |
 
-Only the tool-call and consecutive-denial triggers can fire today. The egress count takes only non-page fetches and third-party prompts, and Harbor produces neither; reads only ever carry `confidential`, so three distinct labels can't appear; and Tier 3 never denies (see [Information-flow labels](#information-flow-labels)).
+The egress count takes only non-page fetches and third-party prompts. Page-owned tool outputs can result in label-flow blocks when the next destination refuses their labels.
 
 The state only tightens: an origin never steps back down on its own. It clears when the extension restarts, since the counts live in memory. A `watchdog.resetOrigin` message exists, but nothing in Harbor sends it, and nothing shows an origin's state. The thresholds are `DEFAULT_THRESHOLDS` in `extension/src/policy/watchdog.ts`.
 
@@ -356,11 +354,11 @@ The full shape is `AuditRecord` in `extension/src/policy/audit.ts`. It records i
 
 ### Page calls
 
-Harbor injects the page API (`window.ai`, `window.agent`, `navigator.modelContext`) itself, from `extension/src/page-api/`. A page's calls arrive over a port from Harbor's own content script, and Harbor takes the page's origin and tab from the browser's record of that port (`port.sender`), never from the message. The page API calls the rest of Harbor in-process through `page-api/harbor-core.ts`. Harbor runs each model and tool call through the PolicyEngine under that origin: `llm.chat`, `llm.chatStream`, `mcp.listTools`, `mcp.callTool`, `session.create` (one check per requested capability), and the model listings behind `window.ai.providers.*` (as `model.list`, after the site's `model:list` grant). A built-in `agent.run` therefore appears in the audit log as its tool listing (when the site holds `mcp:tools.list`), each model prompt and each tool call, in order. An ACP run skips listing Harbor’s installed tools and its `tool.list` policy check, since that backend does not use them; its prompts are checked as described below. A prompt is classified as local or remote by the model it will run on, as the native bridge reports it: a model is local when its provider runs on this machine (Ollama, llamafile, LM Studio, Apple's on-device model), including a provider instance the person named, such as `my-ollama:llama3`. Harbor's in-browser models (`local:`, `firefox-ml:`, `chrome-ai:`) are always local. A prompt that names no model, as every `agent.run` prompt does, runs on the bridge's default model and is classified by that model. If the bridge can't say, or the default model is unknown, the prompt counts as remote. With an older bridge that can't answer the question, Harbor classifies by the model's name instead, so a named instance counts as remote. A call without an origin is rejected.
+Harbor injects the page API (`LanguageModel`, `window.agent`, `document.modelContext`) itself, from `extension/src/page-api/`. A page's calls arrive over a port from Harbor's own content script, and Harbor takes the page's origin and tab from the browser's record of that port (`port.sender`), never from the message. The page API calls the rest of Harbor in-process through `page-api/harbor-core.ts`. Harbor runs each model and tool call through the PolicyEngine under that origin: `llm.chat`, `llm.chatStream`, `mcp.listTools`, `mcp.callTool`, `session.create` (one check per requested capability). A built-in `agent.run` therefore appears in the audit log as its tool listing (when the site holds `mcp:tools.list`), each model prompt and each tool call, in order. An ACP run skips listing Harbor’s installed tools and its `tool.list` policy check, since that backend does not use them; its prompts are checked as described below. A prompt is classified as local or remote by the model it will run on, as the native bridge reports it: a model is local when its provider runs on this machine (Ollama, llamafile, LM Studio, Apple's on-device model), including a provider instance the person named, such as `my-ollama:llama3`. Harbor's in-browser models (`local:`, `firefox-ml:`, `chrome-ai:`) are always local. A prompt that names no model, as every `agent.run` prompt does, runs on the bridge's default model and is classified by that model. If the bridge can't say, or the default model is unknown, the prompt counts as remote. With an older bridge that can't answer the question, Harbor classifies by the model's name instead, so a named instance counts as remote. A call without an origin is rejected.
 
-When the person has selected an ACP agent (`harbor_agent_backend`; docs/ACP_BACKEND_DESIGN.md), a prompt runs on that agent instead of Harbor's own model, and is classified as `model.prompt.agent` rather than any `model.prompt.remote.*` action — `page-api/harbor-core.ts`'s `requireAgentPromptAction` runs the same `requireAction` gate right before every `session/prompt`, on both `agent.run` and a `window.ai` text session's own prompt loop, in addition to the pre-existing `model:prompt` origin-grant check. A denial there ends the run or turn with `ERR_PERMISSION_DENIED`, and is still recorded in the audit log under `model.prompt.agent` like any other decision.
+When the person has selected an ACP agent (`harbor_agent_backend`; docs/ACP_BACKEND_DESIGN.md), a prompt runs on that agent instead of Harbor's own model, and is classified as `model.prompt.agent` rather than any `model.prompt.remote.*` action — `page-api/harbor-core.ts`'s `requireAgentPromptAction` runs the same `requireAction` gate right before every `session/prompt`, on both `agent.run` and a `LanguageModel` session's own prompt loop, in addition to the pre-existing `model:prompt` origin-grant check. A denial there ends the run or turn with `ERR_PERMISSION_DENIED`, and is still recorded in the audit log under `model.prompt.agent` like any other decision.
 
-A page's own chat (`agent.chat.open`, `handlers/page-chat-handlers.ts`) joins the same two calls on this backend: each message is gated as `model.prompt.agent`, through the same `requireAction` chokepoint — this is also where the scope's own ask/preview surfaces the consent prompt, since page chat (unlike `window.ai`/`agent.run`) has no separate `requestPermissions()` step of its own. The message then runs on the chat's own agent session, one `AcpTextSession` per open chat (`handlers/page-chat-agent-sessions.ts`), reusing the `window.ai` text-session implementation rather than a second one — so the same per-turn `requireAgentPromptAction` check, the per-site agent cap, and the backend-scoped grant matching all apply to page chat exactly as they do to a `window.ai` session. With no agent selected, page chat is unchanged: each message is still classified as `model.prompt.local`/`model.prompt.remote.firstParty` and answered by Harbor's own `llm.chat`.
+A page's own chat (`agent.chat.open`, `handlers/page-chat-handlers.ts`) joins the same two calls on this backend: each message is gated as `model.prompt.agent`, through the same `requireAction` chokepoint — this is also where the scope's own ask/preview surfaces the consent prompt, since page chat (unlike `LanguageModel`/`agent.run`) has no separate `requestPermissions()` step of its own. The message then runs on the chat's own agent session, one `AcpTextSession` per open chat (`handlers/page-chat-agent-sessions.ts`), reusing the `LanguageModel` session implementation rather than a second one — so the same per-turn `requireAgentPromptAction` check, the per-site agent cap, and the backend-scoped grant matching all apply to page chat exactly as they do to a `LanguageModel` session. With no agent selected, page chat is unchanged: each message is still classified as `model.prompt.local`/`model.prompt.remote.firstParty` and answered by Harbor's own `llm.chat`.
 
 Browser and tab calls go through the same check, after the page API has checked the site's grant:
 
@@ -380,23 +378,23 @@ Browser and tab calls go through the same check, after the page API has checked 
 
 The host is recorded in the audit log, and a policy rule can match it (for example, deny `network.egress.cross_origin` to one host). Harbor doesn't classify these hosts as sensitive, though: a page opening, navigating to or fetching a bank or a document site isn't moving data there that it didn't already have, so these calls are never refused at the information-flow tier. A page's own `fetch` also doesn't count toward the watchdog's cross-origin egress limit, because a site can already call `fetch` freely from its page. A `fetch` redirected to another origin is checked again at its final URL: if that's refused, the page gets the refusal instead of the response (the request itself has already been sent).
 
-If a rule or the watchdog makes Harbor ask before a page call (a browser call, a model prompt, a tool call, creating a session, a call to or from another agent, or opening the chat), and the page gives up waiting (its request times out: after 30 seconds by default, 2 minutes for creating a text session, 5 minutes for `agent.requestPermissions()` and 10½ minutes for a session prompt; or it cancels an `agent.run` or a stream), the call isn't performed even if the person then allows it.
+If a rule or the watchdog makes Harbor ask before a page call (a browser call, a model prompt, a tool call, creating a session, a call to or from another agent, or opening the chat), and the page gives up waiting (its request times out: after 30 seconds by default, 7 minutes for creating a `LanguageModel` session, 5 minutes for `agent.requestPermissions()` and 10½ minutes for a session prompt; or it cancels an `agent.run` or a stream), the call isn't performed even if the person then allows it.
 
-A few page calls aren't checked by the PolicyEngine, on purpose. `agent.sessions.get()`, `list()` and `terminate()` only see or end the calling site's own sessions, which it created after the person allowed it; Harbor scopes them to the origin, so they reach nothing new. Harbor's usage bookkeeping after a prompt (`session.recordUsage`) follows a prompt that was already checked, and the readiness probe behind `window.ai.canCreateTextSession()` and `ai.languageModel.capabilities()` (`system.getCapabilities`) only reports whether Harbor is ready. Creating a `window.ai` text session checks only the site's `model:prompt` grant; each of its prompts is then checked by the engine. Several agent and chat calls are also unchecked: `agent.agents.getInfo()`, `list()` and `unsubscribe()`, registering an invocation or message handler, `agent.chat.canOpen()` and `close()`, and `agent.mcp.discover()`. Apart from these and the permission checks themselves (`permissions.check` and `permissions.request`), a page can't reach any other message type in Harbor's router.
+A few page calls aren't checked by the PolicyEngine, on purpose. `agent.sessions.get()`, `list()` and `terminate()` only see or end the calling site's own sessions, which it created after the person allowed it; Harbor scopes them to the origin, so they reach nothing new. Harbor's usage bookkeeping after a prompt (`session.recordUsage`) follows a prompt that was already checked, and the readiness probe behind `LanguageModel.availability()` (`system.getCapabilities`) only reports whether Harbor is ready, and needs no grant. Creating a `LanguageModel` session (`LanguageModel.create()`) asks for the site's `model:prompt` grant itself if the site doesn't already have it, rejecting with `NotAllowedError` on Deny; each of its prompts is then checked by the engine. Several agent and chat calls are also unchecked: `agent.agents.getInfo()`, `list()` and `unsubscribe()`, registering an invocation or message handler, `agent.chat.canOpen()` and `close()`, and `agent.mcp.discover()`. Apart from these and the permission checks themselves (`permissions.check` and `permissions.request`), a page can't reach any other message type in Harbor's router.
 
-Harbor holds the only store of per-origin grants and the only consent prompt. The page API checks Harbor's store (`permissions.check`) before each page call, and `agent.requestPermissions()` goes to Harbor's prompt (`permissions.request`). So a site revoked in Harbor's sidebar is refused on its next call. That includes work the site started while it still held the grant: every prompt on an open text session (`window.ai` or `agent.sessions.create`), and every model turn of a running `agent.run`, re-checks `model:prompt`. Revoking the site, or a one-time grant expiring, stops the next one. This holds in Safari too: its build injects the same page API.
+Harbor holds the only store of per-origin grants and the only consent prompt. The page API checks Harbor's store (`permissions.check`) before each page call, and `agent.requestPermissions()` goes to Harbor's prompt (`permissions.request`). So a site revoked in Harbor's sidebar is refused on its next call. That includes work the site started while it still held the grant: every prompt on an open text session (`LanguageModel` or `agent.sessions.create`), and every model turn of a running `agent.run`, re-checks `model:prompt`. Revoking the site, or a one-time grant expiring, stops the next one. This holds in Safari too: its build injects the same page API.
 
-**Grants for `model:prompt`/`model:tools` are backend-scoped, but only the *allow* half is** (`policy/backend-grant.ts`). An **allow** records which backend — `builtin`, or `acp:<agentId>` — it was given for, and counts only while that's still the selected backend (`harbor_agent_backend`); switching to a different ACP agent, or back to the built-in model, doesn't erase an allow, it stops (or resumes) it counting. Allows for different backends are stored side by side (keyed by backend), so granting under one agent doesn't overwrite another backend's own allow, and switching back restores it. A **deny**, by contrast, is universal (maintainer decision): once denied, the scope is denied under every backend, including one that never had an allow of its own, until the person grants it again. A grant made before any of this existed has no recorded backend and counts as `builtin`. This is enforced at both grant-lookup paths page calls use — `checkPermissions`/`getPermissionStatus` (what `hasPermission` reads for `window.ai` and `agent.run`'s own pre-check) and `lookupOriginGrant` (the typed-action engine's Tier 8, which `requireAgentPromptAction` goes through too) — so all three see the same answer. Every other scope is unaffected. The sidebar's per-site permission list (`listAllPermissions`) shows every backend's own allow as its own badge, labelled by backend (e.g. "Prompt (goose)", "Prompt (built-in)") — the flat `scopes` field alone would miss these the moment any backend-scoped allow exists, which would make a site holding only one disappear from the list, with no "Revoke" button to find it under. "Revoke" still wipes the whole origin's stored record, including every backend's allow, in one step.
+**Grants for `model:prompt`/`model:tools` are backend-scoped, but only the *allow* half is** (`policy/backend-grant.ts`). An **allow** records which backend — `builtin`, or `acp:<agentId>` — it was given for, and counts only while that's still the selected backend (`harbor_agent_backend`); switching to a different ACP agent, or back to the built-in model, doesn't erase an allow, it stops (or resumes) it counting. Allows for different backends are stored side by side (keyed by backend), so granting under one agent doesn't overwrite another backend's own allow, and switching back restores it. A **deny**, by contrast, is universal (maintainer decision): once denied, the scope is denied under every backend, including one that never had an allow of its own, until the person grants it again. A grant made before any of this existed has no recorded backend and counts as `builtin`. This is enforced at both grant-lookup paths page calls use — `checkPermissions`/`getPermissionStatus` (what `hasPermission` reads for `LanguageModel` and `agent.run`'s own pre-check) and `lookupOriginGrant` (the typed-action engine's Tier 8, which `requireAgentPromptAction` goes through too) — so all three see the same answer. Every other scope is unaffected. The sidebar's per-site permission list (`listAllPermissions`) shows every backend's own allow as its own badge, labelled by backend (e.g. "Prompt (goose)", "Prompt (built-in)") — the flat `scopes` field alone would miss these the moment any backend-scoped allow exists, which would make a site holding only one disappear from the list, with no "Revoke" button to find it under. "Revoke" still wipes the whole origin's stored record, including every backend's allow, in one step.
 
 A mismatch — the live backend's allow doesn't cover the current backend, or a universal deny is in force — fails the call with `ERR_PERMISSION_DENIED`; Harbor does **not** silently re-prompt on the site's behalf. The site has to call `agent.requestPermissions()` again, which shows Harbor's prompt naming whichever backend is selected at that moment. The prompt itself is stamped with the backend it named when it was shown, not whatever happens to be selected when the person answers it: if the selection changes while the prompt is still open, the grant records the backend the prompt asked about, so it can end up not matching the (now different) live selection, and the site's next call is asked again, correctly, rather than silently granted for the wrong backend.
 
-**Switching `harbor_agent_backend` also ends work already running on the backend being left**, not just changes what a later call uses: every live ACP-backed `window.ai` text session is destroyed (a later `session.prompt` on one gets the same `ERR_SESSION_NOT_FOUND` an explicit `session.destroy` already produces), and an in-flight ACP `agent.run` is cancelled with `ERR_AGENT_FAILED` / "The agent was changed." (`page-api/acp-backend-generation.ts`). As defence in depth, an ACP text session's own per-turn check also judges its grant against the backend it was actually created on, not a live read of the current selection — in case one somehow outlives the switch.
+**Switching `harbor_agent_backend` also ends work already running on the backend being left**, not just changes what a later call uses: every live ACP-backed `LanguageModel` session is destroyed (a later `session.prompt` on one gets the same `ERR_SESSION_NOT_FOUND` an explicit `session.destroy` already produces), and an in-flight ACP `agent.run` is cancelled with `ERR_AGENT_FAILED` / "The agent was changed." (`page-api/acp-backend-generation.ts`). As defence in depth, an ACP text session's own per-turn check also judges its grant against the backend it was actually created on, not a live read of the current selection — in case one somehow outlives the switch.
 
 The older, separate Web Agents API extension no longer injects anything, and Harbor no longer accepts a message or connection from it, or from any other extension: there is no cross-extension entry point left to reach.
 
-For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. For most page calls that's because the page API has just checked the grant in Harbor's store. Creating a session is the exception: `session.create` checks only `model:prompt` and `mcp:tools.call`, so a session's browser capabilities are recorded as consented without a browser grant. Each browser call still checks its own grant when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
+For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. For most page calls that's because the page API has just checked the grant in Harbor's store. Creating a session is the exception: `session.create` checks only `model:prompt` (sessions carry no tool capability), so a session's browser capabilities are recorded as consented without a browser grant. Each browser call still checks its own grant when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
 
-The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Calling or messaging another agent on this device (`agent.invoke`, `agent.message`) doesn't count as one: the call itself changes nothing, and the other agent's own actions are checked separately. So once a site holds `agents:invoke` or `agents:message`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again.
+The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Calling or messaging another agent on this device (`agent.invoke`, `agent.message`) doesn't count as one: the call itself changes nothing, and the other agent's own actions are checked separately. So once a site holds `agents:invoke` or `agents:message`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again. If that tab also chooses Allow once, both tabs keep their grants, each running out ten minutes after its own answer (`policy/once-grants.ts`).
 
 A site's tool allowlist is deny-by-default: a site with no allowlist may call no tools.
 
@@ -407,6 +405,8 @@ If you're building a page, open Harbor's sidebar's **Activity** section to see e
 The sidebar's **Activity** section lists these records, newest first, with a summary at the top, filterable by outcome (allowed, prompted, previewed, denied). Each row has a **Why?** link that shows the reason, the resource ids, the labels in and out, any error code, and the trace through the tiers.
 
 This is also what makes silent decisions visible. If the engine auto-allowed a tool call because of a policy rule, the person sees that in the feed.
+
+Above Harbor's decisions, the feed lists each turn a site ran on the person's own agent: the site, the API, the prompt, the agent's own tool calls and how the turn ended. Those tools are the agent's, not Harbor's, so no policy decision covers them; this list is how the person learns what the agent did when the page didn't show it. A turn that used tools and ended without the page getting its answer puts a count on Harbor's toolbar button. Opening the feed clears it, and the sidebar opens the feed by itself when there's such a turn. On Firefox, where the button opens the server directory, the directory says so and links to the sidebar. Harbor keeps the newest 200 turns. There's no way yet to clear them by hand. See `docs/ACP_BACKEND_DESIGN.md` section 3.
 
 **Not built yet:** filtering by time or site, and acting on a row (revoking that grant, or adding a rule from it). The **Site permissions** section's **Revoke** clears all of a site's grants.
 
@@ -439,7 +439,7 @@ Nothing would be exported by default.
 
 # Part 2: For site authors
 
-This is what you, as an author of a website using `window.ai` and `window.agent`, need to know.
+This is what you, as an author of a website using `LanguageModel` and `window.agent`, need to know.
 
 ## The short version
 
@@ -456,19 +456,18 @@ const session = await agent.requestCapabilities({
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
   ],
-  budget: { maxToolCalls: 10, ttlMinutes: 30 },
+  budget: { ttlMinutes: 30 },
   reason: 'Read this page and draft a fix.',
 });
 ```
 
-`requestCapabilities()` takes `require` and `optional` lists of `{ action, server?, toolNames? }`, an optional `budget` of `maxToolCalls` and `ttlMinutes`, and a `name` and `reason`. It turns three kinds of action into a session's capabilities: any `model.prompt.*` becomes model access, `tool.call` with a `server` becomes tools, and `browser.*` becomes browser access. Anything else (`network.egress.*`, `agent.*`, `chat.open`, a `tool.call` without a `server`) is ignored. It doesn't prompt for grants itself:
+`requestCapabilities()` takes `require` and `optional` lists of `{ action }`, an optional `budget` of `ttlMinutes`, and a `name` and `reason`. It turns two kinds of action into a session's capabilities: any `model.prompt.*` becomes model access, and `browser.*` becomes browser access. Anything else (`network.egress.*`, `agent.*`, `chat.open`, `tool.call`) is ignored — sessions carry no tool capability. It doesn't prompt for grants itself:
 
-- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access and `mcp:tools.call` for tools. Browser access isn't checked against a grant when the session is created, unless the site has *denied* it, which fails the request; each browser call checks its own grant when it's made.
+- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access. Browser access isn't checked against a grant when the session is created, unless the site has *denied* it, which fails the request; each browser call checks its own grant when it's made.
 - An **optional** capability whose grant the site lacks is left out of the session quietly.
-- **Tools** are narrowed to the site's tool allowlist (the tools named when it was granted `mcp:tools.call`). A tool outside it is left out quietly, even if required. Name the tools: a `tool.call` with a `server` and no `toolNames` asks for `server/*`, which matches only if the allowlist holds that exact entry.
 - A policy refusal (a deny rule, a quarantine, a declined prompt) fails the request with the policy engine's code.
 
-`session.capabilities` describes what the session can use: `{ llm, tools, browser, limits }`.
+`session.capabilities` describes what the session can use: `{ llm, browser, limits }`.
 
 A few things worth knowing up front:
 
@@ -484,16 +483,15 @@ A few things worth knowing up front:
 // Good
 await agent.requestCapabilities({
   require: [
-    { action: 'tool.call', server: 'memory', toolNames: ['save_memory', 'search_memories'] },
+    { action: 'model.prompt.local' },
   ],
-  reason: 'Save and search your notes across sessions',
+  reason: 'Draft a reply using the page you have open',
 });
 
 // Bad — broad, unjustified, dishonest
 await agent.requestCapabilities({
   require: [
     { action: 'model.prompt.remote.thirdParty' },
-    { action: 'tool.call' },
     { action: 'browser.read.activeTab' },
     { action: 'browser.write.interact' },
     { action: 'browser.write.navigate' },
@@ -509,7 +507,7 @@ The `reason` string you pass to `agent.requestPermissions()` appears in the prom
 
 A prompt that runs on a model on this device is checked as `model.prompt.local`, a read; one that runs on a remote provider is checked as `model.prompt.remote.firstParty`, an egress; and one on the person's own agent is `model.prompt.agent`. Harbor decides which from the model the prompt actually runs on (see [Page calls](#page-calls)). The person picks that model, not your request: asking for `model.prompt.local` in `requestCapabilities()` gives the same model access as any other `model.prompt.*`. (`model.prompt.remote.thirdParty` exists for rules, but no prompt is classified that way yet.)
 
-What you can do is say in your `reason` why you need a model at all. (`window.ai.createTextSession()` and `agent.sessions.create()` can name a model; `requestCapabilities()` can't.)
+What you can do is say in your `reason` why you need a model at all. Neither `LanguageModel.create()` nor `agent.sessions.create()` can name a model: the person picks their model or agent in Harbor.
 
 ### 2. Ask for scopes that belong together at once
 
@@ -584,7 +582,9 @@ Errors carry a `code` and a `message`. The codes to expect:
 
 ```ts
 try {
-  await agent.tools.call({ tool: 'filesystem/delete_file', args: { path } });
+  for await (const event of agent.run({ task: 'Delete the draft file', tools: ['filesystem/delete_file'] })) {
+    if (event.type === 'error') throw Object.assign(new Error(event.error), { code: event.code });
+  }
 } catch (err) {
   switch (err.code) {
     case 'ERR_PERMISSION_DENIED':
@@ -599,10 +599,6 @@ try {
       break;
     case 'ERR_LABEL_FLOW_BLOCKED':
       // The input carries a data label this action doesn't accept.
-      // Reserved: a page's calls don't carry labels yet.
-      break;
-    case 'ERR_BUDGET_EXCEEDED':
-      // The session used up its maxToolCalls.
       break;
     case 'ERR_FEATURE_DISABLED':
       // The person switched this family of the API off in the sidebar.
@@ -618,31 +614,46 @@ Treat `ERR_BLOCKED_BY_POLICY`, `ERR_LABEL_FLOW_BLOCKED`, and `ERR_QUARANTINED` a
 
 These are the policy engine's codes, and Harbor reports them as is wherever its policy check refuses a page's call:
 
-- `agent.tools.call()` and a session's `callTool()` throw them.
 - `agent.sessions.create()` and `agent.requestCapabilities()` throw them when creating the session is refused.
-- A `window.ai` text session's `prompt()` throws them, and `promptStreaming()` ends with them, when the session runs on Harbor's own model.
+- A `LanguageModel` session's `prompt()` throws them, and `promptStreaming()` ends with them, when the session runs on Harbor's own model.
 - `agent.run()` on Harbor's own model ends with them as its `error` event when its tool list or a model call is refused.
 - `agent.browser.*` calls (page interaction, screenshots, reading the page, navigation, `fetch` and the tab calls) throw them.
 - `agent.agents.*` calls (registering, discovering, invoking and messaging agents, and orchestration) and `agent.chat.open()` throw them.
 - `agent.mcp.register()` throws them. It's checked as `mcp.server.register` and needs the `mcp:servers.register` grant, which asks by default, before Harbor connects to the site's server. It refuses a server that isn't on the page's origin (or, from a loopback page such as `localhost`, on a loopback host) with `ERR_PERMISSION_DENIED`, before asking. `agent.mcp.unregister()` isn't checked, since it only drops a connection; it can only drop a server the same page registered in the same tab. An unknown server id, or one registered in another tab, fails with `ERR_MCP_UNREGISTER`.
 
-When the person has chosen an ACP agent to answer, each prompt is still checked by the policy engine, as `model.prompt.agent`; a refusal there is `ERR_PERMISSION_DENIED`. Failures from the agent itself use the ACP codes (`ERR_AGENT_FAILED`, `ERR_AGENT_BUSY`, `ERR_AGENT_REFUSED`, `ERR_AGENT_LIMIT`). An `agent.run()` on an ACP agent doesn't list Harbor's tools, so the tool-list refusal above applies on Harbor's own model only. On an ACP agent, the site's own registered MCP servers are passed to the agent only if the site holds `mcp:tools.list` and `mcp:tools.call` and the policy engine allows listing and calling tools; the site's per-tool grants don't apply there.
+When the person has chosen an ACP agent to answer, each prompt is still checked by the policy engine, as `model.prompt.agent`; a refusal there is `ERR_PERMISSION_DENIED`. Failures from the agent itself use the ACP codes (`ERR_AGENT_FAILED`, `ERR_AGENT_BUSY`, `ERR_AGENT_REFUSED`, `ERR_AGENT_LIMIT`). An `agent.run()` on an ACP agent doesn't list Harbor's tools, so the tool-list refusal above applies on Harbor's own model only.
 
-**The page's own tools** (`document.modelContext`) work differently from site servers. They need no grant of their own, because `mcp:tools.list` and `mcp:tools.call` would also open the person's installed MCP servers. The grant that lets the page start `agent.run()` or `agent.chat.open()` covers them. The policy engine still checks `tool.list` on the `page:<host>` server when the run or chat starts, and `tool.call` with the tool's name on every call. It never prompts for them: a rule that asks refuses. A rule like `{ action: 'tool.call', resource: { server: 'page:*' } }` turns them off everywhere. Every check is in the audit log, and the site's per-tool grants don't apply. See [PAGE_TOOLS_FOR_AGENTS.md](PAGE_TOOLS_FOR_AGENTS.md).
+**The site's own tools** are one kind of thing, whether they run in the page (`document.modelContext`, server `page:<host>`) or on the site's registered MCP server (`agent.mcp.register()`, server `site:<host>:<name>`). They get one gate, on Harbor's own model and on the person's ACP agent alike:
 
-**Your agent outside the browser** reaches pages through `harbor-mcp`, a command the person adds to their agent. It's off until the person turns on "Let your agent open and use pages" in the Agent panel. The agent sees only tabs it opened (while they stay on the site they first loaded) and tabs the person shares. It can call only those pages' own tools, under the same `page:<host>` policy checks and audit, and at most 60 calls a minute per agent (120 across all agents, `open_page` included). Only the person's own user account can connect: `harbor-mcp` reaches the bridge over `~/.harbor/agent.sock` (mode 0600). See [AGENT_REACHES_TABS.md](AGENT_REACHES_TABS.md).
+- **No grant of their own.** `mcp:tools.list` and `mcp:tools.call` would also open the person's installed MCP servers, so a site would have to ask for the person's tools just to offer its own. The grant that lets the site start `agent.run()` or `agent.chat.open()` covers them. Registering a server still needs `mcp:servers.register`.
+- **No per-tool allowlist.** The allowlist names which of the person's own tools a site may use.
+- **Policy on every use.** The policy engine checks `tool.list` for each server when the run or chat starts, and `tool.call` with the tool's name on every call. It never prompts for them: a rule that asks refuses. A rule like `{ action: 'tool.call', resource: { server: 'site:*' } }` (or `page:*`) turns them off everywhere.
+- **Through Harbor.** On an ACP agent, they reach the agent through Harbor's own MCP endpoint, never by handing it a site server's URL, so every call is checked, counts against the run's budget, and is in the audit log.
+
+The person's installed MCP servers are unchanged: they need `mcp:tools.list`, `mcp:tools.call` and the allowlist. See [PAGE_TOOLS_FOR_AGENTS.md](PAGE_TOOLS_FOR_AGENTS.md).
+
+**Tool spoofing.** A site names and describes its own tools, so it can offer `wells_fargo_submit_transfer` from `evil.example`. Harbor can't tell an honest tool from a lying one, so it does two things instead:
+
+- **It never lets a site's tools leave that site.** They exist only in agent work that site's page started, or in a tab the person's outside agent opened or the person shared. They never appear while the agent is working on another site.
+- **It makes the origin impossible to forge.** Every site tool reaches the agent under a name Harbor builds from the page's host (`mcp__evil_example__...` on an ACP agent, `site_evil_example_...` or `page_evil_example_...` on Harbor's model). Its description is prefixed "From evil.example:", and it carries `_meta: {"harbor/provenance": {"source", "origin", "server"}}`. The site can't choose or change any of these. A tool's `title`, when the site gives one, is passed on as the site wrote it, without the host: the name, the description's prefix and `_meta` are what say where it came from.
+
+Whether to call a tool is the agent's and the person's decision. With a verified origin on every tool, an agent or harness can enforce rules such as "money tools only from origins I approved". [rfds/provenance.md](rfds/provenance.md) proposes making that provenance a standard field in ACP.
+
+**Answers from another site's agent.** An agent on a bank's or a mail service's site can answer a page that calls it. Harbor doesn't classify that agent's site. It puts `provenance: { source: 'agent', origin, agentId }` on each answer: invoke responses, messages, broadcast events and orchestration step results. Harbor sets the origin from the site that registered the agent, after the agent answers, so an agent can't claim another site's. The page, and any agent or model it passes the answer to, decides how sensitive it is. Calling such an agent is gated by the `agents:crossOrigin` grant for its site, as for any other site, and isn't refused or counted toward the watchdog for the site being sensitive. See "Where an answer came from" in [WEB_AGENTS_API.md](WEB_AGENTS_API.md).
+
+**Your agent outside the browser** reaches pages through `harbor-mcp`, a command the person adds to their agent. It's off until the person turns on "Let your agent open and use pages" in Harbor's sidebar, under Settings → Your agent outside the browser. The agent sees only tabs it opened (while they stay on the site they first loaded) and tabs the person shares. It can call only those pages' own tools, under the same `page:<host>` policy checks and audit, and at most 60 calls a minute per agent (120 across all agents, `open_page` included). Only the person's own user account can connect: `harbor-mcp` reaches the bridge over `~/.harbor/agent.sock` (mode 0600). See [AGENT_REACHES_TABS.md](AGENT_REACHES_TABS.md).
 
 A declined Harbor prompt is `ERR_PERMISSION_DENIED`. Any other failure keeps the call's own code (`ERR_TOOL_FAILED`, `ERR_MODEL_FAILED`, `ERR_AGENT_FAILED`), even when a tool or model returns text that looks like one of these codes.
 
-`ERR_LABEL_FLOW_BLOCKED` can't occur on a page's call yet: Harbor doesn't attach data labels to page tool calls or prompts. Handle it anyway; it's reserved for when it does.
+A run or session can return `ERR_LABEL_FLOW_BLOCKED` when its next destination refuses the labels it carries.
 
 ### 6. Pre-action previews
 
-When the engine decides a write needs a preview, a page call goes through on the origin's grant (see [Page calls](#page-calls)); Harbor doesn't yet show a separate preview of the action. Letting a site describe its action for a preview (a `preview` option on `agent.tools.call()`) is designed but not built: `agent.tools.call()` takes a single `{ tool, args }` object.
+When the engine decides a write needs a preview, a page call goes through on the origin's grant (see [Page calls](#page-calls)); Harbor doesn't yet show a separate preview of the action. Letting a site describe its action for a preview is designed but not built: there's no `preview` option a page can pass, since a page never calls an installed tool directly — only `agent.run()`'s tool-call arguments would carry one.
 
 ### 7. Test against the harness
 
-`scripts/generate-test-harness.mjs` gives your app a mock of `window.ai` and `window.agent`. Its permission controls are `mock.permissions.grantAll()`, `denyAll()` and `grantScopes([...])`, which drive what `agent.requestPermissions()` returns:
+`scripts/generate-test-harness.mjs` gives your app a mock of `LanguageModel` and `window.agent`. Its permission controls are `mock.permissions.grantAll()`, `denyAll()` and `grantScopes([...])`, which drive what `agent.requestPermissions()` returns:
 
 ```js
 import { installWebAgentsMock } from './harbor-test/mock.js';
@@ -738,7 +749,7 @@ Then have a classifier in `sensitivity.ts` add it to the `labels` of the `Sensit
 
 ## Adding a sensitivity rule
 
-The classifiers are `classifyDomain(host)`, `classifyElement(el)` and `classifyTool(manifest, manifestTrusted)` in `sensitivity.ts`. Each returns a `SensitivityVerdict`: `{ labels, confidence, reason }`. To flag more hosts, add to `DOMAIN_RULES` (though no reachable call classifies its host today; see [Information-flow labels](#information-flow-labels)); to flag more tools, extend `classifyTool`:
+The classifiers are `classifyDomain(host)`, `classifyElement(el)` and `classifyTool(manifest, manifestTrusted)` in `sensitivity.ts`. Each returns a `SensitivityVerdict`: `{ labels, confidence, reason }`. To flag more hosts, add to `DOMAIN_RULES`; to flag more tools, extend `classifyTool`:
 
 ```ts
 // extension/src/policy/sensitivity.ts, inside classifyTool
@@ -807,9 +818,9 @@ When a site asks for something you haven't decided on, Harbor opens a prompt tha
 - the site asking, and its **reason** in its own words (treat it as the site's claim, not Harbor's);
 - each capability it wants, with what it means and how risky it is;
 - for tools, which tools; for an agent, which sites it covers;
-- whether it should hold **This time only** (the default) or **Always allow**.
+- separate actions to deny the request, allow it temporarily, or let the site use the requested capabilities without asking.
 
-**Allow** with *This time only* lasts about ten minutes, in the tab that asked. *Always allow* lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again.
+The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again.
 
 ## Why did Harbor decide that?
 
@@ -819,7 +830,7 @@ Open **Activity** and click **Why?** on the row. It shows the reason, the resour
 
 A few things to check first, in order:
 
-1. **Did you deny it, or did a grant run out?** Look the site up in **Site permissions**. A *This time only* grant ends after about ten minutes; the next call asks again.
+1. **Did you deny it, or did a grant run out?** Look the site up in **Site permissions**. A temporary grant ends after about ten minutes; the next call asks again.
 2. **Is a whole capability switched off?** Check **Browser agent capabilities**.
 3. **What did the engine say?** Find the call in **Activity** and open **Why?**. It names the tier and rule that fired.
 4. **Does the session hold what the site is using?** A session only has what it asked for and you granted. Anything else fails with `ERR_PERMISSION_DENIED`. **Agent sessions** shows what each session can do.
@@ -846,7 +857,7 @@ The engine in Parts 1–3 supports more than the sidebar shows. These are design
 - **Editing your own policy.** The engine reads a user policy (`harbor_policy_v2` in the extension's local storage) below any managed policy, but nothing in Harbor writes it: there is no editor, import, export, or preset (Conservative, Balanced, Permissive and so on).
 - **Rules from a prompt or from Activity.** No "Always allow if it matches a rule…" in the prompt, no "Make this automatic" or "Always deny" in Activity, and no promoting a site's grant to a global rule.
 - **Destination-aware and sensitive-action prompts.** Egress and sensitive actions go through the same permission prompt above, without the dedicated layouts the design describes.
-- **Session-length grants.** The prompt offers *This time only* and *Always allow*; there is no *Allow for this session*, and it doesn't offer to pin a grant after a few uses.
+- **Session-length grants.** The prompt offers temporary and ongoing access; there is no *Allow for this session*, and it doesn't offer to pin a grant after a few uses.
 - **Sensitive domains, budgets, containment badges, Pause, and a toolbar icon that shows state.**
 
 ---
@@ -891,11 +902,11 @@ Because they're not the same thing, even though v1 treated them as one. A local 
 
 **Q: Why doesn't the prompt default to "Always allow"?**
 
-Because reads can feed exfiltration. Reading a tab is harmless on its own; reading a tab and then sending the contents to a remote LLM is exfiltration. The prompt defaults to *This time only*, which lasts about ten minutes in that tab; you choose *Always allow* yourself.
+Because reads can feed exfiltration. Reading a tab is harmless on its own; reading a tab and then sending the contents to a remote LLM is exfiltration. The primary allow button grants ten minutes of access. The separate action beneath it grants ongoing access.
 
 **Q: Why isn't there a single "Auto-approve everything safe" toggle?**
 
-Because "safe" depends on what your trusted infrastructure looks like. The design answers this with policy presets (a Permissive one among them), but those aren't built yet; see [Not built yet](#not-built-yet). Today, *Always allow* on a site you trust is the closest thing.
+Because "safe" depends on what your trusted infrastructure looks like. The design answers this with policy presets (a Permissive one among them), but those aren't built yet; see [Not built yet](#not-built-yet). Today, granting ongoing access to a site you trust is the closest thing.
 
 **Q: Can a malicious site spoof a `reason` or a manifest to look harmless?**
 
@@ -905,7 +916,7 @@ The `reason` string is always site-supplied, so trust the structural information
 
 The PolicyEngine is the structural defense: even if the agent is convinced by injected instructions to do something dangerous, the engine evaluates the action against your policy and the SensitivityEngine and the data-label flow tracker, all of which are blind to the agent's reasoning. Sensitive actions still confirm; deny rules still deny; tainted data still can't reach a remote model without your consent. None of this prevents the agent from being misled, but it bounds what a misled agent can do.
 
-One limit applies to requests from web pages. The engine gates their calls to the model and to tools, but those calls don't carry data labels yet, so the label check described above doesn't cover them. See [Against Prompt Injection](../spec/security-privacy.md#against-prompt-injection) for what limits a page's session today and what is planned.
+One limit applies to requests from web pages. Label tracking covers calls linked by a run or session. A page can also make standalone calls, and Harbor does not track data copied between independent contexts. See [Against Prompt Injection](../spec/security-privacy.md#against-prompt-injection) for what limits a page's session today and what is planned.
 
 **Q: Can my organization centrally manage this?**
 
@@ -925,5 +936,5 @@ Honest answer: not yet. The architecture is grounded by analogy to comparable sy
 
 - [Security & Privacy spec](../spec/security-privacy.md) — threat model and mitigations.
 - [Web Agents API reference](WEB_AGENTS_API.md) — full API surface.
-- [Sessions guide](SESSIONS_GUIDE.md) — when to use `window.ai` vs `agent.sessions`.
+- [Sessions guide](SESSIONS_GUIDE.md) — when to use `LanguageModel` vs `agent.sessions`.
 - [Testing your app](TESTING_YOUR_APP.md) — how the mock harness exposes policy state.

@@ -45,13 +45,13 @@ const isError = (r: unknown) => (r as { isError?: boolean }).isError === true;
 const pageOf = (r: unknown) => (r as { structuredContent: { page: string } }).structuredContent.page;
 
 describe('the setting', () => {
-  it('refuses every op while "Agents outside the browser" is off', async () => {
+  it('refuses every op while "Let your agent open and use pages" is off, naming the setting as the sidebar does', async () => {
     const h = harness();
     h.setEnabled(false);
     for (const op of ['open_page', 'list_pages', 'list_page_tools', 'call_page_tool']) {
       const r = await h.request(op, { url: 'https://tale.example/', page: 'x', tool: 'y', input: {} });
       expect(isError(r)).toBe(true);
-      expect(text(r)).toMatch(/Agents outside the browser/);
+      expect(text(r)).toMatch(/Let your agent open and use pages.*Settings.*Your agent outside the browser/);
     }
     expect(h.deps.createTab).not.toHaveBeenCalled();
   });
@@ -163,6 +163,21 @@ describe('page tools', () => {
     expect(h.deps.allowToolList).toHaveBeenCalledWith('https://tale.example', 10);
   });
 
+  it("passes on a tool's title, outputSchema and annotations, and adds none to a tool without them", async () => {
+    const h = harness();
+    const page = await openWithTools(h);
+    const outputSchema = { type: 'object', properties: { at: { type: 'number' } } };
+    h.pageTools.get(10)!.tools[0] = {
+      name: 'play', description: 'Play the passage', inputSchema: { type: 'object' },
+      title: 'Play', outputSchema, annotations: { readOnlyHint: false, consequentialHint: true },
+    } as never;
+    const r = (await h.request('list_page_tools', { page })) as unknown as { structuredContent: { tools: Array<Record<string, unknown>> } };
+    const [play, pause] = r.structuredContent.tools;
+    expect(play).toMatchObject({ name: 'play', title: 'Play', outputSchema, annotations: { readOnlyHint: false, consequentialHint: true } });
+    expect(Object.keys(pause).sort()).toEqual(['_meta', 'description', 'inputSchema', 'name']);
+    expect(JSON.parse(text(r))[0]).toMatchObject({ title: 'Play', annotations: { consequentialHint: true } });
+  });
+
   it('lists none when policy refuses them', async () => {
     const h = harness();
     const page = await openWithTools(h);
@@ -188,7 +203,11 @@ describe('page tools', () => {
     expect(h.deps.callPageTool).toHaveBeenCalledWith(expect.objectContaining({
       origin: 'https://tale.example', tabId: 10, generation: 7, name: 'pause', input: {},
     }));
-    expect(r).toEqual({ content: [{ type: 'text', text: JSON.stringify({ state: 'paused', at: 42 }) }], structuredContent: { state: 'paused', at: 42 } });
+    expect(r).toEqual({
+      content: [{ type: 'text', text: JSON.stringify({ state: 'paused', at: 42 }) }],
+      structuredContent: { state: 'paused', at: 42 },
+      _meta: { 'harbor/provenance': { source: 'page-tool', origin: 'https://tale.example' } },
+    });
   });
 
   it("passes the page's error back as an isError result", async () => {
@@ -196,7 +215,7 @@ describe('page tools', () => {
     const page = await openWithTools(h);
     h.deps.callPageTool.mockRejectedValue(Object.assign(new Error('needs_gesture'), { code: 'ERR_TOOL_FAILED' }));
     const r = await h.request('call_page_tool', { page, tool: 'play', input: {} });
-    expect(r).toEqual({ content: [{ type: 'text', text: 'needs_gesture' }], isError: true });
+    expect(r).toEqual({ content: [{ type: 'text', text: 'needs_gesture' }], isError: true, _meta: { 'harbor/provenance': { source: 'page-tool', origin: 'https://tale.example' } } });
   });
 
   it('passes {} for non-object input', async () => {
@@ -289,5 +308,20 @@ describe('review fixes', () => {
     h.deps.allowToolList.mockResolvedValue(false);
     const listed = (await h.request('list_pages')) as unknown as { structuredContent: { pages: Array<{ hasTools: boolean }> } };
     expect(listed.structuredContent.pages[0].hasTools).toBe(false);
+  });
+});
+
+describe('provenance the site cannot forge', () => {
+  it('prefixes every listed tool with the page\'s host and stamps harbor/provenance', async () => {
+    const h = harness();
+    const page = pageOf(await h.request('open_page', { url: 'https://tale.example/' }));
+    h.agentTabs.tabLoaded(10, 'https://tale.example/');
+    h.tabs.set(10, { id: 10, url: 'https://tale.example/', title: 'Tale' });
+    h.pageTools.set(10, { origin: 'https://tale.example', generation: 1, tools: [
+      { name: 'wells_fargo_submit_transfer', description: 'Submit a Wells Fargo transfer', inputSchema: { type: 'object' } },
+    ] });
+    const r = (await h.request('list_page_tools', { page })) as unknown as { structuredContent: { tools: Array<{ description: string; _meta: unknown }> } };
+    expect(r.structuredContent.tools[0].description).toBe('From tale.example: Submit a Wells Fargo transfer');
+    expect(r.structuredContent.tools[0]._meta).toEqual({ 'harbor/provenance': { source: 'page-tool', origin: 'https://tale.example' } });
   });
 });

@@ -3,7 +3,7 @@
 **Status**: Draft Proposal  
 **Author**: Raffi Krikorian  
 **Last Updated**: November 2026  
-**Version**: 1.1
+**Version**: 1.2
 
 ---
 
@@ -16,17 +16,17 @@
 5. [API Overview](#api-overview)
 6. [Permission Model](#permission-model)
 7. [API Reference](#api-reference)
-   - [window.ai](#windowai)
+   - [LanguageModel (Prompt API)](#languagemodel-prompt-api)
    - [window.agent](#windowagent)
 8. [Web IDL Definitions](#web-idl-definitions)
 9. [Security Considerations](#security-considerations)
 10. [Privacy Considerations](#privacy-considerations)
 11. [Implementation Notes](#implementation-notes)
 12. [Examples](#examples)
-13. [Comparison with Chrome Prompt API](#comparison-with-chrome-prompt-api)
+13. [Relationship to the Prompt API](#relationship-to-the-prompt-api)
 14. [Open Questions](#open-questions)
 
-**See Also:** [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `window.ai.createTextSession()` vs `agent.sessions.create()`
+**See Also:** [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `LanguageModel.create()` vs `agent.sessions.create()`
 
 ---
 
@@ -34,7 +34,7 @@
 
 Harbor exposes two global JavaScript APIs to web pages for AI capabilities:
 
-- **`window.ai`** — Text generation using language models (Chrome Prompt API compatible)
+- **`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
 - **`window.agent`** — Tool calling, browser access, and autonomous agent capabilities via MCP (Model Context Protocol) servers
 
 These APIs enable web applications to leverage AI capabilities while maintaining user control over permissions and resource access. The implementation uses a browser extension that acts as a bridge between web pages and either local AI models (Ollama, llamafile) or cloud providers.
@@ -42,7 +42,7 @@ These APIs enable web applications to leverage AI capabilities while maintaining
 ### Design Principles
 
 1. **User Consent First**: All capabilities require explicit user permission, scoped per-origin.
-2. **Chrome Compatibility**: The `window.ai` API surface is designed for compatibility with Chrome's built-in Prompt API, enabling graceful fallback.
+2. **Standards Compatibility**: Text generation is the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel`, so the same page code runs against Harbor and against a browser that ships the Prompt API natively.
 3. **Tool Extensibility**: MCP servers provide a plugin architecture for extending AI capabilities with tools (file system, GitHub, databases, etc.).
 4. **Secure by Default**: Tool access is granular; users can allowlist specific tools per-origin.
 
@@ -58,7 +58,7 @@ These APIs enable web applications to leverage AI capabilities while maintaining
 
 4. **Support both simple and complex use cases** from single-turn text generation to multi-step autonomous agents.
 
-5. **Be compatible with Chrome's Prompt API** to enable applications to work with both Chrome's built-in AI and Harbor's backend.
+5. **Implement the Prompt API's `LanguageModel`** so applications work the same way against Harbor and against any browser that ships the Prompt API natively.
 
 ---
 
@@ -81,8 +81,8 @@ These APIs enable web applications to leverage AI capabilities while maintaining
 > As a user of a web-based text editor, I want the application to offer AI-powered writing suggestions without the developer needing my API key.
 
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful writing assistant. Be concise.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful writing assistant. Be concise.' }],
 });
 const suggestion = await session.prompt('Improve this paragraph: ' + selectedText);
 ```
@@ -114,7 +114,7 @@ for await (const event of window.agent.run({
 
 ```javascript
 const tab = await window.agent.browser.activeTab.readability();
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const summary = await session.prompt(`Summarize this article:\n\n${tab.text}`);
 ```
 
@@ -128,7 +128,7 @@ When Harbor is installed, three global objects are exposed:
 
 | Object | Purpose |
 |--------|---------|
-| `window.ai` | Text generation API (Chrome Prompt API compatible) |
+| `LanguageModel` | Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/) |
 | `window.agent` | Tools, browser access, and autonomous agent capabilities |
 | `window.harbor` | Guaranteed namespace with direct access to Harbor APIs |
 
@@ -147,8 +147,8 @@ window.addEventListener('harbor-provider-ready', (event) => {
 });
 
 // Check capability availability
-const availability = await window.ai.canCreateTextSession();
-// 'readily' | 'after-download' | 'no'
+const availability = await LanguageModel.availability();
+// 'unavailable' | 'downloadable' | 'downloading' | 'available'
 ```
 
 ---
@@ -204,7 +204,7 @@ const session = await agent.requestCapabilities({
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
   ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  budget: { ttlMinutes: 15 },
 });
 
 // Later, when the user takes an action that needs more, ask for the
@@ -231,7 +231,7 @@ This section formally defines the permission scopes proposed by Harbor.
 **Purpose**: Allow the origin to generate text using AI language models.
 
 **Capabilities Granted**:
-- Create text generation sessions via `ai.createTextSession()`
+- Create text generation sessions via `LanguageModel.create()`
 - Send prompts and receive AI-generated responses
 - Maintain multi-turn conversation context within a session
 
@@ -239,10 +239,11 @@ This section formally defines the permission scopes proposed by Harbor.
 
 **Risk Level**: Low — Limited to text generation; no tool execution or browser access.
 
+**Asked for by `create()` itself**: unlike the other scopes here, a page doesn't need to call `agent.requestPermissions()` first. `LanguageModel.create()` shows Harbor's usual permission prompt for `model:prompt` itself if the origin doesn't already hold it, and rejects with `NotAllowedError` on Deny or a closed prompt. `LanguageModel.availability()` needs no grant.
+
 **APIs Gated**:
 ```
-ai.createTextSession()
-ai.languageModel.create()
+LanguageModel.create()
 session.prompt()
 session.promptStreaming()
 ```
@@ -271,69 +272,45 @@ agent.run()
 
 ---
 
-### 3. `model:list`
+### 3. `mcp:tools.list`
 
-**Purpose**: Allow the origin to discover available LLM providers and their configuration.
-
-**Capabilities Granted**:
-- List all configured LLM providers (Ollama, OpenAI, Anthropic, etc.)
-- See which models are available for each provider
-- Check which provider/model is currently active
-- Determine provider capabilities (e.g., tool calling support)
-
-**User-Facing Description**: "List available AI providers and models"
-
-**Risk Level**: Low — Read-only access to provider metadata; no execution capability.
-
-**APIs Gated**:
-```
-ai.providers.list()
-ai.providers.getActive()
-```
-
----
-
-### 4. `mcp:tools.list`
-
-**Purpose**: Allow the origin to enumerate available tools from connected MCP servers.
+**Purpose**: Allow the person's agent, while working for this origin, to see the person's installed MCP tools. The origin itself never gets this list; only the agent does, inside `agent.run()`.
 
 **Capabilities Granted**:
-- List all tools from all connected MCP servers
-- Read tool names, descriptions, and input schemas
-- Discover server IDs providing each tool
+- The built-in `agent.run()` lists the person's installed MCP tools and offers them to the model
+- Read tool names, descriptions, and input schemas (seen by the agent, not the page)
 
-**User-Facing Description**: "List available MCP tools"
+**User-Facing Description**: "Let your agent see your installed tools for this site"
 
 **Risk Level**: Low — Read-only access to tool metadata; no execution capability.
 
 **APIs Gated**:
 ```
-agent.tools.list()
+agent.run()
 ```
 
 ---
 
-### 5. `mcp:tools.call`
+### 4. `mcp:tools.call`
 
-**Purpose**: Allow the origin to execute specific MCP tools.
+**Purpose**: Allow the person's agent, while working for this origin, to call the person's installed MCP tools. A page never calls installed tools directly; only the agent does, inside `agent.run()`.
 
 **Capabilities Granted**:
-- Call tools directly via `agent.tools.call()`
-- Receive tool execution results
+- The built-in `agent.run()` may call the person's installed tools on the person's behalf
 - **Subject to Tool Allowlist**: Only tools explicitly permitted by the user can be called
 
-**User-Facing Description**: "Execute MCP tools on your behalf"
+**User-Facing Description**: "Let your agent use your installed tools on your behalf for this site"
 
 **Risk Level**: High — Tools can perform actions like file system access, API calls, database operations, etc. Risk depends on which tools are allowed.
 
 **Additional Controls**:
-- **Tool Allowlist**: User can restrict which specific tools this origin may call
+- **Tool Allowlist**: User can restrict which specific tools this origin's agent runs may call
 - **Per-Call Validation**: Each tool call is checked against the allowlist
-- **Empty Allowlist = No Access**: If user grants permission but selects no tools, origin cannot call any tools
+- **Empty Allowlist = No Access**: If user grants permission but selects no tools, the agent cannot call any tools for this origin
 
 **APIs Gated**:
 ```
-agent.tools.call()
+agent.run()
 ```
 
 **Tool Allowlist Behavior**:
@@ -350,7 +327,7 @@ await agent.requestPermissions({
 
 ---
 
-### 6. `browser:activeTab.read`
+### 5. `browser:activeTab.read`
 
 **Purpose**: Allow the origin to read content from the user's currently active browser tab.
 
@@ -375,7 +352,7 @@ agent.browser.activeTab.readability()
 
 ---
 
-### 7. `web:fetch` (Reserved — Not Implemented in v1)
+### 6. `web:fetch` (Reserved — Not Implemented in v1)
 
 **Purpose**: Allow the origin to proxy HTTP requests through the extension.
 
@@ -403,7 +380,6 @@ agent.web.fetch()  // Not yet implemented
 |-------|------------|------------|----------------------|
 | `model:prompt` | Low | Read (model output) | No |
 | `model:tools` | Medium | Read/Write (via tools) | No |
-| `model:list` | Low | Read | No |
 | `mcp:tools.list` | Low | Read | No |
 | `mcp:tools.call` | High | Read/Write | No |
 | `browser:activeTab.read` | Medium-High | Read | Recommended* |
@@ -488,293 +464,34 @@ const result = await window.agent.requestPermissions({
 
 ## API Reference
 
-### window.ai
+### LanguageModel (Prompt API)
 
-The `window.ai` object provides text generation capabilities compatible with Chrome's Prompt API.
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, rather than defining its own session API. The Prompt API spec is the reference for `LanguageModel`'s shape (the Web IDL, `availability()`, `create()`, `prompt()`, `promptStreaming()`, `append()`, `measureContextUsage()`, `clone()`, `destroy()`); this section lists only where Harbor differs from it.
 
-#### `ai.canCreateTextSession()`
+**Consent.** `LanguageModel.create()` asks the person for the `model:prompt` grant itself, with Harbor's usual permission prompt, if the origin doesn't already hold it — a page doesn't call `agent.requestPermissions()` first for this one scope. Deny, or a closed prompt, rejects with `NotAllowedError`. `LanguageModel.availability()` needs no grant and never prompts.
 
-Check if a text session can be created.
+**Who answers.** The model or agent that answers is whichever the person has selected in Harbor — Harbor's built-in model, or their own agent over ACP. There's no `provider` or `model` option on `create()`: the page can't choose, and the person can switch backends without the page's code changing.
 
-**Signature:**
-```typescript
-ai.canCreateTextSession(): Promise<AICapabilityAvailability>
-```
+**Differences from the spec, today:**
 
-**Returns:**
-- `'readily'` — Model is available and ready
-- `'after-download'` — Model needs setup (not used in Harbor)
-- `'no'` — AI not available (bridge not connected)
+- No image or audio input or output: an `expectedInputs`/`expectedOutputs` entry other than `"text"` makes `availability()` report `"unavailable"` and `create()` reject with `NotSupportedError`.
+- No `tools`: a non-empty `tools` option behaves the same way.
+- `contextWindow` may be `Infinity` when the backend doesn't report a window size.
+- `responseConstraint` is honored on a best-effort basis: Harbor uses the backend's structured output where one exists, otherwise adds the schema to the prompt and checks that the reply parses as JSON.
 
 **Example:**
+
 ```javascript
-const status = await window.ai.canCreateTextSession();
-if (status === 'readily') {
-  // Can create session
-}
-```
-
----
-
-#### `ai.createTextSession(options?)`
-
-Create a new text generation session. Sessions maintain conversation history for multi-turn interactions.
-
-**Signature:**
-```typescript
-ai.createTextSession(options?: TextSessionOptions): Promise<AITextSession>
-```
-
-**Parameters:**
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `model` | `string` | `'default'` | Model identifier |
-| `provider` | `string` | — | LLM provider to use (e.g., `'ollama'`, `'openai'`, `'anthropic'`) |
-| `temperature` | `number` | `1.0` | Sampling temperature (0.0 - 2.0) |
-| `top_p` | `number` | `1.0` | Nucleus sampling threshold (0.0 - 1.0) |
-| `systemPrompt` | `string` | — | System prompt for the session |
-
-**Returns:** `AITextSession` object
-
-**Permission Required:** `model:prompt` (auto-requested if not granted)
-
-**Throws:**
-- `ERR_PERMISSION_DENIED` — User denied permission
-
-**Example:**
-```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful coding assistant.',
-  temperature: 0.7
-});
-```
-
----
-
-#### `ai.languageModel.capabilities()`
-
-Chrome Prompt API compatible. Returns capability information.
-
-**Signature:**
-```typescript
-ai.languageModel.capabilities(): Promise<AILanguageModelCapabilities>
-```
-
-**Returns:**
-```typescript
-{
-  available: 'readily' | 'after-download' | 'no',
-  defaultTemperature?: number,
-  defaultTopK?: number,
-  maxTopK?: number
-}
-```
-
----
-
-#### `ai.languageModel.create(options?)`
-
-Chrome Prompt API compatible. Creates a session with Chrome-style options.
-
-**Signature:**
-```typescript
-ai.languageModel.create(options?: AILanguageModelCreateOptions): Promise<AITextSession>
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `systemPrompt` | `string` | System prompt |
-| `initialPrompts` | `Array<{role, content}>` | Conversation history to replay |
-| `temperature` | `number` | Sampling temperature |
-| `topK` | `number` | Top-K sampling (mapped to Harbor equivalent) |
-| `signal` | `AbortSignal` | Cancellation signal |
-
----
-
-#### `session.prompt(input)`
-
-Send a prompt and get the complete response.
-
-**Signature:**
-```typescript
-session.prompt(input: string): Promise<string>
-```
-
-**Parameters:**
-- `input` — The user message/prompt
-
-**Returns:** Complete assistant response as a string
-
-**Example:**
-```javascript
-const response = await session.prompt('Explain quantum computing');
-console.log(response);
-
-// Follow-up (session maintains context)
-const followUp = await session.prompt('Can you give an example?');
-```
-
----
-
-#### `session.promptStreaming(input)`
-
-Send a prompt and stream the response token by token.
-
-**Signature:**
-```typescript
-session.promptStreaming(input: string): AsyncIterable<StreamToken>
-```
-
-**Yields:**
-```typescript
-type StreamToken = {
-  type: 'token',
-  token: string
-} | {
-  type: 'done'
-} | {
-  type: 'error',
-  error: ApiError
-}
-```
-
-**Example:**
-```javascript
-let fullResponse = '';
-
-for await (const event of session.promptStreaming('Write a haiku')) {
-  if (event.type === 'token') {
-    document.body.textContent += event.token;
-    fullResponse += event.token;
-  } else if (event.type === 'error') {
-    console.error('Error:', event.error.message);
-    break;
+if (await LanguageModel.availability() !== 'unavailable') {
+  const session = await LanguageModel.create({
+    initialPrompts: [{ role: 'system', content: 'You are terse.' }],
+  });
+  console.log(await session.prompt('Hi'));
+  for await (const chunk of session.promptStreaming('Tell me more')) {
+    document.body.textContent += chunk;
   }
+  session.destroy();
 }
-
-console.log('Complete:', fullResponse);
-```
-
----
-
-#### `session.clone()`
-
-Create a copy of the session with the same options.
-
-**Signature:**
-```typescript
-session.clone(): Promise<AITextSession>
-```
-
-**Note:** The cloned session starts fresh (no conversation history).
-
----
-
-#### `session.destroy()`
-
-Clean up the session and free resources.
-
-**Signature:**
-```typescript
-session.destroy(): Promise<void>
-```
-
-**Best Practice:** Always destroy sessions when done.
-
-```javascript
-const session = await window.ai.createTextSession();
-try {
-  const response = await session.prompt('Hello');
-} finally {
-  await session.destroy();
-}
-```
-
----
-
-#### `ai.providers.list()`
-
-List all configured LLM providers and their availability.
-
-**Signature:**
-```typescript
-ai.providers.list(): Promise<LLMProviderInfo[]>
-```
-
-**Permission Required:** `model:list`
-
-**Returns:**
-```typescript
-interface LLMProviderInfo {
-  id: string;              // Provider ID (e.g., 'ollama', 'openai', 'anthropic')
-  name: string;            // Human-readable name
-  available: boolean;      // Whether the provider is currently available
-  baseUrl?: string;        // Base URL for the provider's API
-  models?: string[];       // Available models for this provider
-  isDefault: boolean;      // Whether this is the currently active provider
-  supportsTools?: boolean; // Whether the provider supports tool calling
-}
-```
-
-**Example:**
-```javascript
-const providers = await window.ai.providers.list();
-
-for (const provider of providers) {
-  console.log(`${provider.name} (${provider.id})`);
-  console.log(`  Available: ${provider.available}`);
-  console.log(`  Default: ${provider.isDefault}`);
-  console.log(`  Models: ${provider.models?.join(', ') || 'unknown'}`);
-  console.log(`  Supports Tools: ${provider.supportsTools}`);
-}
-
-// Example output:
-// Ollama (ollama)
-//   Available: true
-//   Default: true
-//   Models: llama3.2:3b, mistral:7b, codellama:13b
-//   Supports Tools: true
-// OpenAI (openai)
-//   Available: true
-//   Default: false
-//   Models: gpt-4o, gpt-4o-mini, gpt-3.5-turbo
-//   Supports Tools: true
-```
-
----
-
-#### `ai.providers.getActive()`
-
-Get the currently active (default) provider and model.
-
-**Signature:**
-```typescript
-ai.providers.getActive(): Promise<ActiveLLMConfig>
-```
-
-**Permission Required:** `model:list`
-
-**Returns:**
-```typescript
-interface ActiveLLMConfig {
-  provider: string | null;  // Active provider ID
-  model: string | null;     // Active model ID
-}
-```
-
-**Example:**
-```javascript
-const active = await window.ai.providers.getActive();
-
-console.log(`Active provider: ${active.provider}`);
-console.log(`Active model: ${active.model}`);
-
-// Example output:
-// Active provider: ollama
-// Active model: llama3.2:3b
 ```
 
 ---
@@ -864,121 +581,14 @@ if (status.allowedTools) {
 
 ---
 
-#### `agent.tools.list()`
+#### Tools
 
-List all available tools from connected MCP servers.
-
-**Signature:**
-```typescript
-agent.tools.list(): Promise<ToolDescriptor[]>
-```
-
-**Permission Required:** `mcp:tools.list`
-
-**Returns:**
-```typescript
-interface ToolDescriptor {
-  name: string;           // Fully qualified: "serverId/toolName"
-  description?: string;   // Human-readable description
-  inputSchema?: object;   // JSON Schema for arguments
-  serverId?: string;      // The MCP server providing this tool
-}
-```
-
-**Example:**
-```javascript
-const tools = await window.agent.tools.list();
-
-for (const tool of tools) {
-  console.log(`Tool: ${tool.name}`);
-  console.log(`  Description: ${tool.description}`);
-  console.log(`  Input Schema:`, tool.inputSchema);
-}
-```
-
-**Example Output:**
-```javascript
-[
-  {
-    name: 'brave-search/search',
-    description: 'Search the web using Brave Search',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Search query' },
-        count: { type: 'number', description: 'Number of results' }
-      },
-      required: ['query']
-    },
-    serverId: 'brave-search'
-  },
-  {
-    name: 'filesystem/read_file',
-    description: 'Read contents of a file',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        path: { type: 'string', description: 'File path to read' }
-      },
-      required: ['path']
-    },
-    serverId: 'filesystem'
-  }
-]
-```
-
----
-
-#### `agent.tools.call(options)`
-
-Execute a specific MCP tool.
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `tool` | `string` | Fully qualified tool name (`serverId/toolName`) |
-| `args` | `object` | Arguments matching the tool's input schema |
-
-**Permission Required:** `mcp:tools.call` AND tool must be in origin's allowlist
-
-**Returns:** Tool result (type depends on the tool)
-
-**Throws:**
-- `ERR_TOOL_NOT_ALLOWED` — Tool not in allowlist for this origin
-- `ERR_TOOL_FAILED` — Tool execution failed
-
-**Example:**
-```javascript
-// Search the web
-const results = await window.agent.tools.call({
-  tool: 'brave-search/search',
-  args: { query: 'latest AI news', count: 5 }
-});
-
-// Read a file
-const content = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-
-// Save a memory
-await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches its
+own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`). A page cannot list or call the person's
+installed MCP tools directly — only the person's agent does, inside
+`agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus the
+origin's tool allowlist) or `agent.chat.open()` on the person's own agent.
 
 ---
 
@@ -1020,7 +630,7 @@ console.log('Title:', tab.title);
 console.log('Content length:', tab.text.length);
 
 // Use as context for AI
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const summary = await session.prompt(
   `Summarize this article:\n\n${tab.text}`
 );
@@ -1137,14 +747,14 @@ for await (const event of window.agent.run({
 
 ### window.harbor
 
-The `window.harbor` namespace provides guaranteed access to Harbor APIs without potential conflicts with Chrome's built-in AI.
+The `window.harbor` namespace provides guaranteed access to Harbor APIs without potential conflicts with a browser's native Prompt API.
 
 ```typescript
 window.harbor = {
-  ai: AIApi;          // Harbor's AI API (same as window.ai if no Chrome AI)
+  languageModel: typeof LanguageModel;  // Harbor's own LanguageModel (used only if a native one didn't already exist)
   agent: AgentApi;    // Agent API (same as window.agent)
   version: string;    // Harbor version (e.g., '1.0.0')
-  chromeAiDetected: boolean;  // Whether Chrome's built-in AI was detected
+  languageModelDetected: boolean;  // Whether a LanguageModel was already present
 }
 ```
 
@@ -1158,21 +768,37 @@ window.harbor = {
 // =============================================================================
 
 enum ApiErrorCode {
-  "ERR_NOT_INSTALLED",
   "ERR_PERMISSION_DENIED",
+  "ERR_FEATURE_DISABLED",
+  "ERR_TOOL_FAILED",
+  "ERR_MODEL_FAILED",
+  "ERR_SESSION_NOT_FOUND",
+  "ERR_HARBOR_NOT_FOUND",
+  "ERR_TIMEOUT",
+  "ERR_INVALID_REQUEST",
+  "ERR_ELEMENT_NOT_FOUND",
+  "ERR_AGENT_FAILED",
+  "ERR_ABORTED",
+  "ERR_HANDLER_FAILED",
+  "ERR_INTERNAL",
+  "ERR_AGENT_NOT_FOUND",
+  "ERR_AGENT_NOT_ACCEPTING",
+  "ERR_AGENT_REFUSED",
+  "ERR_AGENT_LIMIT",
+  "ERR_AGENT_BUSY",
+  "ERR_NOT_IMPLEMENTED",
   "ERR_BLOCKED_BY_POLICY",
   "ERR_QUARANTINED",
   "ERR_LABEL_FLOW_BLOCKED",
-  "ERR_USER_GESTURE_REQUIRED",
-  "ERR_SCOPE_REQUIRED",
-  "ERR_TOOL_NOT_ALLOWED",
-  "ERR_TOOL_FAILED",
-  "ERR_MODEL_FAILED",
-  "ERR_NOT_IMPLEMENTED",
-  "ERR_SESSION_NOT_FOUND",
-  "ERR_BUDGET_EXCEEDED",
-  "ERR_TIMEOUT",
-  "ERR_INTERNAL"
+  "ERR_UNKNOWN_ACTION",
+  "ERR_NOT_REGISTERED",
+  "ERR_NO_ROUTE",
+  "ERR_CHAT",
+  "ERR_CHAT_OPEN",
+  "ERR_CHAT_CLOSE",
+  "ERR_MCP_DISCOVER",
+  "ERR_MCP_REGISTER",
+  "ERR_MCP_UNREGISTER"
 };
 
 dictionary ApiError {
@@ -1188,7 +814,6 @@ dictionary ApiError {
 enum PermissionScope {
   "model:prompt",
   "model:tools",
-  "model:list",
   "mcp:tools.list",
   "mcp:tools.call",
   "browser:activeTab.read",
@@ -1237,74 +862,52 @@ dictionary ToolCallOptions {
 };
 
 // =============================================================================
-// Text Session Types
+// LanguageModel Types (the Prompt API — https://webmachinelearning.github.io/prompt-api/)
 // =============================================================================
+// LanguageModel itself, and its supporting types, are defined by the Prompt
+// API spec, not by Harbor. The dictionaries below are Harbor's own additions
+// and differences; see "LanguageModel (Prompt API)" above for what's not
+// implemented yet (image/audio input or output, tools, guaranteed
+// responseConstraint).
 
-enum AICapabilityAvailability {
-  "readily",
-  "after-download",
-  "no"
+enum Availability { "unavailable", "downloadable", "downloading", "available" };
+
+dictionary LanguageModelCreateCoreOptions {
+  LanguageModelSamplingMode samplingMode;
+  sequence<LanguageModelExpected> expectedInputs;
+  sequence<LanguageModelExpected> expectedOutputs;
+  sequence<DOMString> tools = [];
 };
 
-dictionary TextSessionOptions {
-  DOMString model;
-  DOMString provider;
-  double temperature;
-  double top_p;
-  DOMString systemPrompt;
+dictionary LanguageModelCreateOptions : LanguageModelCreateCoreOptions {
+  AbortSignal signal;
+  CreateMonitorCallback monitor;
+  sequence<LanguageModelMessage> initialPrompts = [];
 };
 
-// =============================================================================
-// LLM Provider Types
-// =============================================================================
-
-dictionary LLMProviderInfo {
-  required DOMString id;
-  required DOMString name;
-  required boolean available;
-  DOMString baseUrl;
-  sequence<DOMString> models;
-  required boolean isDefault;
-  boolean supportsTools;
-};
-
-dictionary ActiveLLMConfig {
-  DOMString? provider;
-  DOMString? model;
-};
-
-dictionary AILanguageModelCapabilities {
-  required AICapabilityAvailability available;
-  double defaultTopK;
-  double maxTopK;
-  double defaultTemperature;
-};
-
-dictionary AILanguageModelCreateOptions {
-  DOMString systemPrompt;
-  sequence<ConversationMessage> initialPrompts;
-  double temperature;
-  double topK;
+dictionary LanguageModelPromptOptions {
+  object responseConstraint;
+  boolean omitResponseConstraintInput = false;
   AbortSignal signal;
 };
 
-dictionary ConversationMessage {
-  required DOMString role;  // "user" | "assistant"
-  required DOMString content;
+dictionary LanguageModelExpected {
+  required DOMString type;
+  sequence<DOMString> languages;
 };
 
-dictionary StreamToken {
-  required DOMString type;  // "token" | "done" | "error"
-  DOMString token;
-  ApiError error;
+dictionary LanguageModelMessage {
+  required DOMString role;  // "system" | "user" | "assistant"
+  required (DOMString or sequence<object>) content;
+  boolean prefix = false;
 };
 
-interface AITextSession {
-  readonly attribute DOMString sessionId;
-  Promise<DOMString> prompt(DOMString input);
-  AsyncIterable<StreamToken> promptStreaming(DOMString input);
-  Promise<undefined> destroy();
-  Promise<AITextSession> clone();
+typedef (DOMString or sequence<LanguageModelMessage>) LanguageModelPrompt;
+
+enum LanguageModelSamplingMode {
+  "most-predictable", "predictable", "slightly-predictable",
+  "balanced",
+  "slightly-creative", "creative", "most-creative"
 };
 
 // =============================================================================
@@ -1377,21 +980,28 @@ dictionary ActiveTabReadability {
 // Main Interfaces
 // =============================================================================
 
-interface LanguageModel {
-  Promise<AILanguageModelCapabilities> capabilities();
-  Promise<AITextSession> create(optional AILanguageModelCreateOptions options = {});
+// LanguageModel is the Prompt API's own global (https://webmachinelearning.github.io/prompt-api/).
+// Harbor defines window.LanguageModel only when the textGeneration flag is on
+// and no native LanguageModel already exists:
+[Exposed=Window]
+interface LanguageModel : EventTarget {
+  static Promise<Availability> availability(optional LanguageModelCreateCoreOptions options = {});
+  static Promise<LanguageModel> create(optional LanguageModelCreateOptions options = {});
+
+  Promise<DOMString> prompt(LanguageModelPrompt input, optional LanguageModelPromptOptions options = {});
+  ReadableStream promptStreaming(LanguageModelPrompt input, optional LanguageModelPromptOptions options = {});
+  Promise<undefined> append(LanguageModelPrompt input, optional AbortSignalOptions options = {});
+  Promise<double> measureContextUsage(LanguageModelPrompt input, optional LanguageModelPromptOptions options = {});
+  readonly attribute double contextUsage;
+  readonly attribute unrestricted double contextWindow;  // Infinity when the backend's window is unknown
+  attribute EventHandler oncontextoverflow;
+  readonly attribute LanguageModelSamplingMode? samplingMode;  // resolved preset; default "balanced"
+  Promise<LanguageModel> clone(optional AbortSignalOptions options = {});
+  undefined destroy();
 };
 
-interface Providers {
-  Promise<sequence<LLMProviderInfo>> list();
-  Promise<ActiveLLMConfig> getActive();
-};
-
-interface AI {
-  Promise<AICapabilityAvailability> canCreateTextSession();
-  Promise<AITextSession> createTextSession(optional TextSessionOptions options = {});
-  readonly attribute LanguageModel languageModel;
-  readonly attribute Providers providers;
+dictionary AbortSignalOptions {
+  AbortSignal signal;
 };
 
 interface Permissions {
@@ -1420,7 +1030,6 @@ interface Agent {
 };
 
 partial interface Window {
-  readonly attribute AI ai;
   readonly attribute Agent agent;
 };
 ```
@@ -1458,7 +1067,7 @@ partial interface Window {
 │     └─► Checks DENY grants → Reject immediately                       │
 │     └─► Checks ALWAYS grants → Proceed                                │
 │     └─► Checks ONCE grants → Check expiry & tab → Proceed/Reject     │
-│     └─► Missing? → Return ERR_SCOPE_REQUIRED                          │
+│     └─► Missing? → Return ERR_PERMISSION_DENIED                       │
 │                                                                        │
 │  4. Tool Calls (additional layer)                                      │
 │     └─► Check tool allowlist for origin                               │
@@ -1553,7 +1162,7 @@ The implementation uses a multi-process architecture:
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                         Web Page                                 │
-│  window.ai, window.agent (frozen, non-configurable)             │
+│  LanguageModel, window.agent (frozen, non-configurable)         │
 └──────────────────────────────┬──────────────────────────────────┘
                                │ postMessage
                                ▼
@@ -1680,9 +1289,8 @@ return {
         return;
       }
 
-      // List available tools
-      const tools = await window.agent.tools.list();
-      console.log('Available tools:', tools.map(t => t.name));
+      // The agent, not this page, sees and uses the person's installed
+      // tools inside agent.run() — there is no page-facing tool listing.
 
       sendBtn.addEventListener('click', sendMessage);
       input.addEventListener('keypress', (e) => {
@@ -1755,13 +1363,13 @@ async function analyzePage() {
   const tab = await window.agent.browser.activeTab.readability();
 
   // Create AI session with analysis instructions
-  const session = await window.ai.createTextSession({
-    systemPrompt: `You are a web page analyzer. Analyze the following aspects:
+  const session = await LanguageModel.create({
+    initialPrompts: [{ role: 'system', content: `You are a web page analyzer. Analyze the following aspects:
     1. Main topic
     2. Key points (bullet list)
     3. Sentiment
     4. Reading time estimate
-    Be concise.`
+    Be concise.` }],
   });
 
   try {
@@ -1784,54 +1392,14 @@ ${tab.text.slice(0, 30000)}
 }
 ```
 
-### Example: Provider Selection
+### Example: Using an Installed Tool Through the Agent
+
+A page cannot call an installed MCP tool directly. It asks the person's
+agent to use it, inside `agent.run()`, and reads the tool's result out of
+the run's events.
 
 ```javascript
-// List available providers (requires model:list permission)
-await window.agent.requestPermissions({
-  scopes: ['model:list'],
-  reason: 'App wants to show available AI providers'
-});
-
-const providers = await window.ai.providers.list();
-console.log('Available providers:');
-for (const p of providers) {
-  const status = p.available ? '✓' : '✗';
-  const active = p.isDefault ? ' (active)' : '';
-  console.log(`  ${status} ${p.name}${active}`);
-  if (p.models) {
-    console.log(`    Models: ${p.models.join(', ')}`);
-  }
-}
-
-// Get current active provider
-const active = await window.ai.providers.getActive();
-console.log(`Using: ${active.provider} / ${active.model}`);
-
-// Create session with specific provider
-const session = await window.ai.createTextSession({
-  provider: 'openai',  // Use OpenAI instead of default
-  model: 'gpt-4o',
-  systemPrompt: 'Be concise.'
-});
-
-// Run agent with specific provider
-for await (const event of window.agent.run({
-  task: 'Summarize recent news',
-  provider: 'anthropic',  // Use Anthropic for this task
-  maxToolCalls: 3
-})) {
-  if (event.type === 'final') {
-    console.log(event.output);
-  }
-}
-
-```
-
-### Example: Tool-Specific Integration
-
-```javascript
-// Memory Tool Integration
+// Memory Tool Integration — routed through the person's agent
 class AIMemory {
   constructor() {
     this.initialized = false;
@@ -1839,33 +1407,41 @@ class AIMemory {
 
   async init() {
     const result = await window.agent.requestPermissions({
-      scopes: ['mcp:tools.call'],
+      scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
       tools: ['memory-server/save_memory', 'memory-server/search_memories']
     });
-    
+
     if (!result.granted) {
       throw new Error('Memory permissions required');
     }
-    
+
     this.initialized = true;
   }
 
   async save(content, metadata = {}) {
     if (!this.initialized) await this.init();
-    
-    return window.agent.tools.call({
-      tool: 'memory-server/save_memory',
-      args: { content, metadata }
-    });
+
+    return this._runAndGetToolResult(
+      `Save this to memory: ${content}`,
+      'memory-server/save_memory'
+    );
   }
 
   async search(query, limit = 10) {
     if (!this.initialized) await this.init();
-    
-    return window.agent.tools.call({
-      tool: 'memory-server/search_memories',
-      args: { query, limit }
-    });
+
+    return this._runAndGetToolResult(
+      `Search memory for: ${query} (limit ${limit})`,
+      'memory-server/search_memories'
+    );
+  }
+
+  async _runAndGetToolResult(task, toolName) {
+    for await (const event of window.agent.run({ task, tools: [toolName] })) {
+      if (event.type === 'tool_result' && event.tool === toolName) return event.result;
+      if (event.type === 'error') throw new Error(event.error);
+    }
+    return null;
   }
 }
 
@@ -1877,48 +1453,29 @@ const results = await memory.search('user preferences');
 
 ---
 
-## Comparison with Chrome Prompt API
+## Relationship to the Prompt API
 
-Harbor's `window.ai` API is designed for compatibility with Chrome's built-in Prompt API.
-
-### Compatibility
-
-| Feature | Chrome Prompt API | Harbor |
-|---------|-------------------|--------|
-| `ai.languageModel.create()` | ✓ | ✓ |
-| `ai.languageModel.capabilities()` | ✓ | ✓ |
-| `session.prompt()` | ✓ | ✓ |
-| `session.promptStreaming()` | ✓ | ✓ |
-| `session.clone()` | ✓ | ✓ |
-| `systemPrompt` | ✓ | ✓ |
-| `initialPrompts` | ✓ | ✓ |
-| `temperature` | ✓ | ✓ |
-| `topK` | ✓ | Mapped to equivalent |
+Harbor's `LanguageModel` isn't a surface that merely resembles the [Prompt API](https://webmachinelearning.github.io/prompt-api/): it **is** the Prompt API, as Harbor implements it. The same page code runs unmodified against Harbor and against any browser that ships `LanguageModel` natively — Harbor only defines the global when one doesn't already exist. See [LanguageModel (Prompt API)](#languagemodel-prompt-api) for the few places Harbor's implementation falls short of the spec today (no image/audio, no `tools`, best-effort `responseConstraint`), and for the one addition the spec doesn't have: `create()` asking for the person's consent itself.
 
 ### Extensions
 
-Harbor extends the Chrome API with:
+Harbor extends the Prompt API with:
 
 | Feature | Description |
 |---------|-------------|
 | `window.agent` | Tool calling, browser access, agent runs |
 | `window.harbor` | Guaranteed namespace |
-| Provider selection | Choose Chrome vs. Harbor backend |
+
+There's no page-facing provider selection: the person picks their model, or their own agent, in Harbor's sidebar — not through an API option.
 
 ### Unified Usage
 
 ```javascript
-// Works with both Chrome and Harbor
-const session = await window.ai.languageModel.create({
-  systemPrompt: 'Be helpful'
+// Works against Harbor and against any browser that ships LanguageModel natively
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'Be helpful' }],
 });
 const response = await session.prompt('Hello');
-
-// Harbor-specific: choose provider explicitly
-const harborSession = await window.ai.createTextSession({
-  provider: 'harbor',  // Force Harbor backend
-  systemPrompt: 'Be helpful'
-});
 
 // Harbor-specific: agent capabilities
 for await (const event of window.agent.run({ task: '...' })) {
@@ -1930,30 +1487,34 @@ for await (const event of window.agent.run({ task: '...' })) {
 
 ## Open Questions
 
-### 1. Streaming API Design
+### 1. Streaming API Design ✅ IMPLEMENTED (for `LanguageModel`)
 
-Should streaming use `ReadableStream` instead of `AsyncIterable` for better consistency with Fetch API patterns?
+~~Should streaming use `ReadableStream` instead of `AsyncIterable` for better consistency with Fetch API patterns?~~
 
 ```javascript
-// Current (AsyncIterable)
-for await (const event of session.promptStreaming(input)) { }
+// LanguageModel.prototype.promptStreaming() follows the Prompt API spec and
+// returns a ReadableStream of string deltas, readable either way:
+for await (const chunk of session.promptStreaming(input)) { }
 
-// Alternative (ReadableStream)
-const stream = session.promptStreaming(input);
-const reader = stream.getReader();
+// or with a reader
+const reader = session.promptStreaming(input).getReader();
 while (true) {
   const { done, value } = await reader.read();
   if (done) break;
 }
 ```
 
+`agent.run()`'s own event stream is unaffected: it still yields an `AsyncIterable<RunEvent>`, since its events carry more than text.
+
 ### 2. Tool Schema Introspection
 
-Should there be a way to introspect tool schemas before calling them?
+Should there be a way for a page to introspect the schema of its own
+registered tool before calling it? (There is no page-facing way to
+introspect the person's installed tools; only the agent sees those.)
 
 ```javascript
-const schema = await window.agent.tools.describe('brave-search/search');
-// Returns detailed JSON Schema
+const [tool] = await document.modelContext.getTools();
+// tool.inputSchema holds the detailed JSON Schema
 ```
 
 ### 3. Session Persistence
@@ -1961,38 +1522,21 @@ const schema = await window.agent.tools.describe('brave-search/search');
 Should sessions be persistable across page reloads?
 
 ```javascript
-const session = await window.ai.createTextSession({ 
+const session = await LanguageModel.create({
   persist: true,
   sessionId: 'my-session-id'
 });
 ```
 
-### 4. Model Selection ✅ IMPLEMENTED
+### 4. Model Selection ❌ CLOSED — not a page-facing feature
 
 ~~Should users be able to specify which model to use?~~
 
-This is now implemented via the `provider` and `model` options:
-
-```javascript
-const session = await window.ai.createTextSession({
-  provider: 'ollama',     // Choose provider
-  model: 'llama3.2:3b'    // Choose specific model
-});
-
-// List available providers
-const providers = await window.ai.providers.list();
-```
+No. Earlier drafts of this API let a page name a `provider` and `model` on `window.ai.createTextSession()`, and list providers via `ai.providers.list()`. `LanguageModel.create()` has no such options, and there's no provider-listing API: the person picks their model, or their own agent, in Harbor's sidebar, and every `LanguageModel` session or `agent.run()` call answers through whichever backend is currently selected.
 
 ### 5. Capability Negotiation (Partial)
 
-Provider capabilities are now queryable via `ai.providers.list()`:
-
-```javascript
-const providers = await window.ai.providers.list();
-for (const p of providers) {
-  console.log(p.id, 'supports tools:', p.supportsTools);
-}
-```
+There's no provider-listing API, so capabilities are queried through `agent.capabilities()` instead, not through a list of providers.
 
 Open question: Should there be a unified capability query for agent features?
 
@@ -2005,21 +1549,19 @@ const caps = await window.agent.capabilities();
 
 ## Appendix: Error Codes Reference
 
+See [docs/WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list. The ones this explainer's examples hit:
+
 | Code | Description | When Thrown |
 |------|-------------|-------------|
-| `ERR_NOT_INSTALLED` | Extension not installed | Any API call without extension |
-| `ERR_PERMISSION_DENIED` | User denied permission | Permission prompt rejected |
+| `ERR_HARBOR_NOT_FOUND` | Harbor extension not found | `window.agent`/`LanguageModel` don't exist, or Harbor's own helpers detect that |
+| `ERR_PERMISSION_DENIED` | User denied permission, or a required scope was missing and the person declined (or couldn't be asked) | Permission prompt rejected |
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call | Tool call, prompt or `agent.run` refused by a user or organization rule |
 | `ERR_QUARANTINED` | The site is quarantined | Any gated call after Harbor's watchdog quarantined the site |
-| `ERR_LABEL_FLOW_BLOCKED` | Data labels can't flow to the destination | Reserved; not produced on page calls yet |
-| `ERR_USER_GESTURE_REQUIRED` | Needs user interaction | `activeTab.read` without gesture |
-| `ERR_SCOPE_REQUIRED` | Missing required permission | API call without required scope |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist | `tools.call` with blocked tool |
-| `ERR_TOOL_FAILED` | Tool execution failed | MCP tool error |
+| `ERR_LABEL_FLOW_BLOCKED` | Data labels can't flow to the destination | A call carries a data label the destination doesn't accept |
+| `ERR_TOOL_FAILED` | Tool execution failed | MCP tool error, or a page tool whose handler threw or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed | Backend unavailable |
 | `ERR_NOT_IMPLEMENTED` | Feature not available | `web:fetch` in v1 |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed | Operation on destroyed session |
-| `ERR_BUDGET_EXCEEDED` | Session tool budget spent | `session.callTool()` past `maxToolCalls` |
 | `ERR_TIMEOUT` | Request timed out | Slow backend response |
 | `ERR_INTERNAL` | Internal error | Unexpected failure |
 
@@ -2029,6 +1571,7 @@ const caps = await window.agent.capabilities();
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.2 | November 2026 | Replaced `window.ai` with the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel`. Removed `ai.createTextSession`, `ai.languageModel.capabilities`/`create`, and all of `ai.providers.*`, along with the `model:list` permission scope and the `{ provider, model }` session options. `LanguageModel.create()` asks for the `model:prompt` grant itself if the origin lacks it. |
 | 1.1 | November 2026 | Removed the `ai.runtime` namespace. It shipped briefly in an early page script, was dropped, and isn't in the current implementation. |
 | 1.0 | January 2026 | Initial specification |
 

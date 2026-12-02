@@ -1,8 +1,8 @@
 /// <reference types="node" />
 /**
  * Harness for snapshotting the shape of the page-facing API that `injected.ts`
- * (base: web-agents-api/src/injected.ts; copy: extension/src/page-api/injected.ts)
- * registers on `window.ai`, `window.agent` and `navigator.modelContext`.
+ * registers on `window.LanguageModel`, `window.agent` and
+ * `document.modelContext`.
  *
  * `injected.ts` is a standalone script with no imports, written to run as a
  * plain (non-module) content-script injection. We transform it to a plain
@@ -37,7 +37,18 @@ export type Shape = string | { [key: string]: Shape };
 export function shapeOf(value: unknown, seen: Set<unknown> = new Set()): Shape {
   if (value === null) return 'null';
   const t = typeof value;
-  if (t === 'function') return 'function';
+  if (t === 'function') {
+    // A plain function (most of the API) stays 'function'. A class like
+    // LanguageModel has its own static methods as own properties (just
+    // non-enumerable, per spec) — capture those too, or static members a
+    // change adds or removes would be invisible to this fixture.
+    const own = Object.getOwnPropertyNames(value as object)
+      .filter((k) => !['length', 'name', 'prototype', 'arguments', 'caller'].includes(k));
+    if (own.length === 0) return 'function';
+    const out: { [key: string]: Shape } = {};
+    for (const key of own.sort()) out[key] = shapeOf((value as Record<string, unknown>)[key], seen);
+    return out;
+  }
   if (t !== 'object') return t; // string, number, boolean, undefined, symbol, bigint
   if (Array.isArray(value)) {
     return { __array: value.length > 0 ? shapeOf(value[0], seen) : 'empty' };
@@ -49,45 +60,74 @@ export function shapeOf(value: unknown, seen: Set<unknown> = new Set()): Shape {
   for (const key of Object.keys(record).sort()) {
     out[key] = shapeOf(record[key], seen);
   }
+  // A class instance (document.modelContext is a `ModelContext`) declares
+  // its methods and getters on its prototype, not as the instance's own
+  // enumerable properties, which Object.keys above misses entirely — this
+  // fixture would otherwise show an empty object no matter what the class
+  // adds or removes. Capture the prototype's own property names too (not
+  // further up the chain, so an inherited EventTarget method stays out).
+  const proto = Object.getPrototypeOf(value);
+  if (proto && proto !== Object.prototype) {
+    for (const key of Object.getOwnPropertyNames(proto).sort()) {
+      if (key === 'constructor' || key in out) continue;
+      out[key] = shapeOf(record[key], seen);
+    }
+  }
   return out;
 }
 
 export interface ApiShape {
-  ai: Shape;
+  languageModel: Shape;
   agent: Shape;
   modelContext: Shape;
 }
 
-/** What `injected.ts` registered on window.ai / window.agent / navigator.modelContext. */
+/** What `injected.ts` registered on window.LanguageModel / window.agent / document.modelContext. */
 export interface InjectedApi {
-  ai: unknown;
+  languageModel: unknown;
   agent: unknown;
   modelContext: unknown;
 }
 
 /**
  * Load `filePath` (a standalone TS content-script, no imports) in a minimal
- * sandbox with `flags` injected at `flagsElementId`, and return the live
- * objects it registered on window.ai / window.agent / navigator.modelContext.
+ * sandbox, deliver `flags` the way content-script.ts does (a message on
+ * the page channel), and return the live objects it registered on
+ * window.LanguageModel / window.agent / document.modelContext.
  */
 export function loadInjectedApi(
   filePath: string,
   flags: Record<string, boolean>,
-  flagsElementId: string,
 ): InjectedApi {
   const source = readFileSync(filePath, 'utf-8');
   const { code } = transformSync(source, { loader: 'ts', format: 'iife', target: 'es2022' });
 
-  const doc = {
-    getElementById(id: string) {
-      return id === flagsElementId ? { textContent: JSON.stringify(flags) } : null;
-    },
+  // A fresh class each call, not a plain object: document.modelContext is
+  // an accessor on Document.prototype (not an own property), and
+  // injected.ts only defines that accessor once per Document.prototype —
+  // a shared class across calls would make the second call see the
+  // first's modelContext instance.
+  class Doc {
+    readyState = 'complete';
+    getElementById() {
+      return null;
+    }
     querySelector() {
       return null;
-    },
-  };
+    }
+    addEventListener() {
+      // no-op: this harness delivers flags synchronously, with the
+      // document already "complete", so injected.ts's own
+      // DOMContentLoaded wait never actually needs to fire.
+    }
+    removeEventListener() {}
+  }
+  const doc: Doc & Record<string, unknown> = new Doc() as Doc & Record<string, unknown>;
+  const messageListeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
   const win: Record<string, unknown> = {
-    addEventListener() {},
+    addEventListener(type: string, listener: (event: { source: unknown; data: unknown }) => void) {
+      if (type === 'message') messageListeners.push(listener);
+    },
     removeEventListener() {},
     dispatchEvent() {
       return true;
@@ -98,7 +138,9 @@ export function loadInjectedApi(
   const sandbox = {
     window: win,
     document: doc,
+    Document: Doc,
     navigator: nav,
+    location: { origin: 'https://harbor-test.example' },
     crypto: { randomUUID: () => 'test-uuid' },
     CustomEvent: class CustomEvent {
       type: string;
@@ -110,22 +152,42 @@ export function loadInjectedApi(
     },
     localStorage: undefined,
     console,
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent extends
+    // Event`, evaluated when the class declaration runs, regardless of
+    // whether a test ever touches it.
+    EventTarget,
+    Event,
+    DOMException,
+    ReadableStream,
+    AbortController,
+    URL,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    MessageChannel,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: filePath });
 
-  return { ai: win.ai, agent: win.agent, modelContext: nav.modelContext };
+  // The content script's readiness ping, then the flags this call wants —
+  // exactly as content-script.ts delivers them (a message on
+  // 'harbor_page_api', not a DOM element injected.ts no longer reads).
+  const deliver = (data: Record<string, unknown>) =>
+    messageListeners.forEach((l) => l({ source: win, data: { channel: 'harbor_page_api', ...data } }));
+  deliver({ contentScriptReady: true });
+  deliver({ flags });
+
+  return { languageModel: win.LanguageModel, agent: win.agent, modelContext: doc.modelContext };
 }
 
 /** The shape of what `loadInjectedApi` returns: keys and kinds, not data. */
 export function loadInjectedApiShape(
   filePath: string,
   flags: Record<string, boolean>,
-  flagsElementId: string,
 ): ApiShape {
-  const api = loadInjectedApi(filePath, flags, flagsElementId);
+  const api = loadInjectedApi(filePath, flags);
   return {
-    ai: shapeOf(api.ai),
+    languageModel: shapeOf(api.languageModel),
     agent: shapeOf(api.agent),
     modelContext: shapeOf(api.modelContext),
   };

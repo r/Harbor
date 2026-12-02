@@ -35,8 +35,21 @@ pub struct AcpConfig {
 }
 
 impl AcpConfig {
-    /// Path to `acp.json`, next to `llm.json`.
+    /// Path to `acp.json`, next to `llm.json`, or `HARBOR_ACP_CONFIG` when
+    /// set. The override is for end-to-end tests, which configure a probe
+    /// agent without touching the person's own agents
+    /// (`tests/e2e/test-site-tools-mcp-client.mjs`). Production code never
+    /// sets it.
     pub fn config_path() -> PathBuf {
+        Self::config_path_with(std::env::var_os("HARBOR_ACP_CONFIG"))
+    }
+
+    /// `config_path`'s resolution, with the override passed in, so tests
+    /// needn't set a process-wide variable. An empty override is ignored.
+    pub fn config_path_with(override_path: Option<std::ffi::OsString>) -> PathBuf {
+        if let Some(p) = override_path.filter(|p| !p.is_empty()) {
+            return PathBuf::from(p);
+        }
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("harbor")
@@ -404,6 +417,24 @@ pub fn parse_and_validate_agents(agents: &[Value]) -> Result<Vec<AgentConfig>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_path_is_acp_json_in_harbors_config_dir_without_the_override() {
+        let path = AcpConfig::config_path_with(None);
+        assert!(path.ends_with("harbor/acp.json"), "{}", path.display());
+    }
+
+    #[test]
+    fn config_path_follows_the_test_override() {
+        let path = AcpConfig::config_path_with(Some("/tmp/harbor-e2e/acp.json".into()));
+        assert_eq!(path, PathBuf::from("/tmp/harbor-e2e/acp.json"));
+    }
+
+    #[test]
+    fn an_empty_override_is_ignored() {
+        let path = AcpConfig::config_path_with(Some("".into()));
+        assert!(path.ends_with("harbor/acp.json"), "{}", path.display());
+    }
 
     #[test]
     fn missing_file_has_no_agents() {

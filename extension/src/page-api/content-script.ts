@@ -20,6 +20,11 @@ import { DEFAULT_FLAGS, STORAGE_KEY, type FeatureFlags } from './policy/feature-
 
 const CHANNEL = 'harbor_page_api';
 
+/** Tells injected.ts (a separate, main-world content script) this script's own message listener is attached. */
+function sendContentScriptReady(): void {
+  window.postMessage({ channel: CHANNEL, contentScriptReady: true }, '*');
+}
+
 type PageToolPortMessage =
   | { type: 'page_tools.call'; callId: string; name: string; input: unknown }
   | { type: 'page_tools.cancel'; callId: string };
@@ -95,30 +100,63 @@ function getBackgroundPort(): RuntimePort {
 
     backgroundPort.onDisconnect.addListener(() => {
       backgroundPort = null;
-      // Reject all pending requests
-      for (const [id, pending] of pendingRequests) {
-        pending.sendResponse({
-          id,
-          ok: false,
-          error: { code: 'ERR_INTERNAL', message: 'Background connection lost' },
-        });
-      }
-      pendingRequests.clear();
-      
-      // End all active streams
-      for (const [id, stream] of activeStreams) {
-        stream.sendEvent({
-          id,
-          event: { type: 'error', error: { code: 'ERR_INTERNAL', message: 'Background connection lost' } },
-          done: true,
-        });
-      }
-      activeStreams.clear();
+      failInFlight('Background connection lost');
     });
   }
 
   return backgroundPort;
 }
+
+/** Fail every request and stream still waiting on the port, which has closed. */
+function failInFlight(message: string): void {
+  for (const [id, pending] of pendingRequests) {
+    pending.sendResponse({ id, ok: false, error: { code: 'ERR_INTERNAL', message } });
+  }
+  pendingRequests.clear();
+  for (const [id, stream] of activeStreams) {
+    stream.sendEvent({ id, event: { type: 'error', error: { code: 'ERR_INTERNAL', message } }, done: true });
+  }
+  activeStreams.clear();
+}
+
+// A page going into the back/forward cache has left the tab, as far as
+// Harbor is concerned, even though Firefox may keep its port open. Closing
+// the port here tells Harbor now: it forgets the page's agents, fails
+// invocations waiting on it, and counts the next page as the tab's own.
+// It also lets Firefox keep the page in the cache at all: with the port
+// open, Back reloaded the page. (A port closed from this side gets no
+// onDisconnect, so in-flight calls are failed here.)
+// Harbor is told why first, so it keeps the page's sessions on the
+// person's own agent for when the page comes back.
+let portClosedForCache = false;
+// Names this document to Harbor across the cache, so the page that comes
+// back gets its own sessions and no other page's. Kept in this isolated
+// world, out of the page's reach.
+const documentToken = crypto.randomUUID();
+window.addEventListener('pagehide', (event: PageTransitionEvent) => {
+  if (!event.persisted || !backgroundPort) return;
+  try { backgroundPort.postMessage({ type: 'page_hidden', token: documentToken }); } catch { /* already closed */ }
+  backgroundPort.disconnect();
+  backgroundPort = null;
+  portClosedForCache = true;
+  failInFlight('The page was hidden');
+});
+
+// Back from the cache: a new port at once, so Harbor counts this page as
+// the tab's own again and keeps its sessions, and the page script registers
+// its agents, subscriptions, page tools and MCP servers again.
+window.addEventListener('pageshow', (event: PageTransitionEvent) => {
+  if (!event.persisted) return;
+  if (portClosedForCache) {
+    portClosedForCache = false;
+    getBackgroundPort().postMessage({ type: 'page_shown', token: documentToken });
+  }
+  window.postMessage({ channel: CHANNEL, pageRestored: true }, '*');
+  // Flags may have changed while this page was cached; injected.ts's own
+  // state (including its live flags copy) survives the cache, so this is
+  // a refresh, not a first delivery.
+  void sendCurrentFlags();
+});
 
 /**
  * Fetch feature flags from background script.
@@ -136,74 +174,30 @@ async function getFeatureFlags(): Promise<FeatureFlags> {
   });
 }
 
-let injected = false;
-
-function appendInjectedScripts(flags: FeatureFlags): boolean {
-  if (injected) return true;
-  const root = document.head || document.documentElement;
-  if (!root) return false;
-
-  // First, inject the feature flags as a JSON element
-  const flagsScript = document.createElement('script');
-  flagsScript.type = 'application/json';
-  flagsScript.id = 'harbor-page-api-flags';
-  flagsScript.textContent = JSON.stringify(flags);
-  root.appendChild(flagsScript);
-
-  // Then inject the main script
-  const script = document.createElement('script');
-  // Harbor's build keeps page-api/ as a subdirectory under dist/, unlike
-  // the old extension's flat dist/injected.js.
-  script.src = chrome.runtime.getURL('page-api/injected.js');
-  script.async = false;
-  script.onload = () => {
-    script.remove();
-  };
-  script.onerror = () => {
-    script.remove();
-  };
-  root.appendChild(script);
-  injected = true;
-  return true;
-}
-
 /**
- * Inject the Web Agents API script into the page with feature flags.
+ * injected.js (page-api/injected.ts) runs as its own main-world content
+ * script, declared directly in the manifest (Firefox, Chrome) or
+ * registered at runtime (Safari — see background.ts), so
+ * LanguageModel/agent/modelContext are visible to a page's own parse-time
+ * scripts. This script's remaining job for the page API is just the
+ * feature flags: fetch them once and post them to the page, then post
+ * again whenever they change — the one thing injected.ts can't read for
+ * itself, since it has no access to chrome.storage.
  */
-async function injectAgentsAPI(): Promise<void> {
-  // Mark content script presence for debugging.
-  document.documentElement?.setAttribute('data-harbor-page-api-content-script', 'true');
-
-  // Get feature flags from background
-  const flags = await getFeatureFlags();
-
-  if (appendInjectedScripts(flags)) return;
-
-  const retry = () => {
-    if (appendInjectedScripts(flags)) {
-      document.removeEventListener('readystatechange', retry);
-      window.removeEventListener('DOMContentLoaded', retry);
-    }
-  };
-
-  document.addEventListener('readystatechange', retry);
-  window.addEventListener('DOMContentLoaded', retry);
+function postFlagsToPage(flags: FeatureFlags): void {
+  window.postMessage({ channel: CHANNEL, flags }, '*');
 }
 
-/** Update the flags JSON element in the page so the injected script sees new flags without refresh. */
-async function updatePageFlags(): Promise<void> {
-  const flags = await getFeatureFlags();
-  const el = document.getElementById('harbor-page-api-flags');
-  if (el) {
-    el.textContent = JSON.stringify(flags);
-  }
+async function sendCurrentFlags(): Promise<void> {
+  postFlagsToPage(await getFeatureFlags());
 }
 
-// When user toggles flags in the sidebar, update the page so the injected API sees them without refresh.
+// When the person toggles a flag in the sidebar, tell the page so
+// injected.ts's live copy follows it without a reload.
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   if (changes[STORAGE_KEY]) {
-    updatePageFlags();
+    void sendCurrentFlags();
   }
 });
 
@@ -232,7 +226,18 @@ window.addEventListener('message', async (event: MessageEvent) => {
   if (!data.request) return;
 
   const request = data.request;
-  const isStreamingRequest = request.type === 'session.promptStreaming' || request.type === 'agent.run';
+  // Only this script says a page is going into or back from the cache.
+  const requestType: string = request.type;
+  if (requestType === 'page_hidden' || requestType === 'page_shown') {
+    window.postMessage({
+      channel: CHANNEL,
+      response: { id: request.id, ok: false, error: { code: 'ERR_INVALID_REQUEST', message: 'Unknown request type' } },
+    }, '*');
+    return;
+  }
+  const isStreamingRequest = requestType === 'session.promptStreaming'
+    || requestType === 'languageModel.promptStreaming'
+    || requestType === 'agent.run';
 
   const port = getBackgroundPort();
 
@@ -258,6 +263,27 @@ window.addEventListener('message', async (event: MessageEvent) => {
     ...request,
     origin: window.location.origin,
   });
+});
+
+// Tell injected.ts this script's own message listener (just above) is
+// attached, right away — not contingent on anything later in this
+// module, so a throw further down doesn't leave every page call queued
+// behind a ping that never arrives. The two content scripts run in
+// different worlds at the same run_at, so their relative order isn't
+// guaranteed: this is one half of a two-way handshake. If injected.ts
+// was already listening, it hears this now; if it starts later, it
+// announces itself with pageScriptReady (handled below), and gets this
+// ping — and the current flags — again then, in case this one went
+// unheard. A page forging pageScriptReady only gets Harbor's real ping
+// and flags sent back to it again, nothing it couldn't already ask for.
+sendContentScriptReady();
+
+window.addEventListener('message', (event: MessageEvent) => {
+  if (event.source !== window) return;
+  const data = event.data as { channel?: string; pageScriptReady?: boolean };
+  if (data?.channel !== CHANNEL || data.pageScriptReady !== true) return;
+  sendContentScriptReady();
+  void sendCurrentFlags();
 });
 
 /**
@@ -326,6 +352,15 @@ const processedInvocations = new Set<string>();
 
 // Listen for invocation requests from background and forward to page
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  // The caller stopped waiting: the page's handler is told through its
+  // request's signal.
+  if (message?.type === 'agentInvocationCancel' && typeof message.invocationId === 'string') {
+    window.postMessage({
+      channel: CHANNEL,
+      agentEvent: { type: 'invocationCancel', invocationId: message.invocationId },
+    }, '*');
+    return false;
+  }
   if (message?.type !== 'agentInvocation') {
     return false;
   }
@@ -344,6 +379,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   // Clean up old invocations after 60 seconds
   setTimeout(() => processedInvocations.delete(invocationId), 60000);
   
+  // Post into the page only if it's on the agent's site. Harbor checks the
+  // tab before sending, but a navigation can commit between that check and
+  // this delivery; here, in the isolated world, the check reads the document
+  // the invocation actually reached, so another site never sees the task.
+  if (!message.agentOrigin || message.agentOrigin !== window.location.origin) {
+    console.log(`[TRACE ${trace}] Content: invocation for another site's agent, refusing: ${invocationId}`);
+    chrome.runtime.sendMessage({
+      type: 'agentInvocationResponse',
+      response: {
+        invocationId,
+        success: false,
+        error: { code: 'ERR_AGENT_NOT_FOUND', message: "The agent's page is gone" },
+      },
+    });
+    sendResponse({ ok: true });
+    return true;
+  }
+
   console.log(`[TRACE ${trace}] Content: Forwarding invocation to page - invocationId: ${invocationId}`);
   
   // Forward to page in the format injected.ts expects
@@ -353,6 +406,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       type: 'invocation',
       invocation: {
         invocationId: message.invocationId,
+        agentId: message.agentId,
         from: message.from,
         task: message.task,
         input: message.input,
@@ -374,5 +428,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // received it either), so it's removed here rather than carried forward.
 
 // Initialize
-injectAgentsAPI().catch(console.error);
 setupAgentEventForwarding();
+
+// The page's starting flags, as soon as this script has them.
+void sendCurrentFlags();

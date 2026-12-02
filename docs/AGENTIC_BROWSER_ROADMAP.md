@@ -20,12 +20,9 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 
 | Capability | API | Permission | Feature flag | Status |
 |---|---|---|---|---|
-| Text generation | `window.ai.createTextSession()` | `model:prompt` | `textGeneration` (ON) | ✅ |
-| Multi-provider LLM | `ai.providers.list()`, `getActive()` | `model:list` | — | ✅ |
-| MCP tool listing | `agent.tools.list()` | `mcp:tools.list` | `toolAccess` (ON) | ✅ |
-| MCP tool call | `agent.tools.call({tool, args})` | `mcp:tools.call` (+ allowlist) | `toolAccess` (ON) | ✅ |
-| Page-declared tools (W3C WebMCP) | `navigator.modelContext.addTool()` | — | — | ✅ |
-| Autonomous tool-using loop | `agent.run({task})` (typed event stream) | `model:tools` | `toolCalling` (OFF) | ✅ |
+| Text generation | `LanguageModel.create()` | `model:prompt` (asked for by `create()` itself) | `textGeneration` (ON) | ✅ |
+| Page-declared tools (W3C WebMCP) | `document.modelContext.registerTool()` / `getTools()` / `executeTool()` | — | — | ✅ |
+| Autonomous tool-using loop, seeing and using the person's installed tools | `agent.run({task})` (typed event stream) | `model:tools`, `mcp:tools.list`, `mcp:tools.call` (+ allowlist) | `toolCalling` (OFF) | ✅ |
 | Read active tab | `agent.browser.activeTab.readability()` | `browser:activeTab.read` | — | ✅ |
 | Same-tab interaction | `activeTab.click/fill/scroll/select/getElements` | `browser:activeTab.interact` | `browserInteraction` (OFF) | ✅ |
 | Same-tab screenshot | `activeTab.screenshot()` | `browser:activeTab.screenshot` | `browserInteraction` (OFF) | ✅ |
@@ -46,7 +43,7 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │                          WEB PAGE                                │
-│  window.ai · window.agent · navigator.modelContext              │
+│  LanguageModel · window.agent · document.modelContext            │
 └──────────────────────────────┬──────────────────────────────────┘
                                │ postMessage (CHANNEL: harbor_page_api)
                                ▼

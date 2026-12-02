@@ -11,11 +11,11 @@
 export const STORAGE_KEY = 'harbor-page-api-flags';
 
 export interface FeatureFlags {
-  /** window.ai: text sessions, prompts and provider info. Default: true */
+  /** LanguageModel: text sessions and prompts. Default: true */
   textGeneration: boolean;
   /** agent.run(): LLM-driven tool calling loops. Websites still need permission. Default: true */
   toolCalling: boolean;
-  /** agent.tools.*: manual MCP tool access. Default: true */
+  /** agent.mcp.register: a site registering its own MCP server. Default: true */
   toolAccess: boolean;
   /** agent.browser.activeTab.*: click, fill, scroll, select on the calling tab. Default: false */
   browserInteraction: boolean;
@@ -48,16 +48,15 @@ export const FEATURE_LABELS: Record<keyof FeatureFlags, string> = {
  * The flags that can enable a transport message: it is allowed if any one of
  * them is on. An empty list means no flag gates the message.
  *
- * `session.prompt` and `session.promptStreaming` aren't listed: they serve
- * both window.ai text sessions (Text Generation) and explicit agent sessions
- * (not gated), so their handlers check the session's kind.
+ * `session.prompt` and `session.promptStreaming` aren't listed: they now
+ * serve only explicit agent sessions (agent.sessions), which aren't gated
+ * by this flag.
  */
 export function featuresForMessage(type: string): Array<keyof FeatureFlags> {
-  if (type.startsWith('ai.')) return ['textGeneration'];
+  if (type.startsWith('languageModel.')) return ['textGeneration'];
   if (type === 'agent.run') return ['toolCalling'];
-  if (type.startsWith('agent.tools.')) return ['toolAccess'];
-  // agent.mcp.register follows Tool Access, the same as manual tool
-  // access — discover and unregister don't (HBR-134, D3).
+  // agent.mcp.register follows Tool Access — discover and unregister
+  // don't (HBR-134, D3).
   if (type === 'agent.mcp.register') return ['toolAccess'];
   // The injected API offers readability with either browser setting.
   if (type === 'agent.browser.activeTab.readability') return ['browserInteraction', 'browserControl'];

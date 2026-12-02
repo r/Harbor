@@ -2,7 +2,7 @@
  * Background Router
  *
  * Routes messages from content scripts to appropriate handlers.
- * Handles the Web Agent API (window.ai/window.agent) requests from web pages.
+ * Handles the Web Agent API (LanguageModel/window.agent) requests from web pages.
  */
 
 import { browserAPI } from '../browser-compat';

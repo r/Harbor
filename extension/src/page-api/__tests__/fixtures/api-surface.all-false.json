@@ -1,5 +1,8 @@
 {
-  "ai": "undefined",
+  "languageModel": {
+    "availability": "function",
+    "create": "function"
+  },
   "agent": {
     "agents": {
       "broadcast": "function",
@@ -65,18 +68,15 @@
       "get": "function",
       "list": "function",
       "terminate": "function"
-    },
-    "tools": {
-      "call": "function",
-      "list": "function"
     }
   },
   "modelContext": {
-    "addTool": "function",
+    "executeTool": "function",
+    "getTools": "function",
+    "ontoolactivated": "null",
+    "ontoolcancel": "null",
+    "ontoolchange": "null",
     "registerTool": "function",
-    "removeTool": "function",
-    "tools": {
-      "__array": "empty"
-    }
+    "waitForToolsUntil": "function"
   }
 }

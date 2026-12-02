@@ -10,7 +10,7 @@ Harbor is an implementation of this proposal. For the full specification, see [s
 
 When the Web Agent API is available (e.g., via Harbor), two global objects are exposed on web pages:
 
-- `window.ai` - Text generation API (Chrome Prompt API compatible)
+- `LanguageModel` - Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
 - `window.agent` - Tools, browser access, and autonomous agent capabilities
 
 ## Availability
@@ -37,11 +37,10 @@ All API calls require permission from the user. Permissions are scoped per-origi
 
 | Scope | Description | Required For |
 |-------|-------------|--------------|
-| `model:prompt` | Generate text using AI models | `ai.createTextSession()` |
+| `model:prompt` | Generate text using AI models | `LanguageModel.create()` (asked for by `create()` itself if the site lacks it) |
 | `model:tools` | Use AI with tool calling | `agent.run()` |
-| `model:list` | List configured AI providers | `ai.providers.list()`, `ai.providers.getActive()` |
-| `mcp:tools.list` | List available MCP tools | `agent.tools.list()` |
-| `mcp:tools.call` | Execute MCP tools | `agent.tools.call()` |
+| `mcp:tools.list` | Let your agent see your installed MCP tools | `agent.run()` |
+| `mcp:tools.call` | Let your agent use your installed MCP tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read content from active tab | `agent.browser.activeTab.readability()` |
 | `chat:open` | Open browser's chat UI | `agent.chat.open()` |
@@ -132,92 +131,24 @@ for (const [scope, grant] of Object.entries(status.scopes)) {
 
 ---
 
-### agent.tools.list()
+### Tools
 
-List all available tools from connected MCP servers.
-
-**Requires:** `mcp:tools.list` permission
-
-**Signature:**
-```typescript
-agent.tools.list(): Promise<ToolDescriptor[]>
-```
-
-**Returns:**
-```typescript
-interface ToolDescriptor {
-  name: string;           // Fully qualified: "serverId/toolName"
-  description?: string;   // Human-readable description
-  inputSchema?: object;   // JSON Schema for arguments
-  serverId?: string;      // The MCP server providing this tool
-}
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches
+its own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`). A page cannot list or call the person's
+installed MCP tools directly — only the person's agent does, inside
+`agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus the
+origin's tool allowlist) or `agent.chat.open()` on the person's own agent.
 
 **Example:**
 ```javascript
-const tools = await window.agent.tools.list();
-
-for (const tool of tools) {
-  console.log(`Tool: ${tool.name}`);
-  console.log(`  Description: ${tool.description}`);
-  console.log(`  Server: ${tool.serverId}`);
+// Ask the agent to use an installed tool on your behalf
+for await (const event of window.agent.run({
+  task: 'Save a note that the user prefers dark mode',
+  tools: ['memory-server/save_memory'],
+})) {
+  if (event.type === 'final') console.log(event.output);
 }
-
-// Example output:
-// Tool: memory-server/save_memory
-//   Description: Save a memory to long-term storage
-//   Server: memory-server
-// Tool: filesystem/read_file
-//   Description: Read contents of a file
-//   Server: filesystem
-```
-
----
-
-### agent.tools.call(options)
-
-Execute a specific MCP tool.
-
-**Requires:** `mcp:tools.call` permission
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Parameters:**
-- `tool` - Fully qualified tool name in format `"serverId/toolName"`
-- `args` - Arguments matching the tool's input schema
-
-**Returns:** The tool's result (type depends on the tool)
-
-**Throws:** Error with `code: 'ERR_TOOL_FAILED'` if tool execution fails
-
-**Example:**
-```javascript
-// Save a memory
-const result = await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-
-// Read a file
-const fileContent = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-
-// Search the web
-const searchResults = await window.agent.tools.call({
-  tool: 'brave-search/search',
-  args: { query: 'latest AI news', count: 5 }
-});
 ```
 
 ---
@@ -392,7 +323,7 @@ Websites can declare MCP server availability via HTML, similar to RSS feeds:
   title="Shop Assistant"
   data-description="Search products, manage cart"
   data-tools="search_products,get_cart,add_to_cart"
-  data-transport="sse"
+  data-transport="streamable-http"
 >
 ```
 
@@ -400,18 +331,18 @@ Websites can declare MCP server availability via HTML, similar to RSS feeds:
 
 | Attribute | Required | Description |
 |-----------|----------|-------------|
-| `rel` | ✓ | Must be `"mcp-server"` |
+| `rel` | ✓ | Contains `mcp-server` or `mcp`, as one token of the list (`rel="mcp-server"`, `rel="alternate mcp"`) |
 | `href` | ✓ | URL of the MCP server endpoint |
 | `title` | ✓ | Human-readable name |
 | `data-description` | | Description of capabilities |
 | `data-tools` | | Comma-separated tool names |
-| `data-transport` | | `"sse"` (default) or `"websocket"` |
+| `data-transport` | | `"streamable-http"` (default), `"sse"` or `"websocket"` |
 
 ---
 
 ### agent.mcp.discover()
 
-Get MCP servers declared via `<link rel="mcp-server">` on the current page.
+Get MCP servers declared via `<link rel="mcp-server">` or `<link rel="mcp">` on the current page. Each link is reported once, with its `href` resolved against the page. A link with no `data-transport` reports `transport: "streamable-http"`.
 
 **Signature:**
 ```typescript
@@ -447,10 +378,14 @@ Register a website's MCP server for the user's chatbot to use.
 
 Harbor asks the person first (`mcp:servers.register`, remembered per site). Once it's allowed, Harbor connects to the server, asks it for its tools, and offers those tools to the person's agent for this tab only:
 
-- **Harbor's own agent** (`agent.run()`) lists them with the person's other tools, named `<serverId>/<tool>`. They still need `mcp:tools.list` and `mcp:tools.call`, and must be among the tools the site was granted.
-- **The person's own ACP agent** (goose, Claude Code, Codex and so on) gets the server in its session and connects to it directly, if it supports the transport (`streamable-http` or `sse`; no ACP agent takes `websocket`). The site needs `mcp:tools.list` and `mcp:tools.call` for that, and Harbor's policy rules for listing and calling tools apply. The site's per-tool grants don't; the agent's own permission prompts do.
+- **Harbor's own agent** (`agent.run()`) offers them alongside the page's own tools, named `<serverId>/<tool>`.
+- **The person's own ACP agent** (goose, Claude Code, Codex and so on) gets them through Harbor's own MCP endpoint, together with the page's tools, as `<server>__<tool>`. Harbor makes the calls to your server itself, so any transport works (`streamable-http`, `sse` or `websocket`), and the agent never gets your server's URL.
 
-The server must be on the page's own origin (`ws://` and `wss://` count as `http://` and `https://`). A page on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) may also register a server on any loopback host; other sites can't, so a site can't reach MCP servers on the person's machine. Harbor checks this, and the transport, before it asks, so the person is never asked about a registration that would be refused. `transport` defaults to `'sse'`; `stdio` isn't supported. Registration is off when the person turns off Tool Access.
+Either way they get the same gate as page tools: no `mcp:tools.list` or `mcp:tools.call` grant and no per-tool allowlist, a policy check on each server and each call, and the audit log. Each tool's description reaches the agent prefixed with your site's host ("From shop.example: ..."), with Harbor's `harbor/provenance` metadata.
+
+A tool's `title`, `outputSchema` and `annotations` from your server's `tools/list` reach the person's own agent as MCP `Tool` fields. Harbor's own agent gets the annotation hints written into the description instead ("The site says this tool only reads, changing nothing."). Harbor applies the same checks as for page tools: a `title` of at most 1 KB, an `outputSchema` only if its `type` is `"object"` and it's within the 64 KB cap, and only MCP's four boolean hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Your `inputSchema` must be an object-typed schema within the same 64 KB cap, and your `description` a string. A field that fails a check is left out (an `inputSchema` becomes the empty object schema), and the tool is still offered. The hints are your claims, for the agent: no Harbor gate reads them.
+
+The server must be on the page's own origin (`ws://` and `wss://` count as `http://` and `https://`). A page on a loopback host (`localhost`, `127.0.0.1`, `[::1]`) may also register a server on any loopback host; other sites can't, so a site can't reach MCP servers on the person's machine. Harbor checks this, and the transport, before it asks, so the person is never asked about a registration that would be refused. `transport` defaults to `'streamable-http'`; `stdio` isn't supported. Registration is off when the person turns off Tool Access.
 
 The tools Harbor offers are the ones the server reports, not the `tools` you list. The registration lasts as long as the page: Harbor disconnects when the tab closes or navigates to another origin, or when the page calls `unregister()`. Other sites and other tabs never see the tools.
 
@@ -468,7 +403,7 @@ interface MCPServerRegistration {
   name: string;         // Human-readable name
   description?: string; // What the server provides
   tools?: string[];     // Tool names for transparency; Harbor offers what the server reports
-  transport?: 'sse' | 'websocket' | 'streamable-http'; // default 'sse'
+  transport?: 'sse' | 'websocket' | 'streamable-http'; // default 'streamable-http'
 }
 ```
 
@@ -550,7 +485,7 @@ if (availability === 'readily') {
 
 Open the browser's chat UI with optional configuration. A site that doesn't want to build its own chat hands the conversation to the implementer's chat surface. In Harbor that's a chat panel on the page; another implementer, such as a native app hosting the page, can use its own chat.
 
-**Requires:** `chat:open` permission to open the chat. Messages sent from the chat are the page's prompts: each one is checked and audited under the page's origin, like `ai.createTextSession()` prompts, so the site also needs `model:prompt`. Harbor asks for it on the first message if the site doesn't have it yet.
+**Requires:** `chat:open` permission to open the chat. Messages sent from the chat are the page's prompts: each one is checked and audited under the page's origin, like `LanguageModel.create()` prompts, so the site also needs `model:prompt`. Harbor asks for it on the first message if the site doesn't have it yet.
 
 **Signature:**
 ```typescript
@@ -665,459 +600,66 @@ initShopAssistant();
 
 ---
 
-## window.ai
+## LanguageModel (the Prompt API)
 
-### ai.createTextSession(options?)
+Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, instead of a Harbor-specific `window.ai`. The full behavior, with the Web IDL, is in [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api); this section covers only what's different from the spec.
 
-Create a new text generation session. Sessions maintain conversation history.
+### LanguageModel.availability(options?)
 
-**Requires:** `model:prompt` permission
+Reports whether Harbor can answer. Needs no grant and never shows a prompt.
 
-**Signature:**
-```typescript
-ai.createTextSession(options?: TextSessionOptions): Promise<TextSession>
-```
-
-**Parameters:**
-```typescript
-interface TextSessionOptions {
-  model?: string;        // Model identifier (default: "default")
-  provider?: string;     // Provider identifier (e.g., 'openai', 'anthropic', 'ollama')
-  temperature?: number;  // Sampling temperature 0.0-2.0
-  top_p?: number;        // Nucleus sampling 0.0-1.0
-  systemPrompt?: string; // System prompt for the session
-}
-```
-
-**Provider Selection:**
-- If `provider` is not specified, the default (active) provider is used
-- Use `ai.providers.list()` to see available providers
-- Use `ai.providers.getActive()` to see the current default
-
-**Returns:**
-```typescript
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-```
-
-**Example:**
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful coding assistant. Be concise.',
-  temperature: 0.7,
-});
-
-console.log('Session created:', session.sessionId);
+const availability = await LanguageModel.availability();
+// "unavailable" | "downloadable" | "downloading" | "available"
 ```
 
-**Example with specific provider:**
+### LanguageModel.create(options?)
+
+Creates a session. **If the site doesn't already hold `model:prompt`, `create()` asks the person for it itself** — the same prompt `agent.requestPermissions()` shows. Deny, or a closed prompt, rejects with `NotAllowedError`.
+
 ```javascript
-// Use a specific LLM provider
-const session = await window.ai.createTextSession({
-  provider: 'anthropic',
-  model: 'claude-3-5-sonnet-20241022',
-  systemPrompt: 'You are Claude, a helpful AI assistant.',
-});
-
-const response = await session.prompt('Explain quantum computing');
-```
-
----
-
-### ai.providers.list()
-
-List all configured LLM provider instances and their availability.
-
-**Multi-Instance Support:** Harbor supports multiple instances of the same provider type. For example, you can have two different OpenAI accounts configured with different API keys and names.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.list(): Promise<LLMProviderInfo[]>
-```
-
-**Returns:**
-```typescript
-interface LLMProviderInfo {
-  id: string;              // Unique instance ID (e.g., 'openai-work', 'firefox-wllama')
-  type: string;            // Provider type: 'openai', 'anthropic', 'ollama', 'firefox', 'chrome'
-  name: string;            // User-defined or native display name
-  available: boolean;      // Whether the provider is currently accessible
-  baseUrl?: string;        // Custom API endpoint (bridge providers only)
-  models?: string[];       // Available model IDs
-  isDefault: boolean;      // Whether this is the global default provider
-  isTypeDefault: boolean;  // Whether this is the default for its provider type
-  supportsTools?: boolean; // Whether it supports tool calling
-  
-  // Native provider fields (Firefox ML, Chrome AI)
-  isNative?: boolean;      // true for browser-native providers
-  runtime?: 'firefox' | 'chrome' | 'bridge';  // Which runtime provides this
-  downloadRequired?: boolean;  // true if model needs download first
-  downloadProgress?: number;   // 0-100 if currently downloading
-}
-```
-
-**Provider Types:**
-
-| Type | Runtime | Description |
-|------|---------|-------------|
-| `openai` | bridge | OpenAI API (cloud) |
-| `anthropic` | bridge | Anthropic Claude API (cloud) |
-| `ollama` | bridge | Ollama local server |
-| `llamafile` | bridge | llamafile local server |
-| `firefox` | firefox | Firefox native ML (local) |
-| `chrome` | chrome | Chrome built-in AI (local) |
-
-**Provider Selection Logic:**
-- If you specify `provider: 'openai-work'` (an instance ID), that specific instance is used
-- If you specify `provider: 'openai'` (a type), the type default is used
-- If you have only one instance of a type, it's automatically the type default
-- If no provider is specified, the global default is used
-
-**Example:**
-```javascript
-// First request the permission
-await window.agent.requestPermissions({
-  scopes: ['model:list'],
-  reason: 'To show available AI providers',
-});
-
-// List all provider instances
-const providers = await window.ai.providers.list();
-
-console.log('Available providers:');
-for (const provider of providers) {
-  const status = provider.available ? '✓' : '✗';
-  const defaultMark = provider.isDefault ? ' (global default)' : 
-                      provider.isTypeDefault ? ` (${provider.type} default)` : '';
-  console.log(`  ${status} ${provider.name} [${provider.type}]${defaultMark}`);
-}
-
-// Example output:
-// ✓ Work OpenAI [openai] (global default)
-// ✓ Personal OpenAI [openai]
-// ✓ Ollama Local [ollama] (ollama default)
-```
-
----
-
-### ai.providers.getActive()
-
-Get the currently active (default) provider and model.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.getActive(): Promise<ActiveLLMConfig>
-```
-
-**Returns:**
-```typescript
-interface ActiveLLMConfig {
-  provider: string | null;  // Active provider instance ID
-  model: string | null;     // Active model ID
-}
-```
-
-**Example:**
-```javascript
-const active = await window.ai.providers.getActive();
-
-if (active.provider) {
-  console.log(`Using ${active.provider} with model ${active.model}`);
-} else {
-  console.log('No LLM provider configured');
-}
-```
-
----
-
-### ai.providers.add(options)
-
-Add a new provider instance.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.add(options: {
-  type: string;      // Provider type: 'openai', 'anthropic', 'ollama', etc.
-  name: string;      // User-defined display name
-  apiKey?: string;   // API key (for cloud providers)
-  baseUrl?: string;  // Custom API endpoint
-}): Promise<{ id: string }>
-```
-
-**Returns:** The unique instance ID for the new provider
-
-**Example:**
-```javascript
-// Add a second OpenAI account
-const result = await window.ai.providers.add({
-  type: 'openai',
-  name: 'Personal OpenAI',
-  apiKey: 'sk-...',
-});
-
-console.log('Added provider with ID:', result.id);
-// Output: Added provider with ID: openai-a1b2c3
-```
-
----
-
-### ai.providers.remove(instanceId)
-
-Remove a provider instance.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.remove(instanceId: string): Promise<void>
-```
-
-**Example:**
-```javascript
-await window.ai.providers.remove('openai-a1b2c3');
-```
-
----
-
-### ai.providers.setDefault(instanceId)
-
-Set the global default provider instance.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.setDefault(instanceId: string): Promise<void>
-```
-
-**Example:**
-```javascript
-// Make 'openai-work' the default provider
-await window.ai.providers.setDefault('openai-work');
-```
-
----
-
-### ai.providers.setTypeDefault(instanceId)
-
-Set an instance as the default for its provider type. This is used when you specify just the type (e.g., `provider: 'openai'`) rather than a specific instance ID.
-
-**Requires:** `model:list` permission
-
-**Signature:**
-```typescript
-ai.providers.setTypeDefault(instanceId: string): Promise<void>
-```
-
-**Example:**
-```javascript
-// Make 'openai-personal' the default when 'openai' is specified
-await window.ai.providers.setTypeDefault('openai-personal');
-
-// Now this will use 'openai-personal':
-const session = await window.ai.createTextSession({ provider: 'openai' });
-```
-
----
-
-## Native Browser AI Providers
-
-Harbor supports native browser AI capabilities when available. These run inference directly in the browser without requiring external services.
-
-### Supported Native Providers
-
-| Browser | Provider ID | Min Version | Capabilities |
-|---------|-------------|-------------|--------------|
-| Firefox | `firefox-wllama` | 142+ | Chat, streaming, tool calling |
-| Firefox | `firefox-transformers` | 134+ | Embeddings, classification |
-| Chrome | `chrome` | 131+ | Chat, streaming |
-
-### Using Native Providers
-
-**Firefox wllama (Firefox 142+):**
-```javascript
-// Use Firefox's native LLM
-const session = await window.ai.createTextSession({
-  provider: 'firefox-wllama',
-  model: 'llama-3.2-1b',
-  systemPrompt: 'You are a helpful assistant.'
-});
-
-const response = await session.prompt('Hello!');
-```
-
-**Chrome AI (Chrome 131+):**
-```javascript
-// Use Chrome's native AI
-const session = await window.ai.createTextSession({
-  provider: 'chrome',
-  systemPrompt: 'Be helpful and concise.'
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful coding assistant. Be concise.' }],
 });
 ```
 
----
+There's no `provider` or `model` option: the person picks their model, or their own agent, in Harbor's sidebar, not the page. When the person has selected their own ACP agent, the session runs on it instead of Harbor's built-in model.
 
-### Split Routing
-
-Harbor supports routing different operations to different providers. Use native browser AI for simple chat while using bridge providers for tool-enabled operations.
+### session.prompt(input) / session.promptStreaming(input)
 
 ```javascript
-// Chat uses Firefox's local AI (private, fast)
-const session = await window.ai.createTextSession({
-  provider: 'firefox-wllama'
-});
-const response = await session.prompt('Hello!');
+const response = await session.prompt('What is TypeScript?');
 
-// Agent tasks use bridge provider with full tool support
-for await (const event of window.agent.run({
-  task: 'Search for recent AI news and summarize',
-  provider: 'openai',  // Use OpenAI for tool-enabled tasks
-  maxToolCalls: 5
-})) {
-  if (event.type === 'final') {
-    console.log(event.output);
-  }
+for await (const chunk of session.promptStreaming('How does it compare to JavaScript?')) {
+  process.stdout.write(chunk); // a string delta, not a token object
+}
+```
+
+`responseConstraint` (a JSON Schema prompt option) is honored on a best-effort basis: Harbor uses the backend's structured output where one exists, and otherwise adds the schema to the prompt and checks that the reply parses as JSON.
+
+### session.append(), session.measureContextUsage(), session.clone(), session.destroy()
+
+These follow the Prompt API spec as written. `destroy()` aborts in-flight work with an `AbortError`.
+
+### Differences from the spec, today
+
+- No image or audio input or output — `expectedInputs`/`expectedOutputs` other than `"text"` make `availability()` report `"unavailable"` and `create()` reject with `NotSupportedError`.
+- No `tools` — a non-empty `tools` option behaves the same way.
+- `contextWindow` may be `Infinity` when the backend doesn't report one.
+- `responseConstraint` is best effort, as above, not a guarantee.
+
+### Example
+
+```javascript
+if (await LanguageModel.availability() !== 'unavailable') {
+  const session = await LanguageModel.create();
+  console.log(await session.prompt('Hello!'));
+  session.destroy();
 }
 ```
 
 ---
 
-### Graceful Degradation
-
-Harbor automatically handles cases where native AI is unavailable:
-
-| Scenario | Detection | Fallback |
-|----------|-----------|----------|
-| Firefox < 134 | `firefox: null` in capabilities | Use bridge |
-| Firefox 134-141 | `hasWllama: false` | Transformers.js for embeddings, bridge for chat |
-| Model not downloaded | `downloadRequired: true` | Show prompt or use bridge |
-| Native doesn't support tools | `supportsTools: false` | Route `agent.run()` to bridge |
-
-```javascript
-// Check before using native provider
-const providers = await window.ai.providers.list();
-const wllama = providers.find(p => p.id === 'firefox-wllama');
-
-if (wllama?.available && !wllama?.downloadRequired) {
-  // Ready to use
-  const session = await window.ai.createTextSession({ provider: 'firefox-wllama' });
-} else if (wllama?.downloadRequired) {
-  // Model needs to be downloaded first
-  console.log('Firefox AI requires model download');
-  // Fall back to bridge
-  const session = await window.ai.createTextSession({ provider: 'ollama' });
-} else {
-  // Not available, use bridge
-  const session = await window.ai.createTextSession();
-}
-```
-
----
-
-### session.prompt(input)
-
-Send a prompt and get the complete response.
-
-**Signature:**
-```typescript
-session.prompt(input: string): Promise<string>
-```
-
-**Parameters:**
-- `input` - The user message / prompt
-
-**Returns:** The complete assistant response as a string
-
-**Example:**
-```javascript
-const session = await window.ai.createTextSession();
-
-// First turn
-const response1 = await session.prompt('What is TypeScript?');
-console.log(response1);
-
-// Follow-up (session remembers context)
-const response2 = await session.prompt('How does it compare to JavaScript?');
-console.log(response2);
-```
-
----
-
-### session.promptStreaming(input)
-
-Send a prompt and stream the response token by token.
-
-**Signature:**
-```typescript
-session.promptStreaming(input: string): AsyncIterable<StreamToken>
-```
-
-**Parameters:**
-- `input` - The user message / prompt
-
-**Yields:**
-```typescript
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;       // The token text (when type === 'token')
-  error?: ApiError;     // Error details (when type === 'error')
-}
-```
-
-**Example:**
-```javascript
-const session = await window.ai.createTextSession();
-
-let fullResponse = '';
-
-for await (const event of session.promptStreaming('Write a haiku about coding')) {
-  if (event.type === 'token') {
-    process.stdout.write(event.token);
-    fullResponse += event.token;
-  } else if (event.type === 'error') {
-    console.error('Error:', event.error.message);
-    break;
-  }
-  // type === 'done' means streaming is complete
-}
-
-console.log('\n\nFull response:', fullResponse);
-```
-
----
-
-### session.destroy()
-
-Clean up the session and free resources.
-
-**Signature:**
-```typescript
-session.destroy(): Promise<void>
-```
-
-**Example:**
-```javascript
-const session = await window.ai.createTextSession();
-
-try {
-  const response = await session.prompt('Hello!');
-  console.log(response);
-} finally {
-  await session.destroy();
-}
-```
-
----
 
 ## Error Handling
 
@@ -1131,15 +673,12 @@ interface ApiError {
 }
 
 type ApiErrorCode =
-  | 'ERR_NOT_INSTALLED'        // Extension not installed
-  | 'ERR_PERMISSION_DENIED'    // User denied permission
+  | 'ERR_HARBOR_NOT_FOUND'     // Harbor extension not found
+  | 'ERR_PERMISSION_DENIED'    // User denied permission, or a required scope was missing and they declined
   | 'ERR_BLOCKED_BY_POLICY'    // A policy rule denied the call
   | 'ERR_QUARANTINED'          // Harbor has quarantined the site
-  | 'ERR_LABEL_FLOW_BLOCKED'   // Reserved; not produced on page calls yet
-  | 'ERR_USER_GESTURE_REQUIRED'// Needs user interaction (click)
-  | 'ERR_SCOPE_REQUIRED'       // Missing required permission scope
-  | 'ERR_TOOL_NOT_ALLOWED'     // Tool not in allowlist
-  | 'ERR_TOOL_FAILED'          // Tool execution failed
+  | 'ERR_LABEL_FLOW_BLOCKED'   // A call carries a data label the destination doesn't accept
+  | 'ERR_TOOL_FAILED'          // Tool execution failed, or didn't answer in time
   | 'ERR_MODEL_FAILED'         // LLM request failed
   | 'ERR_NOT_IMPLEMENTED'      // Feature not available
   | 'ERR_SESSION_NOT_FOUND'    // Session was destroyed
@@ -1147,18 +686,16 @@ type ApiErrorCode =
   | 'ERR_INTERNAL'             // Internal error
 ```
 
+See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
+
 **Example error handling:**
 ```javascript
 try {
-  const tools = await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
-    case 'ERR_SCOPE_REQUIRED':
-      console.log('Need to request mcp:tools.list permission first');
-      await window.agent.requestPermissions({ scopes: ['mcp:tools.list'] });
-      break;
     case 'ERR_PERMISSION_DENIED':
-      console.log('User denied permission');
+      console.log('User denied permission, or declined a required scope');
       break;
     default:
       console.error('Unexpected error:', err.message);
@@ -1218,8 +755,8 @@ async function chat(message, useTools = false) {
     
     return response;
   } else {
-    // Use simple text session
-    const session = await window.ai.createTextSession();
+    // Use a simple LanguageModel session
+    const session = await LanguageModel.create();
     try {
       return await session.prompt(message);
     } finally {
@@ -1237,8 +774,8 @@ async function askAboutCurrentPage(question) {
   const tab = await window.agent.browser.activeTab.readability();
   
   // Create session with context
-  const session = await window.ai.createTextSession({
-    systemPrompt: `You are analyzing a web page. Answer questions based on the content provided.`
+  const session = await LanguageModel.create({
+    initialPrompts: [{ role: 'system', content: 'You are analyzing a web page. Answer questions based on the content provided.' }],
   });
   
   try {
@@ -1267,13 +804,11 @@ Question: ${question}
 async function streamToElement(message, outputElement) {
   outputElement.textContent = '';
   
-  const session = await window.ai.createTextSession();
+  const session = await LanguageModel.create();
   
   try {
-    for await (const event of session.promptStreaming(message)) {
-      if (event.type === 'token') {
-        outputElement.textContent += event.token;
-      }
+    for await (const chunk of session.promptStreaming(message)) {
+      outputElement.textContent += chunk;
     }
   } finally {
     await session.destroy();
@@ -1281,24 +816,30 @@ async function streamToElement(message, outputElement) {
 }
 ```
 
-### Execute Specific Tool
+### Use an Installed Tool Through the Agent
+
+A page can't call an installed tool directly; it asks the person's agent
+to, inside `agent.run()`.
 
 ```javascript
 async function saveToMemory(content, tags = []) {
-  return await window.agent.tools.call({
-    tool: 'memory-server/save_memory',
-    args: {
-      content,
-      metadata: { tags, timestamp: Date.now() }
-    }
-  });
+  for await (const event of window.agent.run({
+    task: `Save this to memory: ${content}`,
+    tools: ['memory-server/save_memory'],
+  })) {
+    if (event.type === 'tool_result') return event.result;
+    if (event.type === 'error') throw new Error(event.error);
+  }
 }
 
 async function searchMemories(query) {
-  return await window.agent.tools.call({
-    tool: 'memory-server/search_memories', 
-    args: { query, limit: 10 }
-  });
+  for await (const event of window.agent.run({
+    task: `Search memory for: ${query}`,
+    tools: ['memory-server/search_memories'],
+  })) {
+    if (event.type === 'tool_result') return event.result;
+    if (event.type === 'error') throw new Error(event.error);
+  }
 }
 ```
 
@@ -1342,22 +883,11 @@ const result = await runAgentWithProgress(
 
 ## TypeScript Definitions
 
-For TypeScript projects, you can use these type definitions:
+For TypeScript projects, you can use these type definitions. `LanguageModel`'s own types come from the Prompt API spec, not from Harbor — see [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for its Web IDL.
 
 ```typescript
 declare global {
   interface Window {
-    ai: {
-      createTextSession(options?: TextSessionOptions): Promise<TextSession>;
-      providers: {
-        list(): Promise<LLMProviderInfo[]>;
-        getActive(): Promise<ActiveLLMConfig>;
-        add(options: AddProviderOptions): Promise<{ id: string }>;
-        remove(instanceId: string): Promise<void>;
-        setDefault(instanceId: string): Promise<void>;
-        setTypeDefault(instanceId: string): Promise<void>;
-      };
-    };
     agent: {
       requestPermissions(options: {
         scopes: PermissionScope[];
@@ -1394,7 +924,6 @@ declare global {
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
-  | 'model:list'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
   | 'mcp:servers.register'
@@ -1429,56 +958,6 @@ interface ActiveTabReadability {
   url: string;
   title: string;
   text: string;
-}
-
-interface TextSessionOptions {
-  model?: string;
-  provider?: string;
-  temperature?: number;
-  top_p?: number;
-  systemPrompt?: string;
-}
-
-interface LLMProviderInfo {
-  id: string;              // Unique instance ID (e.g., 'openai-work', 'firefox-wllama')
-  type: string;            // Provider type: 'openai', 'anthropic', 'firefox', 'chrome', etc.
-  name: string;            // User-defined or native display name
-  available: boolean;
-  baseUrl?: string;
-  models?: string[];
-  isDefault: boolean;      // Is global default?
-  isTypeDefault: boolean;  // Is default for its type?
-  supportsTools?: boolean;
-  // Native provider fields
-  isNative?: boolean;      // true for browser-native providers
-  runtime?: 'firefox' | 'chrome' | 'bridge';
-  downloadRequired?: boolean;
-  downloadProgress?: number;
-}
-
-interface ActiveLLMConfig {
-  provider: string | null;  // Instance ID of active provider
-  model: string | null;
-}
-
-interface AddProviderOptions {
-  type: string;       // Provider type: 'openai', 'anthropic', etc.
-  name: string;       // User-defined display name
-  apiKey?: string;    // API key (for cloud providers)
-  baseUrl?: string;   // Custom API endpoint
-}
-
-interface TextSession {
-  sessionId: string;
-  prompt(input: string): Promise<string>;
-  promptStreaming(input: string): AsyncIterable<StreamToken>;
-  destroy(): Promise<void>;
-}
-
-interface StreamToken {
-  type: 'token' | 'done' | 'error';
-  token?: string;
-  error?: ApiError;
 }
 
 interface AgentRunOptions {
@@ -1568,8 +1047,8 @@ interface ChatOpenResult {
 
 This document describes **Web Agent API v1.3** as implemented by **Harbor v1**.
 
-**v1.3 additions:** Native Browser AI Providers (Firefox ML, Chrome AI), split routing
+**v1.3 additions:** Native Browser AI Providers (Firefox ML, Chrome AI), split routing — these are superseded: text generation is now `LanguageModel`, the Prompt API, with no provider-selection surface on the page. The person picks their model, or their own agent, in Harbor.
 
 **v1.1 additions:** BYOC APIs (`agent.mcp.*`, `agent.chat.*`)
 
-`ai.runtime.*` (v1.3) and the Address Bar API (`agent.addressBar.*`, `agent.commandBar.*`, v1.2) aren't in the current implementation, and spec v1.5 removed them.
+`ai.runtime.*` (v1.3) and the Address Bar API (`agent.addressBar.*`, `agent.commandBar.*`, v1.2) aren't in the current implementation, and spec v1.5 removed them. `window.ai` itself — `createTextSession`, `languageModel.capabilities`/`create`, `providers.*` — is removed too, replaced by `LanguageModel`.
