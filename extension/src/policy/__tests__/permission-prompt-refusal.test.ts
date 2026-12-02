@@ -144,11 +144,107 @@ describe('a merged prompt whose remembering request gives up', () => {
 
     pageGivesUp.abort();
     await second;
-    await new Promise((r) => setTimeout(r, 0));
-    expect(tabsUpdate).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalledTimes(2));
+    const after = lastUrl(tabsUpdate);
+    expect(after.searchParams.get('deny')).toBe('remembered');
+    expect(after.searchParams.get('scopes')).toBe('model:prompt');
 
     permissions.handlePermissionPromptResponse({ granted: false, explicitDeny: true });
     await first;
+  });
+
+  it("drops the departed request's reason and scopes from the open prompt", async () => {
+    const { create, tabsUpdate } = mergedPromptMocks();
+    const engine = permissions.showPermissionPrompt(SITE, ['chat:open'], 'Open the chat surface on this page');
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+
+    const pageGivesUp = new AbortController();
+    const page = permissions.requestPermissions(SITE, { scopes: ['model:prompt'], reason: 'Summarize this' }, 3, pageGivesUp.signal);
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalledTimes(1));
+    expect(lastUrl(tabsUpdate).searchParams.get('reason')).toBe('Summarize this');
+
+    pageGivesUp.abort();
+    await page;
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalledTimes(2));
+    const after = lastUrl(tabsUpdate);
+    expect(after.searchParams.get('scopes')).toBe('chat:open');
+    expect(after.searchParams.get('reason')).toBe('Open the chat surface on this page');
+    expect(after.searchParams.has('reasonFrom')).toBe(false);
+    expect(after.searchParams.has('deny')).toBe(false);
+
+    permissions.handlePermissionPromptResponse({ granted: false });
+    await engine;
+  });
+
+  it('refreshes the prompt once its window exists when a request leaves while it is still opening', async () => {
+    let openWindow!: (w: { id: number }) => void;
+    const create = vi.spyOn(chrome.windows, 'create').mockImplementation((() => new Promise((r) => { openWindow = r; })) as never);
+    vi.spyOn(chrome.windows, 'get').mockResolvedValue({ id: 1, tabs: [{ id: 9 }] } as never);
+    const tabsUpdate = vi.spyOn(chrome.tabs, 'update').mockResolvedValue(undefined as never);
+
+    const pageGivesUp = new AbortController();
+    const page = permissions.requestPermissions(SITE, { scopes: ['model:prompt'] }, 3, pageGivesUp.signal);
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    expect(promptUrl(create).searchParams.get('deny')).toBe('remembered');
+    const engine = permissions.showPermissionPrompt(SITE, ['chat:open']);
+    await new Promise((r) => setTimeout(r, 0));
+
+    pageGivesUp.abort();
+    await page;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(tabsUpdate).not.toHaveBeenCalled();
+
+    openWindow({ id: 1 });
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalled());
+    const after = lastUrl(tabsUpdate);
+    expect(after.searchParams.has('deny')).toBe(false);
+    expect(after.searchParams.get('scopes')).toBe('chat:open');
+
+    permissions.handlePermissionPromptResponse({ granted: false });
+    await engine;
+  });
+
+  it('closes a window that finishes opening after every request has given up', async () => {
+    let openWindow!: (w: { id: number }) => void;
+    const create = vi.spyOn(chrome.windows, 'create').mockImplementation((() => new Promise((r) => { openWindow = r; })) as never);
+    const remove = vi.spyOn(chrome.windows, 'remove').mockResolvedValue(undefined as never);
+
+    const pageGivesUp = new AbortController();
+    const page = permissions.requestPermissions(SITE, { scopes: ['model:prompt'] }, 3, pageGivesUp.signal);
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    pageGivesUp.abort();
+    await page;
+
+    openWindow({ id: 5 });
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(5));
+  });
+
+  it('ends overlapping refreshes on the latest state', async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockImplementation((() => Promise.resolve({ id: 1 })) as never);
+    // The refresh after the abort is slow; the one for a later request mustn't be overtaken by it.
+    let slowNext = false;
+    vi.spyOn(chrome.windows, 'get').mockImplementation((async () => {
+      if (slowNext) { slowNext = false; await new Promise((r) => setTimeout(r, 20)); }
+      return { id: 1, tabs: [{ id: 9 }] };
+    }) as never);
+    const tabsUpdate = vi.spyOn(chrome.tabs, 'update').mockResolvedValue(undefined as never);
+
+    const engine = permissions.showPermissionPrompt(SITE, ['chat:open']);
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    const pageGivesUp = new AbortController();
+    const page = permissions.requestPermissions(SITE, { scopes: ['model:prompt'] }, 3, pageGivesUp.signal);
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalledTimes(1));
+
+    slowNext = true;
+    pageGivesUp.abort();
+    await page;
+    const later = permissions.requestPermissions(SITE, { scopes: ['model:tools'] }, 4);
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(lastUrl(tabsUpdate).searchParams.get('deny')).toBe('remembered');
+
+    permissions.handlePermissionPromptResponse({ granted: false });
+    await Promise.all([engine, later]);
   });
 });
 
