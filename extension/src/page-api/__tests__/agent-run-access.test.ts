@@ -247,11 +247,36 @@ describe('agent.run receiving boundary', () => {
     await run();
     expect(history).toHaveLength(2);
     expect(history[1]).toEqual([
-      { role: 'system', content: 'You are a helpful assistant that can use tools to help users.' },
+      { role: 'system', content: "You are a helpful assistant. Answer directly from your own knowledge whenever you can. Call a tool only when the request needs something you can't know or do yourself, such as the current date or time, recent or live information, the person's own files or data, or an action." },
       { role: 'user', content: 'What time is it?' },
       { role: 'assistant', content, tool_calls: [{ ...toolCall, type: 'function' }] },
       { role: 'tool', tool_call_id: 'call-clock', content: 'Noon' },
     ]);
+  });
+
+  it("sends Harbor's default system prompt when the page sends none, with no tools offered", async () => {
+    let first: Array<{ role: string; content: string }> | undefined;
+    mocks.harborRequest.mockImplementation(async (method, params) => {
+      if (method === 'mcp.listTools') return { tools: [] };
+      first ??= structuredClone(params.messages);
+      return { content: 'Topeka.' };
+    });
+    await receive({ id: 'default-prompt', type: 'agent.run', origin: 'https://example.test',
+      payload: { task: "What's the capital of Kansas?" } });
+    expect(first?.[0].role).toBe('system');
+    expect(first?.[0].content).toMatch(/^You are a helpful assistant\. Answer directly from your own knowledge whenever you can\. Call a tool only when/);
+  });
+
+  it("sends the page's own system prompt in place of Harbor's default", async () => {
+    let first: Array<{ role: string; content: string }> | undefined;
+    mocks.harborRequest.mockImplementation(async (method, params) => {
+      if (method === 'mcp.listTools') return { tools: [] };
+      first ??= structuredClone(params.messages);
+      return { content: 'ok' };
+    });
+    await receive({ id: 'own-prompt', type: 'agent.run', origin: 'https://example.test',
+      payload: { task: 'What time is it?', systemPrompt: 'Answer like a pirate.' } });
+    expect(first?.[0]).toEqual({ role: 'system', content: 'Answer like a pirate.' });
   });
 
   it('preserves tool-only replies and uses normalized text after the tool budget', async () => {

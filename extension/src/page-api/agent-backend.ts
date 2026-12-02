@@ -90,6 +90,22 @@ async function promptRevoked(origin: string, tabId: number | undefined, emit: (e
 }
 
 /**
+ * The system prompt when the page sends none. Small local models call
+ * whatever tool they're offered, even for a task that needs none ("what's
+ * the capital of Kansas?" → the clock), so it says when a tool is worth
+ * calling. Measured against "You are a helpful assistant that can use tools
+ * to help users." on llama3.2, qwen2.5:3b, qwen3-coder:30b and gpt-oss:20b,
+ * it called a tool exactly when the task needed one as often or more on
+ * each, with no extra model call. Tool-less turns that decide before the
+ * loop were tried and dropped: each added model calls, a YES/NO turn lost
+ * tool tasks on the small models, and an "answer, or ask for tools" turn
+ * lost them on the larger ones.
+ */
+const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Answer directly from your own knowledge whenever you can. '
+  + "Call a tool only when the request needs something you can't know or do yourself, such as the current date or time, "
+  + "recent or live information, the person's own files or data, or an action.";
+
+/**
  * Harbor's own model loop: Harbor's bridge-backed `llm.chat`, tool calls
  * gated per call by `mcp:tools.call`, moved here unchanged from
  * background.ts's `handleAgentRun` other than the cancellation checks.
@@ -130,7 +146,7 @@ export const builtinAgentBackend: AgentBackend = {
       tool_calls?: LLMToolCall[];
       tool_call_id?: string;
     }> = [];
-    messages.push({ role: 'system', content: systemPrompt || 'You are a helpful assistant that can use tools to help users.' });
+    messages.push({ role: 'system', content: systemPrompt || DEFAULT_SYSTEM_PROMPT });
     messages.push({ role: 'user', content: task });
 
     const llmToolsByName = new Map(llmTools.map(t => [t.name, t]));
