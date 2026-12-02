@@ -128,19 +128,26 @@ export function registerLlmHandlers(): void {
   });
 
   // List configured models. Includes a Chrome row whenever its on-device
-  // model isn't 'unavailable', and still answers (with just that row) when
-  // the bridge is down — Chrome's model has to work with no bridge
-  // installed. When the Chrome row is the chosen default, every bridge row
-  // is reported as not the default, since only one row is.
+  // model isn't 'unavailable'. When the Chrome row is the chosen default,
+  // every bridge row is reported as not the default, since only one row
+  // is. A bridge failure with no Chrome row to show either (Firefox, or
+  // Chrome with no on-device model) reports the failure exactly as
+  // before — the sidebar still shows "Bridge not connected" there, not an
+  // empty list. A bridge failure with a Chrome row to show still answers
+  // with that row, since Chrome's model has to work with no bridge
+  // installed, carrying the bridge's error alongside it so the sidebar can
+  // say both are true.
   registerHandler('llm_list_configured_models', (_message, _sender, sendResponse) => {
     console.log('[Background] llm_list_configured_models request');
     (async () => {
       let models: Array<Record<string, unknown>> = [];
+      let bridgeError: unknown;
       try {
         const result = await bridgeRequest<{ models: Array<Record<string, unknown>> }>('llm.list_configured_models');
         models = result.models;
       } catch (error) {
         console.error('[Background] llm_list_configured_models error:', error);
+        bridgeError = error;
       }
 
       const chromeIsDefault = await isChromeDefaultModel();
@@ -156,10 +163,17 @@ export function registerLlmHandlers(): void {
           is_default: chromeIsDefault,
           availability,
         });
+      } else if (bridgeError !== undefined) {
+        // No Chrome row to fall back to, so a bridge failure is reported
+        // exactly as it was before Chrome's model existed.
+        sendResponse(errorResponse(bridgeError));
+        return;
       }
 
       console.log('[Background] llm_list_configured_models result:', JSON.stringify(models));
-      sendResponse({ ok: true, models });
+      sendResponse(bridgeError === undefined
+        ? { ok: true, models }
+        : { ok: true, models, bridgeError: bridgeError instanceof Error ? bridgeError.message : String(bridgeError) });
     })();
     return true;
   });

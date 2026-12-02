@@ -81,18 +81,20 @@ describe('llm_list_configured_models', () => {
     });
   });
 
-  it('still answers with just the Chrome row when the bridge is down', async () => {
+  it('still answers with the Chrome row, plus the bridge error, when the bridge is down', async () => {
     vi.mocked(bridgeRequest).mockRejectedValue(new Error('Bridge not connected'));
     chromeBuiltin.availability.mockResolvedValue('downloadable');
     expect(await dispatch('llm_list_configured_models')).toEqual({
       ok: true,
       models: [{ name: 'Chrome built-in model', model_id: 'chrome-ai:built-in', is_default: false, availability: 'downloadable' }],
+      bridgeError: 'Bridge not connected',
     });
   });
 
-  it('answers with an empty list when the bridge is down and Chrome is unavailable too', async () => {
+  it('reports the bridge failure exactly as before (Firefox) when there is no Chrome row to fall back to', async () => {
     vi.mocked(bridgeRequest).mockRejectedValue(new Error('Bridge not connected'));
-    expect(await dispatch('llm_list_configured_models')).toEqual({ ok: true, models: [] });
+    chromeBuiltin.availability.mockResolvedValue('unavailable');
+    expect(await dispatch('llm_list_configured_models')).toEqual({ ok: false, error: 'Bridge not connected' });
   });
 });
 
