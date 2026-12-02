@@ -77,7 +77,7 @@ import {
 } from './handlers';
 import { browserAPI } from '../browser-compat';
 import { forgetLatestPage, latestPage, notePageConnected } from './tab-pages';
-import { withToolHints } from './tool-hints';
+import { withMcpToolHints, withToolHints } from './tool-hints';
 
 const PORT_NAME = 'harbor-page-api';
 
@@ -351,8 +351,10 @@ async function handleAgentRun(
     if (!(backend instanceof AcpAgentBackend)) {
       // The site's own registered MCP server tools, under the same gate as
       // its page tools: no grant or allowlist, a policy check per server.
+      // The model's tool format has no field for the server's MCP hints, so
+      // they're stated in the description, as the site's claims.
       for (const t of await siteToolsForAgent(ctx.origin, ctx.tabId)) {
-        tools.push({ ...t, description: describedBySite(ctx.origin, t.description) });
+        tools.push({ serverId: t.serverId, name: t.name, description: withMcpToolHints(describedBySite(ctx.origin, t.description), t.annotations), inputSchema: t.inputSchema });
       }
       const pageTools = await pageToolsForAgent(ctx.origin, ctx.tabId);
       if (pageTools) {
