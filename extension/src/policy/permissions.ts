@@ -21,28 +21,96 @@ import type {
 const PERMISSIONS_STORAGE_KEY = 'harbor_origin_permissions';
 const ONCE_GRANT_DURATION_MS = 10 * 60 * 1000; // 10 minutes
 
+// =============================================================================
+// Scope Descriptions (for UI)
+// =============================================================================
+
+export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; description: string; risk: 'low' | 'medium' | 'high' }> = {
+  // Extension 1: Core AI & MCP
+  'model:prompt': {
+    title: 'Generate text using AI',
+    description: 'Create text generation sessions and receive AI-generated responses.',
+    risk: 'low',
+  },
+  'model:tools': {
+    title: 'Use AI with tool calling',
+    description: 'Run autonomous agent tasks where AI can decide to call tools.',
+    risk: 'medium',
+  },
+  'mcp:tools.list': {
+    title: 'List available tools',
+    description: 'Let your agent see which of your installed tools are available while it works on this site.',
+    risk: 'low',
+  },
+  'mcp:tools.call': {
+    title: 'Use your tools',
+    description: 'Let your agent use your installed tools—like search, files, or online services—on this site\'s behalf.',
+    risk: 'high',
+  },
+  'mcp:servers.register': {
+    title: 'Register tool servers',
+    description: 'Let this site register its own tool server.',
+    risk: 'medium',
+  },
+  // Extension 1: Browser (same-tab)
+  'browser:activeTab.read': {
+    title: 'Read current page',
+    description: 'Extract readable text content from this page.',
+    risk: 'medium',
+  },
+  'browser:activeTab.interact': {
+    title: 'Interact with this page',
+    description: 'Click buttons, fill forms, and scroll on this page only.',
+    risk: 'high',
+  },
+  'browser:activeTab.screenshot': {
+    title: 'Take screenshots',
+    description: 'Capture screenshots of this page.',
+    risk: 'medium',
+  },
+  // Extension 2: Navigation and Tabs
+  'browser:navigate': {
+    title: 'Navigate this tab',
+    description: 'Navigate the current tab to a different URL.',
+    risk: 'high',
+  },
+  'browser:tabs.read': {
+    title: 'See your open tabs',
+    description: 'See the URLs and titles of all your open tabs (metadata only, not content).',
+    risk: 'medium',
+  },
+  'browser:tabs.create': {
+    title: 'Open and control new tabs',
+    description: 'Create new browser tabs and have full control over tabs it creates (read, interact, navigate, close).',
+    risk: 'medium',
+  },
+  // Extension 2: Web Fetch
+  'web:fetch': {
+    title: 'Make web requests',
+    description: 'Use Harbor to make web requests to allowed domains, even when the browser would normally prevent this site from reading the response.',
+    risk: 'high',
+  },
+  // Other
+  'chat:open': {
+    title: 'Open chat UI',
+    description: 'Open the browser\'s chat interface.',
+    risk: 'low',
+  },
+};
+
 /**
- * Every scope Harbor still knows. A stored record can hold other keys too
- * — an earlier version's scope Harbor has since removed (a retired
- * `agents:*` scope, say) — which are never migrated and never reported
- * back to a page: every reader here filters the stored record against
- * this list rather than trusting `Object.keys(stored.scopes)` directly.
+ * Every scope Harbor still knows, derived from `SCOPE_DESCRIPTIONS` so a
+ * `PermissionScope` added there and left out here is a compile error
+ * (`Object.keys` is widened back to `PermissionScope[]` since
+ * `SCOPE_DESCRIPTIONS` is typed `Record<PermissionScope, …>`), the same
+ * way `extension-api.ts`'s own `KNOWN_SCOPES` does. A stored record can
+ * hold other keys too — an earlier version's scope Harbor has since
+ * removed (a retired `agents:*` scope, say) — which are never migrated
+ * and never reported back to a page: every reader here filters the
+ * stored record against this list rather than trusting
+ * `Object.keys(stored.scopes)` directly.
  */
-const KNOWN_SCOPES: readonly PermissionScope[] = [
-  'model:prompt',
-  'model:tools',
-  'mcp:tools.list',
-  'mcp:tools.call',
-  'mcp:servers.register',
-  'browser:activeTab.read',
-  'browser:activeTab.interact',
-  'browser:activeTab.screenshot',
-  'browser:navigate',
-  'browser:tabs.read',
-  'browser:tabs.create',
-  'web:fetch',
-  'chat:open',
-];
+const KNOWN_SCOPES = Object.keys(SCOPE_DESCRIPTIONS) as PermissionScope[];
 
 // =============================================================================
 // Storage Operations
@@ -857,83 +925,6 @@ export async function requestPermissions(
     return { granted: false, scopes: status.scopes };
   }
 }
-
-// =============================================================================
-// Scope Descriptions (for UI)
-// =============================================================================
-
-export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; description: string; risk: 'low' | 'medium' | 'high' }> = {
-  // Extension 1: Core AI & MCP
-  'model:prompt': {
-    title: 'Generate text using AI',
-    description: 'Create text generation sessions and receive AI-generated responses.',
-    risk: 'low',
-  },
-  'model:tools': {
-    title: 'Use AI with tool calling',
-    description: 'Run autonomous agent tasks where AI can decide to call tools.',
-    risk: 'medium',
-  },
-  'mcp:tools.list': {
-    title: 'List available tools',
-    description: 'Let your agent see which of your installed tools are available while it works on this site.',
-    risk: 'low',
-  },
-  'mcp:tools.call': {
-    title: 'Use your tools',
-    description: 'Let your agent use your installed tools—like search, files, or online services—on this site\'s behalf.',
-    risk: 'high',
-  },
-  'mcp:servers.register': {
-    title: 'Register tool servers',
-    description: 'Let this site register its own tool server.',
-    risk: 'medium',
-  },
-  // Extension 1: Browser (same-tab)
-  'browser:activeTab.read': {
-    title: 'Read current page',
-    description: 'Extract readable text content from this page.',
-    risk: 'medium',
-  },
-  'browser:activeTab.interact': {
-    title: 'Interact with this page',
-    description: 'Click buttons, fill forms, and scroll on this page only.',
-    risk: 'high',
-  },
-  'browser:activeTab.screenshot': {
-    title: 'Take screenshots',
-    description: 'Capture screenshots of this page.',
-    risk: 'medium',
-  },
-  // Extension 2: Navigation and Tabs
-  'browser:navigate': {
-    title: 'Navigate this tab',
-    description: 'Navigate the current tab to a different URL.',
-    risk: 'high',
-  },
-  'browser:tabs.read': {
-    title: 'See your open tabs',
-    description: 'See the URLs and titles of all your open tabs (metadata only, not content).',
-    risk: 'medium',
-  },
-  'browser:tabs.create': {
-    title: 'Open and control new tabs',
-    description: 'Create new browser tabs and have full control over tabs it creates (read, interact, navigate, close).',
-    risk: 'medium',
-  },
-  // Extension 2: Web Fetch
-  'web:fetch': {
-    title: 'Make web requests',
-    description: 'Use Harbor to make web requests to allowed domains, even when the browser would normally prevent this site from reading the response.',
-    risk: 'high',
-  },
-  // Other
-  'chat:open': {
-    title: 'Open chat UI',
-    description: 'Open the browser\'s chat interface.',
-    risk: 'low',
-  },
-};
 
 // Start cleanup interval
 setInterval(cleanupExpiredGrants, 60000); // Every minute
