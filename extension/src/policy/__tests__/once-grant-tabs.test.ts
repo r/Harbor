@@ -102,3 +102,18 @@ it('does not renew an earlier "allow once" for every tab when one tab asks again
   expect(await allowedIn(4)).toEqual([true, true]);
   expect(await allowedIn(7)).toEqual([false, false]);
 });
+
+it('keeps a deny and a grant written at the same moment', async () => {
+  // Each writer loads the whole stored record, changes it and saves it, so
+  // two unserialized writes to the same origin would drop one of them.
+  // grantPermissions and denyPermissions go through oneWriteAtATime for
+  // exactly this reason; a different scope on each call shows both land.
+  await Promise.all([
+    permissions.grantPermissions(SITE, ['browser:tabs.read'], 'granted-always', 3),
+    permissions.denyPermissions(SITE, ['web:fetch']),
+  ]);
+
+  const status = await permissions.getPermissionStatus(SITE, 3);
+  expect(status.scopes['browser:tabs.read']).toBe('granted-always');
+  expect(status.scopes['web:fetch']).toBe('denied');
+});
