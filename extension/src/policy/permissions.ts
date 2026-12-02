@@ -969,12 +969,20 @@ export function handlePermissionPromptResponse(response: PermissionPromptResult)
   // Grant only target sites this prompt asks about: the page echoes the
   // sites it displayed, and a site merged in after it rendered, or asked
   // for only by a request that has since given up, isn't granted.
-  const shown = new Set(promptView().agentOrigins);
+  // Tools likewise: only those a waiting request asked for, so a click that
+  // lands before the prompt reloads can't grant a departed request's tools.
+  const view = promptView();
+  const shown = new Set(view.agentOrigins);
+  const askedTools = new Set(view.tools);
   const answer: PermissionPromptResult = {
     ...response,
     agentOrigins: (response.agentOrigins ?? []).filter((site) => shown.has(site)),
   };
   if (!answer.granted || answer.agentOrigins?.length === 0) delete answer.agentOrigins;
+  if (answer.allowedTools) {
+    answer.allowedTools = answer.allowedTools.filter((tool) => askedTools.has(tool));
+    if (answer.allowedTools.length === 0) delete answer.allowedTools;
+  }
   const requests = promptRequests;
   const resolvedBackendTag = promptBackendTag;
   const windowId = promptWindowId;

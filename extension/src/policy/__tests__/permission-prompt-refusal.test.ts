@@ -308,3 +308,24 @@ describe('who the prompt says the reason came from', () => {
     await Promise.all([page, engine]);
   });
 });
+
+describe('an answer to a shared prompt', () => {
+  it("grants no tool that only a departed request asked for, even if the page still showed it", async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockImplementation((() => Promise.resolve({ id: 1 })) as never);
+    vi.spyOn(chrome.windows, 'get').mockResolvedValue({ id: 1, tabs: [{ id: 9 }] } as never);
+    vi.spyOn(chrome.tabs, 'update').mockResolvedValue(undefined as never);
+
+    const a = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['search'] }, 3);
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    const bGivesUp = new AbortController();
+    const b = permissions.requestPermissions(SITE, { scopes: ['mcp:tools.call'], tools: ['delete'] }, 4, bGivesUp.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    bGivesUp.abort();
+    await b;
+
+    // The click lands before the prompt reloads, so the page still lists B's tool.
+    permissions.handlePermissionPromptResponse({ granted: true, grantType: 'granted-always', allowedTools: ['search', 'delete'] });
+    await a;
+    expect((await permissions.getPermissionStatus(SITE, 3)).allowedTools).toEqual(['search']);
+  });
+});
