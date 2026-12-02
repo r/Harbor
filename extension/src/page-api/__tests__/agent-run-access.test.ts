@@ -254,6 +254,7 @@ describe('agent.run receiving boundary', () => {
   });
 
   it('preserves tool-only replies and uses normalized text after the tool budget', async () => {
+    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['clock/time'] });
     const toolCall = { id: 'call-1', function: { name: 'clock_time', arguments: '{}' } };
     let calls = 0;
     mocks.harborRequest.mockImplementation(async (method) => {
@@ -274,6 +275,7 @@ describe('agent.run receiving boundary', () => {
   });
 
   it('forwards the page origin and tab on every Harbor model and tool call', async () => {
+    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: ['clock/time'] });
     const toolCall = { id: 'call-clock', function: { name: 'clock_time', arguments: '{}' } };
     let chats = 0;
     mocks.harborRequest.mockImplementation(async (method) => {
@@ -290,6 +292,60 @@ describe('agent.run receiving boundary', () => {
     for (const [, payload] of calls) {
       expect(payload).toMatchObject({ origin: 'https://example.test', tabId: 1 });
     }
+  });
+});
+
+describe("agent.run tool identity: a tool is `serverId/name` everywhere", () => {
+  /** The model asks for `names` in turn 1, then answers. Returns what reached mcp.callTool. */
+  async function modelCalls(tools: Array<{ serverId: string; name: string }>, allowedTools: string[], names: string[]) {
+    mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools });
+    let chats = 0;
+    mocks.harborRequest.mockImplementation(async (method) => {
+      if (method === 'mcp.listTools') return { tools };
+      if (method === 'mcp.callTool') return { result: 'ok' };
+      chats++;
+      return chats === 1
+        ? { content: '', choices: [{ message: { role: 'assistant', content: '', tool_calls: names.map((name, i) => ({ id: `c${i}`, function: { name, arguments: '{}' } })) } }] }
+        : { content: 'done' };
+    });
+    await run();
+    const offered = mocks.harborRequest.mock.calls.find(([m]) => m === 'llm.chat')?.[1].tools?.map((t: { name: string }) => t.name) ?? [];
+    const called = mocks.harborRequest.mock.calls.filter(([m]) => m === 'mcp.callTool').map(([, p]) => ({ serverId: p.serverId, toolName: p.toolName }));
+    return { offered, called };
+  }
+
+  it('grants nothing for a bare tool name: the allowlist names `serverId/name`', async () => {
+    const { offered } = await modelCalls([{ serverId: 'clock', name: 'time' }, { serverId: 'other', name: 'time' }], ['time'], []);
+    expect(offered).toEqual([]);
+  });
+
+  it('gives tools whose model-safe names collide distinct names, and calls the one the model picked', async () => {
+    const tools = [{ serverId: 'a_b', name: 'c' }, { serverId: 'a', name: 'b_c' }];
+    const { offered, called } = await modelCalls(tools, ['a_b/c', 'a/b_c'], ['a_b_c_2']);
+    expect(offered).toEqual(['a_b_c', 'a_b_c_2']);
+    expect(called).toEqual([{ serverId: 'a', toolName: 'b_c' }]);
+  });
+
+  it('offers and calls a tool whose name contains "/"', async () => {
+    const { offered, called } = await modelCalls([{ serverId: 'fs', name: 'dir/list' }], ['fs/dir/list'], ['fs_dir_list']);
+    expect(offered).toEqual(['fs_dir_list']);
+    expect(called).toEqual([{ serverId: 'fs', toolName: 'dir/list' }]);
+  });
+
+  it("calls nothing for a tool name the run didn't offer, and tells the model so", async () => {
+    const { called } = await modelCalls([{ serverId: 'clock', name: 'time' }], ['clock/time'], ['private_read']);
+    expect(called).toEqual([]);
+    const second = mocks.harborRequest.mock.calls.filter(([m]) => m === 'llm.chat')[1][1];
+    expect(second.messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c0' });
+    expect(second.messages.at(-1).content).toContain('private_read');
+  });
+
+  it('keeps model-safe names within 64 characters, still distinct', async () => {
+    const long = 'x'.repeat(80);
+    const { offered } = await modelCalls([{ serverId: 'srv', name: `${long}1` }, { serverId: 'srv', name: `${long}2` }], [`srv/${long}1`, `srv/${long}2`], []);
+    expect(offered).toHaveLength(2);
+    expect(new Set(offered).size).toBe(2);
+    for (const name of offered) expect(name.length).toBeLessThanOrEqual(64);
   });
 });
 
