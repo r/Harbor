@@ -80,7 +80,7 @@ test('reports a link to a file that is in neither the site nor the repo', () => 
 test('reports a root-relative link, which breaks under a project Pages path', () => {
   const { errors } = rewrite('[root](/docs/OTHER.md)');
   assert.equal(errors.length, 1);
-  assert.match(errors[0], /\/docs\/OTHER\.md/);
+  assert.match(errors[0], /\/docs\/OTHER\.md root-relative/);
 });
 
 test('leaves absolute URLs, in-page anchors and code alone', () => {
@@ -94,6 +94,47 @@ test('leaves absolute URLs, in-page anchors and code alone', () => {
   const { text, errors } = rewrite(guide);
   assert.deepEqual(errors, []);
   assert.equal(text, guide);
+});
+
+test('checks reference definitions and HTML links too', () => {
+  const { text, errors } = rewrite([
+    '[o][ref]',
+    '[ref]: ./OTHER.md#a',
+    '<a href="../whitepaper/paper.pdf">paper</a>',
+    '<img src="./GONE.png">',
+  ].join('\n'));
+  assert.deepEqual(errors, ['docs/guide.md: ./GONE.png not on the site and not in the repo']);
+  assert.equal(text, [
+    '[o][ref]',
+    `[ref]: https://github.com/${REPO}/blob/main/docs/OTHER.md#a`,
+    '<a href="../paper.pdf">paper</a>',
+    '<img src="./GONE.png">',
+  ].join('\n'));
+});
+
+test('a fence closes only on its own marker', () => {
+  const { errors } = rewrite(['```', '~~~', '```', '[gone](./NOPE.md)'].join('\n'));
+  assert.equal(errors.length, 1);
+});
+
+test('a directory without index.html goes to GitHub; a mount directory goes to the site', () => {
+  const { text, errors } = rewrite('[here](./) [paper home](../whitepaper/)');
+  assert.deepEqual(errors, []);
+  assert.equal(text, `[here](https://github.com/${REPO}/tree/main/docs) [paper home](../)`);
+});
+
+test('encodes paths it writes, and decodes the ones it reads', () => {
+  const { repoRoot, siteDir } = fixture('[a](../whitepaper/my%20paper.pdf) [b](<./OTHER.md>)');
+  put(repoRoot, 'whitepaper/my paper.pdf');
+  put(siteDir, 'my paper.pdf');
+  const { text, errors } = rewriteDoc({ repoRoot, siteDir, docPath: 'docs/guide.md', repo: REPO });
+  assert.deepEqual(errors, []);
+  assert.equal(text, `[a](../my%20paper.pdf) [b](https://github.com/${REPO}/blob/main/docs/OTHER.md)`);
+});
+
+test('reports a link that climbs out of the repo', () => {
+  const { errors } = rewrite('[up](../../outside.md)');
+  assert.deepEqual(errors, ['docs/guide.md: ../../outside.md points outside the repo']);
 });
 
 test('publishSiteDocs writes the rewritten copy and fails on a broken link', () => {

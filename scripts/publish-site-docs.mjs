@@ -9,12 +9,13 @@
 //     (whitepaper/ is the site root, demo/ is served as demo/);
 //   - the target's GitHub page, if it's in the repo but not on the site,
 //     keeping any #anchor.
+// Inline links, images, reference definitions and HTML href/src are all checked.
 // A link to something in neither place, or a root-relative link, fails the run.
 //
 // Usage: node scripts/publish-site-docs.mjs <staged-site-dir>
 // Run it after whitepaper/ and demo/ are staged (see deploy-pages.yml).
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,9 +30,16 @@ const SITE_MOUNTS = [
   ['demo/', 'demo/'],
 ];
 
-const LINK = /\]\(\s*(<[^>]*>|[^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\s*)\)/g;
+// Each pattern captures (before target, target, after target), so a fix only
+// replaces the target. Inline links and images, reference definitions, and
+// HTML href/src attributes.
+const LINK_PATTERNS = [
+  /(\]\(\s*)(<[^>]*>|[^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\s*\))/g,
+  /(^\s{0,3}\[[^\]]+\]:\s*)(<[^>]*>|\S+)()/g,
+  /(\b(?:href|src)\s*=\s*["'])([^"']*)(["'])/gi,
+];
 const CODE_SPAN = /(`+)[\s\S]*?\1/g;
-const FENCE = /^\s{0,3}(```|~~~)/;
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 
 function isDir(path) {
   return existsSync(path) && statSync(path).isDirectory();
@@ -73,11 +81,13 @@ function resolveLink(target, { repoRoot, siteDir, docPath, repo, published }) {
 
   if (published.includes(repoPath) || siteServes(siteDir, repoPath)) return { keep: true };
 
-  const served = servedElsewhere(repoPath);
+  // `repoPath + '/'` lets a link to a mount's own directory (../whitepaper)
+  // reach where the site serves it.
+  const served = servedElsewhere(repoPath) ?? servedElsewhere(`${repoPath}/`);
   if (served !== null && siteServes(siteDir, served)) {
     let rel = posix.relative(docDir, served) || '.';
     if (path.endsWith('/') && !rel.endsWith('/')) rel += '/';
-    return { href: rel + suffix };
+    return { href: encodeURI(rel) + suffix };
   }
 
   const inRepo = join(repoRoot, repoPath);
@@ -101,26 +111,29 @@ export function rewriteDoc({ repoRoot, siteDir, docPath, repo = DEFAULT_REPO, pu
   const source = readFileSync(join(repoRoot, docPath), 'utf8');
   const changes = [];
   const errors = [];
-  let inFence = false;
+  // The open fence's marker; it closes only on the same character, at least as long.
+  let fence = null;
+
+  const fix = (spans) => (match, before, target, after, offset) => {
+    if (spans.some(([start, end]) => offset >= start && offset < end)) return match;
+    const result = resolveLink(target, { repoRoot, siteDir, docPath, repo, published });
+    if (result.error) {
+      errors.push(`${docPath}: ${target} ${result.error}`);
+      return match;
+    }
+    if (result.keep) return match;
+    changes.push(`${docPath}: ${target} -> ${result.href}`);
+    return `${before}${result.href}${after}`;
+  };
 
   const lines = source.split('\n').map((line) => {
-    if (FENCE.test(line)) {
-      inFence = !inFence;
+    const marker = line.match(FENCE)?.[1];
+    if (marker && (!fence || (marker[0] === fence[0] && marker.length >= fence.length))) {
+      fence = fence ? null : marker;
       return line;
     }
-    if (inFence) return line;
-    const spans = codeSpans(line);
-    return line.replace(LINK, (match, target, title, offset) => {
-      if (spans.some(([start, end]) => offset >= start && offset < end)) return match;
-      const result = resolveLink(target, { repoRoot, siteDir, docPath, repo, published });
-      if (result.error) {
-        errors.push(`${docPath}: ${target} ${result.error}`);
-        return match;
-      }
-      if (result.keep) return match;
-      changes.push(`${docPath}: ${target} -> ${result.href}`);
-      return `](${result.href}${title})`;
-    });
+    if (fence) return line;
+    return LINK_PATTERNS.reduce((text, pattern) => text.replace(pattern, fix(codeSpans(text))), line);
   });
 
   return { text: lines.join('\n'), changes, errors };
@@ -140,7 +153,7 @@ export function publishSiteDocs({ repoRoot, siteDir, docs = PUBLISHED_DOCS, repo
   return results.flatMap((r) => r.changes);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const siteDir = process.argv[2];
   if (!siteDir) {
     console.error('Usage: node scripts/publish-site-docs.mjs <staged-site-dir>');
