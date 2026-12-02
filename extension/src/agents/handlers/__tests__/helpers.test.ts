@@ -128,6 +128,23 @@ describe('requireAction', () => {
     handlePermissionPromptResponse({ granted: true, grantType: 'granted-once' });
     await resultPromise;
   });
+
+  // A prompt the engine raises on its own stores a grant but never a
+  // refusal, so its refusing button reads "Not now", not "Deny".
+  it('asks without a remembered deny, and stores nothing when refused', async () => {
+    const create = vi.spyOn(chrome.windows, 'create').mockResolvedValue({ id: 1 } as never);
+    const { sender: s } = sender();
+    const resultPromise = requireAction(ctx({ tabId: 3 }), s, 'model.prompt.agent');
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+
+    const url = new URL((create.mock.calls[0][0] as { url: string }).url);
+    expect(url.searchParams.has('deny')).toBe(false);
+
+    const { handlePermissionPromptResponse, getPermissionStatus } = await import('../../../policy/permissions');
+    handlePermissionPromptResponse({ granted: false, explicitDeny: true });
+    await resultPromise;
+    expect((await getPermissionStatus('https://example.com', 3)).scopes['model:prompt']).toBe('not-granted');
+  });
 });
 
 describe('requireAction when the caller has stopped waiting', () => {

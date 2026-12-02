@@ -126,3 +126,19 @@ describe('permission-prompt.ts merges model:prompt and model:tools into one row 
     expect(scopesList.children).toHaveLength(2);
   });
 });
+
+describe('permission-prompt.ts labels its refusing button by whether Harbor remembers it', () => {
+  it('reads "Deny" when the URL says the refusal is remembered', async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=model:prompt&deny=remembered');
+    await import('../permission-prompt');
+
+    expect(byId.get('btn-deny')!.textContent).toBe('Deny');
+  });
+
+  it('reads "Not now" when the refusal only declines this request', async () => {
+    const byId = makeFakeDom('?origin=https://example.test&scopes=model:prompt');
+    await import('../permission-prompt');
+
+    expect(byId.get('btn-deny')!.textContent).toBe('Not now');
+  });
+});
