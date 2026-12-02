@@ -20,8 +20,9 @@
     "managed_schema": "managed-schema.json"
   },
   "host_permissions": [
-    "http://localhost/*",
-    "https://*/*"
+    "http://*/*",
+    "https://*/*",
+    "file://*/*"
   ],
   "content_scripts": [
     {
@@ -29,13 +30,6 @@
       "js": ["dist/page-api/content-script.js"],
       "run_at": "document_start",
       "all_frames": false
-    },
-    {
-      "matches": ["http://*/*", "https://*/*", "file://*/*"],
-      "js": ["dist/page-api/injected.js"],
-      "run_at": "document_start",
-      "all_frames": false,
-      "world": "MAIN"
     }
   ],
   "web_accessible_resources": [

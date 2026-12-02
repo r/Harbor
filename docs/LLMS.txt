@@ -48,7 +48,7 @@ if (caps.features.toolCalling) {
 | `window.agent` | Tools, browser control, sessions, multi-agent, MCP, chat |
 | `document.modelContext` | WebMCP polyfill — page-defined tools |
 
-`window.harbor.languageModel` and `window.harbor.agent` are unconditional aliases (used when a native `LanguageModel` is detected and Harbor's own is left undefined).
+Where the browser has its own `LanguageModel` (Chrome), pages keep it unless the person chose a different backend in Harbor (their own agent, or a model through the bridge); then Harbor's replaces it, behind Harbor's consent prompt. `window.agent` and `document.modelContext` are Harbor's either way.
 
 ---
 

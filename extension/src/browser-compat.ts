@@ -44,7 +44,10 @@ export function isFirefox(): boolean {
  * Check if running in Chrome.
  */
 export function isChrome(): boolean {
-  return typeof browser === 'undefined' && typeof chrome !== 'undefined';
+  // Chrome 158 also exposes a `browser` namespace, so its absence no longer
+  // identifies Chrome. Chromium browsers' user agents name Chrome; Firefox's
+  // and Safari's don't.
+  return typeof chrome !== 'undefined' && navigator.userAgent.includes('Chrome') && !isFirefox();
 }
 
 /**

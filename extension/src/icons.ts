@@ -5,7 +5,7 @@
  * bundled, so add one to ICONS before using it.
  */
 import {
-  ArrowLeft, BadgeCheck, BookOpen, Camera, ChevronDown, ChevronRight, Clock,
+  ArrowLeft, BadgeCheck, BookOpen, Camera, ChevronDown, ChevronRight, Clock, Download,
   FileText, Globe, List, Mail, MessageCircle,
   MousePointerClick, Package, Pencil, Play, Plug, RefreshCw, RotateCw, Server,
   Shield, SlidersHorizontal, Sparkles, Star, Tag, TriangleAlert, Volume2, Wrench, X, Zap,
@@ -20,6 +20,7 @@ export const ICONS = {
   'chevron-down': ChevronDown,
   'chevron-right': ChevronRight,
   clock: Clock,
+  download: Download,
   'file-text': FileText,
   globe: Globe,
   list: List,

@@ -130,3 +130,36 @@ describe('the sidebar reloads the Agent panel the moment the bridge becomes read
     expect(acpGetAgentsCalls).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("the sidebar lists Chrome's model even when the bridge is down", () => {
+  function countConfiguredModelLoads(): { calls: () => number } {
+    let calls = 0;
+    (globalThis as unknown as { chrome: { runtime: { sendMessage: unknown } } }).chrome.runtime.sendMessage = vi.fn(async (msg: { type: string }) => {
+      if (msg.type === 'bridge_check_health') return { connected: false, bridgeReady: false, error: 'Bridge not connected' };
+      if (msg.type === 'llm_list_configured_models') { calls++; return { ok: true, models: [] }; }
+      if (msg.type === 'acp_get_agents') return { ok: true, agents: [] };
+      if (msg.type === 'agent_backend_get') return { ok: true, setting: null };
+      return { ok: false, error: 'Bridge not connected' };
+    });
+    return { calls: () => calls };
+  }
+
+  afterEach(() => {
+    delete (globalThis as { LanguageModel?: unknown }).LanguageModel;
+  });
+
+  it("loads the model list once, with no bridge, when the sidebar has Chrome's LanguageModel", async () => {
+    (globalThis as { LanguageModel?: unknown }).LanguageModel = function LanguageModel() {};
+    const loads = countConfiguredModelLoads();
+    await import('../sidebar');
+    await flushMicrotasks();
+    expect(loads.calls()).toBe(1);
+  });
+
+  it("doesn't load it with no bridge and no LanguageModel (Firefox)", async () => {
+    const loads = countConfiguredModelLoads();
+    await import('../sidebar');
+    await flushMicrotasks();
+    expect(loads.calls()).toBe(0);
+  });
+});

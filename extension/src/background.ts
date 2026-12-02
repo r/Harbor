@@ -5,10 +5,17 @@
  * Initializes all modules and sets up message routing.
  */
 
-import { browserAPI, getBrowserName, isSafari, isServiceWorker, serviceWorkerLifecycle, getFeatureSummary } from './browser-compat';
+import { browserAPI, getBrowserName, isChrome, isSafari, isServiceWorker, serviceWorkerLifecycle, getFeatureSummary } from './browser-compat';
 import { initializePolicyStore } from './policy/store';
 import { initializeBridgeClient } from './llm/bridge-client';
-import { rpcRequest, isNativeBridgeReady } from './llm/native-bridge';
+import { rpcRequest, isNativeBridgeReady, onConnectionStateChange } from './llm/native-bridge';
+import { startChromeInjectionSync } from './page-api/chrome-injection';
+import {
+  getSitesBackend,
+  onSitesBackendMayHaveChanged,
+  AGENT_BACKEND_STORAGE_KEY,
+  CHROME_DEFAULT_MODEL_STORAGE_KEY,
+} from './llm/sites-backend';
 import { initializeMcpHost, callTool } from './mcp/host';
 import { cleanupExpiredGrants } from './policy/permissions';
 import { initializeExtensionApi } from './extension-api';
@@ -59,12 +66,36 @@ cleanupExpiredGrants();
 initializeHandlers();
 
 // =============================================================================
+// Chrome: register injected.js at runtime, replacing Chrome's own
+// LanguageModel only when the person chose another backend
+// =============================================================================
+//
+// Chrome pages already have Chrome's native LanguageModel. Harbor is a
+// polyfill, so it leaves that alone unless the person picked a different
+// backend for sites (their own agent, or a model Harbor reaches through
+// the bridge); then Harbor's LanguageModel replaces it, behind Harbor's
+// consent prompt. See page-api/chrome-injection.ts. Tabs already open pick
+// up a change when they reload.
+if (isChrome()) {
+  const chromeInjection = startChromeInjectionSync({
+    getOverride: async () => {
+      const backend = await getSitesBackend();
+      return backend === 'agent' || backend === 'harbor';
+    },
+    watchStorageKeys: [AGENT_BACKEND_STORAGE_KEY, CHROME_DEFAULT_MODEL_STORAGE_KEY],
+  });
+  // The bridge's default model lives in the bridge, not in storage.
+  onSitesBackendMayHaveChanged(() => void chromeInjection.refresh());
+  onConnectionStateChange(() => void chromeInjection.refresh());
+}
+
+// =============================================================================
 // Safari: register injected.js as a main-world content script at runtime
 // =============================================================================
 //
-// Firefox and Chrome declare this directly in the manifest
-// ("world": "MAIN" in manifest.json / manifest.chrome.json's own
-// content_scripts entry for dist/page-api/injected.js). Whether
+// Firefox declares this directly in the manifest ("world": "MAIN" in
+// manifest.json's content_scripts entry for dist/page-api/injected.js);
+// Chrome registers it at runtime (above). Whether
 // Safari 17.5 (this extension's floor, browser_specific_settings.safari.
 // strict_min_version) accepts that manifest key for a declarative content
 // script isn't something this checkout can verify: there's no Safari to

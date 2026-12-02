@@ -36,6 +36,7 @@ const entryPoints = [
   'src/js-runtime/worker-loader.ts',
   'src/page-api/content-script.ts',
   'src/page-api/injected.ts',
+  'src/page-api/native-lm-override.ts',
 ];
 
 // Files the browser runs as a plain classic script, never as a module: a
@@ -53,6 +54,7 @@ const SCRIPT_INJECTED_FILES = [
   'page-chat.js',
   'page-api/content-script.js',
   'page-api/injected.js',
+  'page-api/native-lm-override.js',
 ];
 
 /**

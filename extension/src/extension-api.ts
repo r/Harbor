@@ -9,7 +9,8 @@
  */
 
 import { bridgeChat, type BridgeChatRequest } from './llm/chat';
-import { promptActionForPrompt } from './llm/prompt-model';
+import { promptActionForPrompt, modelForPrompt } from './llm/prompt-model';
+import { chat as chromeBuiltinChat, chatStream as chromeBuiltinChatStream } from './llm/chrome-builtin';
 import { browserAPI } from './browser-compat';
 import { bridgeRequest, bridgeStreamRequest } from './llm/bridge-client';
 import { listServersWithStatus, callTool, listTools } from './mcp/host';
@@ -122,6 +123,11 @@ async function builtinModelRefusal(): Promise<ExtensionApiResponse | null> {
   };
 }
 
+/** Chrome's on-device model is reached directly; everything else goes to the bridge. */
+function isChromeBuiltinModel(resolved: string | undefined): boolean {
+  return (resolved ?? '').toLowerCase().startsWith('chrome-ai:');
+}
+
 async function handleLlmChat(payload: unknown): Promise<ExtensionApiResponse> {
   const { messages, model, max_tokens, temperature, system, tools } = payload as {
     messages?: Array<{ role: string; content: string }>;
@@ -137,6 +143,14 @@ async function handleLlmChat(payload: unknown): Promise<ExtensionApiResponse> {
   }
 
   try {
+    const resolved = await modelForPrompt(model);
+    if (isChromeBuiltinModel(resolved)) {
+      // Text only: a chat request's tools are silently ignored on this path.
+      const result = await chromeBuiltinChat({ messages, system_prompt: system });
+      log('LLM chat result (Chrome built-in):', { model: result.model, contentLength: result.content?.length ?? 0 });
+      return success({ content: result.content, model: result.model, choices: result.choices });
+    }
+
     // Build request with optional tools
     const request: BridgeChatRequest = { messages, model, max_tokens, temperature, system_prompt: system };
     if (tools && tools.length > 0) {
@@ -993,9 +1007,13 @@ export async function* streamLlmChat(
 
   try {
     let tokenCount = 0;
+    const resolved = await modelForPrompt(model);
     // The signal also stops the model mid-response when the page stops
-    // reading (see bridgeStreamRequest).
-    for await (const event of bridgeStreamRequest('llm.chat_stream', { messages, model, max_tokens, temperature, system_prompt: system, tools }, signal)) {
+    // reading (see bridgeStreamRequest, and chrome-builtin.ts's chatStream).
+    const events = isChromeBuiltinModel(resolved)
+      ? chromeBuiltinChatStream({ messages, system_prompt: system }, { signal })
+      : bridgeStreamRequest('llm.chat_stream', { messages, model, max_tokens, temperature, system_prompt: system, tools }, signal);
+    for await (const event of events) {
       if (signal?.aborted) break;
       if (event.type === 'token') tokenCount++;
       yield event;

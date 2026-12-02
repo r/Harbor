@@ -4,6 +4,15 @@ export {};
 import { browserAPI } from './browser-compat';
 import { hydrateIcons, icon } from './icons';
 import { configuredModelActions, modelsAvailableToAdd, type ConfiguredModel } from './sidebar-models';
+import {
+  builtinModelGroupHint,
+  CHROME_BUILTIN_MODEL_ID,
+  downloadBuiltInModel,
+  hasNativeLanguageModel,
+  sitesBackendHint,
+  type NativeLanguageModel,
+  type SitesBackend,
+} from './sidebar-builtin-model';
 import { getFeatureFlags, setFeatureFlags, type FeatureFlags } from './page-api/policy/feature-flags';
 import {
   AGENT_PRESETS,
@@ -120,6 +129,7 @@ const llmPanelBody = document.getElementById('llm-panel-body') as HTMLDivElement
 const llmStatusIndicator = document.getElementById('llm-status-indicator') as HTMLDivElement;
 const llmStatusText = document.getElementById('llm-status-text') as HTMLSpanElement;
 const builtinModelGroup = document.getElementById('builtin-model-group') as HTMLDivElement;
+const builtinModelGroupHintEl = document.getElementById('builtin-model-group-hint') as HTMLParagraphElement;
 const configuredModelsEl = document.getElementById('configured-models') as HTMLDivElement;
 const availableModelsSelect = document.getElementById('available-models') as HTMLSelectElement;
 const addModelBtn = document.getElementById('add-model-btn') as HTMLButtonElement;
@@ -157,6 +167,13 @@ let configuringOAuthProvider: string | null = null;
 
 // Cache available models
 let cachedAvailableModels: ModelInfo[] = [];
+// Cache configured models (the "Your models" list), so the "Run sites on"
+// hint can name the default model without a second round trip.
+let cachedConfiguredModels: ConfiguredModel[] = [];
+// True once the person has changed the backend select or the default
+// model this session — the "Run sites on" hint then adds a reload note,
+// since a page only reads the choice when its own LanguageModel is made.
+let sitesBackendChangedSinceLoad = false;
 
 // Bridge status polling
 const BRIDGE_STATUS_POLL_INTERVAL = 5000; // 5 seconds
@@ -234,6 +251,9 @@ function renderSetupStatus(): void {
   setupStatusList.appendChild(bridgeRow);
 }
 
+/** Whether the model list was already loaded once with the bridge down (Chrome only). */
+let modelsLoadedWithoutBridge = false;
+
 async function checkBridgeStatus(): Promise<void> {
   try {
     const response = await browserAPI.runtime.sendMessage({ type: 'bridge_check_health' }) as BridgeStatus;
@@ -248,6 +268,14 @@ async function checkBridgeStatus(): Promise<void> {
 
     updateBridgeStatusUI(isReady, response.error);
     renderSetupStatus();
+
+    // Chrome's on-device model needs no bridge, so in Chrome the model list
+    // is loaded once even while the bridge is down. Firefox has no native
+    // LanguageModel and keeps waiting for the bridge, as before.
+    if (!isReady && !modelsLoadedWithoutBridge && hasNativeLanguageModel()) {
+      modelsLoadedWithoutBridge = true;
+      loadLlmProviders().catch(e => console.error('[Sidebar] Failed to load LLM providers:', e));
+    }
 
     // If bridge just became fully ready, refresh all data immediately
     if (isReady && !wasReady) {
@@ -870,7 +898,12 @@ async function loadLlmProviders(): Promise<void> {
     // Handle configured models
     const configuredModels = configuredModelsRes.ok ? (configuredModelsRes.models || []) : [];
     console.log('[Sidebar] Rendering configured models:', configuredModels.length);
+    cachedConfiguredModels = configuredModels;
     renderConfiguredModels(configuredModels);
+    builtinModelGroupHintEl.textContent = builtinModelGroupHint(
+      configuredModels.some((m) => m.model_id === CHROME_BUILTIN_MODEL_ID),
+    );
+    void refreshSitesBackendHint();
 
     // Handle available models for dropdown
     const availableModels = modelsRes.ok ? (modelsRes.models || []) : [];
@@ -905,6 +938,8 @@ async function loadLlmProviders(): Promise<void> {
     llmStatusText.className = 'status-text disconnected';
     llmStatusText.textContent = 'Offline';
     configuredModelsEl.innerHTML = '<div class="no-models">Bridge not connected</div>';
+    cachedConfiguredModels = [];
+    builtinModelGroupHintEl.textContent = builtinModelGroupHint(false);
   }
 }
 
@@ -972,15 +1007,47 @@ function renderConfiguredModels(models: ConfiguredModel[]): void {
       const name = (btn as HTMLElement).dataset.name;
       if (!name) return;
       await browserAPI.runtime.sendMessage({ type: 'llm_set_configured_model_default', name });
+      sitesBackendChangedSinceLoad = true;
       await loadLlmProviders();
     });
   });
-  
+
+  // Chrome's on-device model needs a user gesture to start its download,
+  // so this click handler calls LanguageModel.create({ monitor }) directly
+  // here, rather than asking the background to do it (see
+  // sidebar-builtin-model.ts). Progress comes from the monitor's own
+  // downloadprogress events, not from re-polling the backend.
+  configuredModelsEl.querySelectorAll('.download-model-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const button = btn as HTMLButtonElement;
+      const original = button.textContent;
+      button.disabled = true;
+      try {
+        await downloadBuiltInModel(
+          (globalThis as unknown as { LanguageModel?: NativeLanguageModel }).LanguageModel,
+          (fraction) => {
+            button.textContent = `Downloading… ${Math.round(fraction * 100)}%`;
+          },
+        );
+        showToast("Chrome's built-in model downloaded");
+      } catch (err) {
+        showToast(`Download failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        button.textContent = original;
+        button.disabled = false;
+        return;
+      }
+      await loadLlmProviders();
+    });
+  });
+
   configuredModelsEl.querySelectorAll('.remove-model-btn').forEach(btn => {
     btn.addEventListener('click', async () => {
       const name = (btn as HTMLElement).dataset.name;
       if (!name) return;
+      const wasDefault = cachedConfiguredModels.some((m) => m.name === name && m.is_default);
       await browserAPI.runtime.sendMessage({ type: 'llm_remove_configured_model', name });
+      // Removing the default changes what sites run on, as setting one does.
+      if (wasDefault) sitesBackendChangedSinceLoad = true;
       await loadLlmProviders();
       showToast(`Removed "${name}"`);
     });
@@ -1161,6 +1228,7 @@ const agentPanelBody = document.getElementById('agent-panel-body') as HTMLDivEle
 const agentCheckStatus = document.getElementById('agent-check-status') as HTMLSpanElement;
 const agentBackendSelect = document.getElementById('agent-backend-select') as HTMLSelectElement;
 const agentCheckBtn = document.getElementById('agent-check-btn') as HTMLButtonElement;
+const sitesBackendHintEl = document.getElementById('sites-backend-hint') as HTMLDivElement;
 const configuredAgentsEl = document.getElementById('configured-agents') as HTMLDivElement;
 const addAgentBtn = document.getElementById('add-agent-btn') as HTMLButtonElement;
 const agentForm = document.getElementById('agent-form') as HTMLDivElement;
@@ -1254,6 +1322,35 @@ function updateWelcomeAgent(): void {
   welcomeAvatarAgent.hidden = !ownAgent;
 }
 
+/**
+ * Refreshes the "Run sites on" hint about Chrome's own Prompt API, shown
+ * only on a page that has a native `LanguageModel` itself (Chrome; Firefox
+ * never does). Named here, not in sidebar-builtin-model.ts, because it
+ * reads the live backend selection and the cached default model.
+ */
+async function refreshSitesBackendHint(): Promise<void> {
+  if (!hasNativeLanguageModel()) {
+    sitesBackendHintEl.hidden = true;
+    return;
+  }
+  try {
+    const res = await sendMessage<{ ok: boolean; backend?: SitesBackend }>('llm_sites_backend');
+    const backend: SitesBackend = res.ok && res.backend ? res.backend : 'none';
+    const selected = agentBackendSelect.selectedOptions[0];
+    const agentName = selected && selected.value ? (selected.textContent ?? undefined) : undefined;
+    const defaultModel = cachedConfiguredModels.find((m) => m.is_default);
+    sitesBackendHintEl.hidden = false;
+    sitesBackendHintEl.textContent = sitesBackendHint(
+      backend,
+      { agentName, defaultModelName: defaultModel?.name },
+      sitesBackendChangedSinceLoad,
+    );
+  } catch (err) {
+    console.error('[Sidebar] Failed to load the sites backend:', err);
+    sitesBackendHintEl.hidden = true;
+  }
+}
+
 function renderAgentBackendOptions(): void {
   const selectedId = agentPanel.currentSelection;
   agentBackendSelect.innerHTML = '<option value="">Harbor (built-in model)</option>';
@@ -1266,6 +1363,7 @@ function renderAgentBackendOptions(): void {
   agentBackendSelect.value = selectedId ?? '';
   updateWelcomeAgent();
   agentCheckBtn.disabled = !agentPanel.isLoaded || !selectedId;
+  void refreshSitesBackendHint();
 }
 
 function renderConfiguredAgents(): void {
@@ -1388,6 +1486,8 @@ agentBackendSelect.addEventListener('change', async () => {
   }
   agentCheckBtn.disabled = !agentPanel.isLoaded || !agentId;
   updateLlmPanelForAgentSelection(agentId);
+  sitesBackendChangedSinceLoad = true;
+  void refreshSitesBackendHint();
   if (agentId) {
     const agent = agentPanel.currentAgents.find((a) => a.id === agentId);
     if (agent) await runAgentCheck(agent, agentCheckStatus);
