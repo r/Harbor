@@ -34,7 +34,6 @@ vi.mock('../harbor-core', async () => {
   pageToolsForAgent: vi.fn(async () => null),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   onHarborSessionEnded: vi.fn(() => () => {}),
-  forgetAgentsInTab: vi.fn(), forgetAgentsOffOriginInTab: vi.fn(),
   // This file's tabs.onRemoved tests close a tab, which background.ts's
   // real listener also uses to forget that tab's site-registered MCP
   // servers (mcp/site-servers.ts) — a no-op here since none of these
@@ -84,9 +83,9 @@ vi.mock('../agent-question', async (importOriginal) => ({
 // directly). `routeMessage` itself is the real one — it's the thing these
 // tests are routing through — spread from the actual module so a bug in
 // the handler-lookup/feature-flag-gate plumbing would show up too; only
-// permission checks and a few unrelated subsystems (spawned tabs, the
-// multi-agent registry) are stubbed, the way explicit-session-streaming.test.ts
-// stubs them for this same file.
+// permission checks and a few unrelated subsystems (spawned tabs) are
+// stubbed, the way explicit-session-streaming.test.ts stubs them for this
+// same file.
 vi.mock('../handlers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../handlers')>();
   return {
@@ -94,8 +93,7 @@ vi.mock('../handlers', async (importOriginal) => {
     hasPermission: mocks.hasPermission,
     getPermissions: async () => ({ scopes: {}, allowedTools: [] }),
     restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(() => ({})),
-    isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-    cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
+    isSpawnedTab: vi.fn(),
   };
 });
 

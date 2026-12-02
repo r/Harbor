@@ -97,7 +97,6 @@ const FLAG_IDS = [
   'flag-toolCalling',
   'flag-browserInteraction',
   'flag-browserControl',
-  'flag-multiAgent',
 ] as const;
 
 async function navigateCtx(id: string) {
@@ -125,7 +124,7 @@ describe('the sidebar exposes the page-api feature flags', () => {
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  it('renders all six toggles with their stored values, and saving Browser Control through the sidebar flips the page-api receiver check', async () => {
+  it('renders all five toggles with their stored values, and saving Browser Control through the sidebar flips the page-api receiver check', async () => {
     const elementsById = installFakeBrowserGlobals();
 
     // A saved opt-in for toolAccess and an explicit opt-out for toolCalling,

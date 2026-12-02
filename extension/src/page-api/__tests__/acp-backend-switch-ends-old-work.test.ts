@@ -68,8 +68,7 @@ vi.mock('../handlers', async (importOriginal) => {
     hasPermission: mocks.hasPermission,
     getPermissions: async () => ({ scopes: {}, allowedTools: [] }),
     restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(() => ({})),
-    isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-    cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
+    isSpawnedTab: vi.fn(),
   };
 });
 

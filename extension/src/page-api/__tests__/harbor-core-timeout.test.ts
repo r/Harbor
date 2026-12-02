@@ -39,7 +39,7 @@ describe('harborRequest time limits', () => {
   });
 
   it('applies to agent-router calls too', async () => {
-    const call = harborRequest('agents.list', {});
+    const call = harborRequest('agent.mcp.discover', {});
     const outcome = expect(call).rejects.toThrow('Request timed out after 30000ms');
     await vi.advanceTimersByTimeAsync(30_000);
     await outcome;
@@ -50,7 +50,7 @@ describe('harborRequest time limits', () => {
     vi.mocked(routeAgentMessage).mockImplementation((_m, respond) => {
       (respond as (r: unknown) => void)({ ok: false, error: 'User denied.', code: 'ERR_PERMISSION_DENIED' });
     });
-    await expect(harborRequest('agents.invoke', { origin: 'https://a.example' })).rejects.toMatchObject({
+    await expect(harborRequest('agent.chat.open', { origin: 'https://a.example' })).rejects.toMatchObject({
       code: 'ERR_PERMISSION_DENIED',
     });
   });
