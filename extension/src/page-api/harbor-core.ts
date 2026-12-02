@@ -34,6 +34,7 @@ import { listPageTools, callPageTool, pageToolServerId, type PageToolDescriptor 
 import { rpcRequest, rpcStreamRequest } from '../llm/native-bridge';
 import { browserAPI } from '../browser-compat';
 import { ErrorCodes } from './types';
+import { withWebMcpOnlyToolHints } from './tool-hints';
 import { checkAction } from '../agents/handlers/helpers';
 import type { RequestContext } from '../agents/handlers/router-types';
 import { backendTagForSetting, isGrantedForBackend } from '../policy/backend-grant';
@@ -865,7 +866,8 @@ async function endpointToolListing(endpoint: PageToolEndpoint) {
     ...pageTools.map((t) => ({
       name: t.name,
       ...(t.title !== undefined ? { title: t.title } : {}),
-      description: describedBySite(endpoint.origin, t.description),
+      // WebMCP's hints that MCP lacks are also stated here, where an MCP client that drops them from `annotations` still sees them.
+      description: withWebMcpOnlyToolHints(describedBySite(endpoint.origin, t.description), t.annotations),
       inputSchema: mcpInputSchema(t.inputSchema),
       ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
       // The page's own hints, for the agent. Calls are gated the same either way.
