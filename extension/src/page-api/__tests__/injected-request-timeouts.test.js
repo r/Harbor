@@ -182,41 +182,4 @@ describe('per-type request timeouts', () => {
     });
   });
 
-  describe('agent.agents.invoke', () => {
-    it("waits past 30 seconds, so an invocation's own timeout (up to 5 minutes) can run", async () => {
-      const { window } = page({ multiAgent: true });
-      const state = track(window.agent.agents.invoke('agent-1', { task: 'summarize', timeout: 60_000 }));
-
-      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
-      expect(state.error).toBeUndefined();
-      expect(state.settled).toBe(false);
-    });
-
-    it('still gives up, as a backstop behind the background, a margin after the 5-minute cap', async () => {
-      const { window, lastRequestId, abortedIds } = page({ multiAgent: true });
-      const state = track(window.agent.agents.invoke('agent-1', { task: 'summarize' }));
-      // The feature check runs first, so the request goes out a tick later.
-      await vi.advanceTimersByTimeAsync(0);
-      const id = lastRequestId('agent.agents.invoke');
-
-      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 29 * 1000);
-      expect(state.settled).toBe(false);
-
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(state.settled).toBe(true);
-      expect(state.error).toMatchObject({ code: 'ERR_TIMEOUT' });
-      expect(abortedIds()).toContain(id);
-    });
-  });
-
-  describe('agent.agents.orchestrate.*', () => {
-    it('waits past 30 seconds, since each step runs its own invocation', async () => {
-      const { window } = page({ multiAgent: true });
-      const state = track(window.agent.agents.orchestrate.pipeline({ steps: [{ agentId: 'agent-1', task: 'a' }] }, 'x'));
-
-      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-      expect(state.error).toBeUndefined();
-      expect(state.settled).toBe(false);
-    });
-  });
 });

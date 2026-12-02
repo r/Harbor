@@ -21,8 +21,6 @@ export interface FeatureFlags {
   browserInteraction: boolean;
   /** agent.browser.navigate/fetch/tabs/tab: multi-tab control and web fetch. Default: false */
   browserControl: boolean;
-  /** agent.agents.*: agent-to-agent communication. Default: false */
-  multiAgent: boolean;
 }
 
 export const DEFAULT_FLAGS: FeatureFlags = {
@@ -31,7 +29,6 @@ export const DEFAULT_FLAGS: FeatureFlags = {
   toolAccess: true,
   browserInteraction: false,
   browserControl: false,
-  multiAgent: false,
 };
 
 /** Names the sidebar shows for each flag. */
@@ -41,7 +38,6 @@ export const FEATURE_LABELS: Record<keyof FeatureFlags, string> = {
   toolAccess: 'Tool Access',
   browserInteraction: 'Browser Interaction',
   browserControl: 'Browser Control',
-  multiAgent: 'Multi-Agent',
 };
 
 /**
@@ -65,7 +61,6 @@ export function featuresForMessage(type: string): Array<keyof FeatureFlags> {
     || type === 'agent.browser.fetch'
     || type.startsWith('agent.browser.tabs.')
     || type.startsWith('agent.browser.tab.')) return ['browserControl'];
-  if (type.startsWith('agent.agents.')) return ['multiAgent'];
   return [];
 }
 

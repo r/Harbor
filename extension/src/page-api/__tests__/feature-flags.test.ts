@@ -27,7 +27,7 @@ describe('Agentic Tool Use defaults and saved choices', () => {
     const api = await flags();
     expect(await api.getFeatureFlags()).toMatchObject({
       toolCalling: true, toolAccess: true, browserInteraction: false,
-      browserControl: false, multiAgent: false,
+      browserControl: false,
     });
     expect(chrome.storage.local.set).not.toHaveBeenCalled();
   });

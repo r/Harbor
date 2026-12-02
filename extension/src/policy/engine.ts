@@ -68,11 +68,6 @@ export interface PolicyResource {
   toolTags?: readonly string[];
   /** Hostname / origin of the destination. Classified for sensitivity. */
   host?: string;
-  /**
-   * The site (origin) of the agent an `agent.delegate.crossOrigin` call
-   * reaches. Keys the per-site grant; not classified as a destination.
-   */
-  agentOrigin?: string;
   /** Path on the destination. */
   path?: string;
   /** Element descriptor for browser.read.element / write.interact. */

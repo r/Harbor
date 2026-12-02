@@ -20,7 +20,7 @@ const bundled = buildSync({
 
 const CHANNEL = 'harbor_page_api';
 
-function load(flags = { textGeneration: true, toolCalling: true, toolAccess: true, browserInteraction: true, browserControl: false, multiAgent: false }) {
+function load(flags = { textGeneration: true, toolCalling: true, toolAccess: true, browserInteraction: true, browserControl: false }) {
   const windowListeners = new Map(); // type -> Set<fn>
   const window = {
     location: { origin: 'https://a.example' },
@@ -86,7 +86,7 @@ describe('content-script.ts readiness handshake', () => {
   });
 
   it('sends the current flags once the (async) flags fetch resolves', async () => {
-    const { flagsPosts } = load({ textGeneration: true, toolCalling: true, toolAccess: true, browserInteraction: true, browserControl: false, multiAgent: false });
+    const { flagsPosts } = load({ textGeneration: true, toolCalling: true, toolAccess: true, browserInteraction: true, browserControl: false });
     await vi.waitFor(() => expect(flagsPosts()).toHaveLength(1));
     expect(flagsPosts()[0].flags.browserInteraction).toBe(true);
   });

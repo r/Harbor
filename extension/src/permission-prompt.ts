@@ -39,7 +39,6 @@ const reason = params.get('reason') || '';
 // Otherwise it's Harbor's description of the request.
 const reasonFromSite = params.get('reasonFrom') === 'site';
 const toolsParam = params.get('tools') || '';
-const agentOriginsParam = params.get('agentOrigins') || '';
 const sessionName = params.get('sessionName') || '';
 const sessionType = params.get('sessionType') || '';
 const requestedLLM = params.get('llm') === 'true';
@@ -63,7 +62,6 @@ const denyRemembered = params.get('deny') === 'remembered';
 
 const scopes = scopesParam.split(',').filter(Boolean) as PermissionScope[];
 const tools = toolsParam.split(',').filter(Boolean);
-const agentOrigins = agentOriginsParam.split(',').filter(Boolean);
 
 // Origins come from the requesting tab. Keep the scheme visible for non-HTTPS sites.
 const site = origin.replace(/^https:\/\//, '');
@@ -192,25 +190,6 @@ if (tools.length > 0) {
   }
 }
 
-// Render the sites whose agents this grant would reach
-if (agentOrigins.length > 0) {
-  const sitesSection = document.getElementById('agent-sites-section');
-  const sitesList = document.getElementById('agent-sites-list');
-  if (sitesSection && sitesList) {
-    sitesSection.style.display = 'block';
-    for (const site of agentOrigins) {
-      // Site origins come from the page, so build the row without innerHTML.
-      const item = document.createElement('div');
-      item.className = 'tool-item';
-      const label = document.createElement('span');
-      label.className = 'tool-name';
-      label.textContent = site;
-      item.append(label);
-      sitesList.appendChild(item);
-    }
-  }
-}
-
 // Handle deny button
 const btnDeny = document.getElementById('btn-deny');
 if (btnDeny) btnDeny.textContent = denyRemembered ? 'Deny' : 'Not now';
@@ -239,8 +218,6 @@ function allow(grantType: 'granted-once' | 'granted-always'): void {
     grantType,
     allowedTools: selectedTools.length > 0 ? selectedTools : undefined,
     backendTag,
-    // Exactly the sites shown above; Harbor grants no site this page didn't show.
-    agentOrigins: agentOrigins.length > 0 ? agentOrigins : undefined,
   });
 }
 
@@ -249,7 +226,6 @@ function sendResponse(response: {
   granted: boolean;
   grantType?: 'granted-once' | 'granted-always';
   allowedTools?: string[];
-  agentOrigins?: string[];
   explicitDeny?: boolean;
   backendTag?: string;
 }): void {

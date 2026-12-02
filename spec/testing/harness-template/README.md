@@ -10,7 +10,7 @@ Use the mock when you want to test your logic **without** a real browser or exte
 ```bash
 npm i -D vitest
 cp harbor-test/vitest.config.example.ts vitest.config.ts   # or merge into your config
-npx vitest run harbor-test/example.test.mjs harbor-test/example.multi-agent.test.mjs
+npx vitest run harbor-test/example.test.mjs
 ```
 
 1. In your test setup (e.g. Vitest, Jest, Node), install the mock on `globalThis` or `window`:
@@ -65,35 +65,6 @@ registration.abort();   // unregisters the tool; there is no removeTool()
 `execute` is required; there's no `handler` alias. `registerTool()` and an unregistration both fire `toolchange` on `document.modelContext`. Tool annotations keep only the spec's four hints (`readOnlyHint`, `untrustedContentHint`, `consequentialHint`, `debugging`); MCP's `destructiveHint`, `idempotentHint` and `openWorldHint` are dropped.
 
 Like Harbor, which injects into the top frame only: `registerTool()` validates each `exposedTo` entry (`SecurityError` for an invalid URL or a non-trustworthy origin) but otherwise accepts it with no effect, and a non-empty `fromOrigins` on `getTools()` adds nothing. `mock.modelContext.tools` and `mock.modelContext.origin` let a test inspect or set the mock's state directly. `example.model-context.test.mjs` walks through registering, listing, calling and cancelling a tool.
-
-### Multi-agent (`agent.agents`)
-
-The mock supports `agent.agents.register`, `unregister`, `getInfo`, `discover`, `list`, `invoke`, `send`, `onMessage` and `onInvoke`, with Harbor's shapes. `example.multi-agent.test.mjs` walks through a full flow.
-
-```js
-mock.permissions.grantAll();
-mock.agents.featureEnabled = true;     // Harbor's multiAgent feature is off by default
-const summarizer = mock.agents.addAgent(
-  { name: 'Summarizer', capabilities: ['summarize'] },
-  { onInvoke: async ({ task, input }) => ({ summary: '...' }), onMessage: (m) => {} },
-);
-
-await agent.requestPermissions({ scopes: ['agents:register', 'agents:discover', 'agents:invoke'] });
-await agent.agents.register({ name: 'Writer' });
-const { agents } = await agent.agents.discover({ capabilities: ['summarize'] });
-const response = await agent.agents.invoke(agents[0].id, { task: 'summarize', input: { text } });
-```
-
-- `mock.agents.addAgent(options, { onInvoke, onMessage })` adds an agent as if another tab on your site registered it.
-- `mock.agents.invokePage(fromId, request)` and `mock.agents.sendToPage(fromId, payload)` test your page's own `onInvoke` and `onMessage` handlers.
-- `mock.agents.featureEnabled` is `false` by default, like Harbor's `multiAgent` feature, so `agent.agents` calls fail with `ERR_FEATURE_DISABLED` until you set it to `true`. Real users have to turn the feature on in Harbor too.
-
-Each call needs its scope: `agents:register` for `register` and `unregister`, `agents:discover` for `discover`, `agents:invoke` for `invoke`, and `agents:message` for `send`. Calling `invoke` or `send` before `register` fails with `ERR_NOT_REGISTERED`, as in Harbor.
-
-Two differences from Harbor:
-
-- If the page calls without the scope, Harbor shows a permission prompt. The mock can't prompt, so the call fails with `ERR_PERMISSION_DENIED`, as it does in Harbor when the person declines. That way a test shows whether your page requests the scope before it uses it.
-- The mock leaves out `subscribe`, `unsubscribe`, `broadcast`, `orchestrate.*`, and cross-origin and remote agents.
 
 ## E2E tests (Playwright + Harbor extension)
 

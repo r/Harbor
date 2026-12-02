@@ -81,26 +81,26 @@ describe('lookupOriginGrant', () => {
     const later = () => Date.now() + 60_000;
 
     it('covers the tab that granted it', async () => {
-      seedGrant('https://example.com', 'agents:invoke', 'granted-once', { expiresAt: later(), tabId: 9 });
-      const result = await lookupOriginGrant('https://example.com', 'agent.invoke', undefined, 9);
+      seedGrant('https://example.com', 'browser:tabs.read', 'granted-once', { expiresAt: later(), tabId: 9 });
+      const result = await lookupOriginGrant('https://example.com', 'browser.read.tabs', undefined, 9);
       expect(result?.effect).toBe('allow');
     });
 
     it('is no opinion for a different tab', async () => {
-      seedGrant('https://example.com', 'agents:invoke', 'granted-once', { expiresAt: later(), tabId: 9 });
-      const result = await lookupOriginGrant('https://example.com', 'agent.invoke', undefined, 10);
+      seedGrant('https://example.com', 'browser:tabs.read', 'granted-once', { expiresAt: later(), tabId: 9 });
+      const result = await lookupOriginGrant('https://example.com', 'browser.read.tabs', undefined, 10);
       expect(result).toBeNull();
     });
 
     it('still applies when the caller has no tab', async () => {
-      seedGrant('https://example.com', 'agents:invoke', 'granted-once', { expiresAt: later(), tabId: 9 });
-      const result = await lookupOriginGrant('https://example.com', 'agent.invoke');
+      seedGrant('https://example.com', 'browser:tabs.read', 'granted-once', { expiresAt: later(), tabId: 9 });
+      const result = await lookupOriginGrant('https://example.com', 'browser.read.tabs');
       expect(result?.effect).toBe('allow');
     });
 
     it('does not limit granted-always to a tab', async () => {
-      seedGrant('https://example.com', 'agents:invoke', 'granted-always', { tabId: 9 });
-      const result = await lookupOriginGrant('https://example.com', 'agent.invoke', undefined, 10);
+      seedGrant('https://example.com', 'browser:tabs.read', 'granted-always', { tabId: 9 });
+      const result = await lookupOriginGrant('https://example.com', 'browser.read.tabs', undefined, 10);
       expect(result?.effect).toBe('allow');
     });
   });

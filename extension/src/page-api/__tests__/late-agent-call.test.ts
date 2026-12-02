@@ -1,8 +1,8 @@
 /**
- * A page's agent or chat call (window.agent.agents.*, agent.chat.open)
- * that the page, or Harbor's own request timer, has given up on isn't
- * performed after Harbor's policy check, even when the person allows the
- * prompt late. The page's request times out after 30 seconds and posts
+ * A page's agent or chat call (agent.chat.open, agent.mcp.*) that the
+ * page, or Harbor's own request timer, has given up on isn't performed
+ * after Harbor's policy check, even when the person allows the prompt
+ * late. The page's request times out after 30 seconds and posts
  * {type: 'abort'}; a prompt can stay open longer.
  *
  * This drives the real page port, harbor-core's dispatch and the real
@@ -99,7 +99,7 @@ beforeEach(async () => {
 
   const { initializePageApi } = await import('../background');
   const { grantPermissions } = await import('../../policy/permissions');
-  await grantPermissions(ORIGIN, ['agents:register', 'chat:open'], 'granted-always');
+  await grantPermissions(ORIGIN, ['chat:open'], 'granted-always');
   showPermissionPrompt = vi.mocked((await import('../../policy/permissions')).showPermissionPrompt);
   initializePageApi();
 });
@@ -148,24 +148,7 @@ function allowAfter(giveUp: () => void) {
   });
 }
 
-async function registeredAgents() {
-  const { getAgentsByOrigin } = await import('../../multi-agent/registry');
-  return getAgentsByOrigin(ORIGIN);
-}
-
 describe('a page agent or chat call the page gave up on is not performed after a late Allow', () => {
-  it('agent.agents.register', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'agent.register' }]);
-    const page = connectPort(`${ORIGIN}/page`);
-    let id = '';
-    allowAfter(() => page.abort(id));
-    id = page.send('agent.agents.register', { name: 'Late agent', capabilities: [] });
-    const reply = await page.reply(id);
-    expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
-    expect(reply.ok).toBe(false);
-    expect(await registeredAgents()).toHaveLength(0);
-  });
-
   it('agent.chat.open', async () => {
     await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'chat.open' }]);
     const page = connectPort(`${ORIGIN}/page`);
@@ -178,29 +161,29 @@ describe('a page agent or chat call the page gave up on is not performed after a
     expect(executeScript).not.toHaveBeenCalled();
   });
 
-  it('an Allow in time still registers the agent', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'agent.register' }]);
+  it('an Allow in time still opens chat', async () => {
+    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'chat.open' }]);
     showPermissionPrompt.mockResolvedValueOnce({ granted: true, grantType: 'granted-once' });
     const page = connectPort(`${ORIGIN}/page`);
-    const reply = await page.request('agent.agents.register', { name: 'On-time agent', capabilities: [] });
+    const reply = await page.request('agent.chat.open', {});
     expect(reply.ok, reply.error?.message).toBe(true);
-    expect(await registeredAgents()).toHaveLength(1);
+    expect(executeScript).toHaveBeenCalled();
   });
 });
 
 describe("Harbor's own request timer", () => {
-  it('an agent call harborRequest already timed out on is not performed after a late Allow', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'agent.register' }]);
+  it('a chat call harborRequest already timed out on is not performed after a late Allow', async () => {
+    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'chat.open' }]);
     let allow!: () => void;
     showPermissionPrompt.mockImplementationOnce(
       () => new Promise((resolve) => { allow = () => resolve({ granted: true, grantType: 'granted-once' }); }),
     );
     const { harborRequest } = await import('../harbor-core');
-    const call = harborRequest('agents.register', { origin: ORIGIN, name: 'Timed out', capabilities: [] }, { timeoutMs: 20 });
+    const call = harborRequest('agent.chat.open', { origin: ORIGIN, tabId: 9 }, { timeoutMs: 20 });
     await expect(call).rejects.toThrow(/timed out/);
     allow();
     await new Promise((r) => setTimeout(r, 30));
-    expect(await registeredAgents()).toHaveLength(0);
+    expect(executeScript).not.toHaveBeenCalled();
   });
 });
 

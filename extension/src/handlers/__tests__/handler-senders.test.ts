@@ -39,11 +39,6 @@ vi.mock('../../policy/permissions', async (importOriginal) => ({
   handlePermissionPromptResponse: grantSpy,
 }));
 
-vi.mock('../../multi-agent/registry', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../multi-agent/registry')>()),
-  initializeAgentRegistry: vi.fn(),
-}));
-
 import { initializeHandlers } from '../index';
 import { initializeRouter } from '../../agents/background-router';
 

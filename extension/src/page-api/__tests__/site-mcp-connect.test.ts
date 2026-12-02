@@ -84,7 +84,7 @@ beforeEach(async () => {
   // initializePolicyStore(), called from the real background entry point,
   // not this test's page-api-only initializePageApi()) — out of scope to
   // wire up here, so register's gate is exercised through the prompt, as
-  // late-agent-call.test.ts's 'agent.agents.register' tests already do for
+  // late-agent-call.test.ts's 'agent.chat.open' tests already do for
   // the same reason. "Granted" by default; individual tests override this
   // to cover a dismissal.
   showPermissionPrompt.mockResolvedValue({ granted: true, grantType: 'granted-always' });
