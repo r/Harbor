@@ -352,8 +352,10 @@ If tools are specified, the permission prompt displays each tool with a checkbox
 #### agent.requestCapabilities(options)
 
 The recommended replacement for `requestPermissions`. Creates a session
-for the capabilities you ask for. Model access needs the matching
-origin grant first; without one the call fails instead of asking for it.
+for the capabilities you ask for. Model and browser access need the
+matching origin grant first (`model:prompt`, or `browser:activeTab.read`,
+`.interact` or `.screenshot`); without one the call fails instead of
+asking for it.
 Sessions carry LLM and browser capabilities only — there's no session
 tool capability. To use the person's installed tools, start `agent.run()`
 instead.

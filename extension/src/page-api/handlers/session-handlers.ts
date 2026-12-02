@@ -21,6 +21,17 @@ async function loadAcpTextSession() {
   return import('../acp-text-session');
 }
 
+// The grant each browser capability needs, as policy/permissions.ts's
+// checkSessionCapability maps it for a live session's browser calls. A
+// session that reports browser access needs that grant from the moment
+// it's created: Harbor's own session.create check trusts that this handler
+// already checked it.
+const BROWSER_CAPABILITY_SCOPES: Record<'read' | 'interact' | 'screenshot', PermissionScope> = {
+  read: 'browser:activeTab.read',
+  interact: 'browser:activeTab.interact',
+  screenshot: 'browser:activeTab.screenshot',
+};
+
 // =============================================================================
 // Handlers
 // =============================================================================
@@ -40,6 +51,15 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
   const requiredScopes: PermissionScope[] = [];
   if (options.capabilities.llm) {
     requiredScopes.push('model:prompt');
+  }
+  for (const access of options.capabilities.browser ?? []) {
+    // The payload comes from the page, so a value outside the three is
+    // possible; refuse it rather than look up a grant for nothing.
+    const scope = Object.hasOwn(BROWSER_CAPABILITY_SCOPES, access) ? BROWSER_CAPABILITY_SCOPES[access] : undefined;
+    if (!scope) {
+      return errorResponse(ctx.id, 'ERR_INVALID_REQUEST', `Unknown browser capability: ${String(access)}`);
+    }
+    requiredScopes.push(scope);
   }
 
   // A switch of the person's agent while this runs (including during
