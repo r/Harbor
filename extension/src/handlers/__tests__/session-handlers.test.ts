@@ -29,6 +29,7 @@ type Listener = (
 
 const listeners: Listener[] = [];
 const ORIGIN = 'https://example.test';
+const SIDEBAR = { id: 'harbor-test', url: 'chrome-extension://harbor-test/sidebar.html' } as chrome.runtime.MessageSender;
 
 beforeAll(async () => {
   const chrome = (globalThis as unknown as { chrome: { runtime: { onMessage: { addListener: (l: Listener) => void } } } }).chrome;
@@ -59,7 +60,7 @@ function sidebarSend(message: Record<string, unknown>): Promise<unknown> {
       resolve(response);
     };
     for (const l of listeners) {
-      if (l(message, {} as chrome.runtime.MessageSender, sendResponse) === true) async = true;
+      if (l(message, SIDEBAR, sendResponse) === true) async = true;
     }
     if (!async && !resolved) resolve(undefined);
   });

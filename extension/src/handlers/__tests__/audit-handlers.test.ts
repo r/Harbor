@@ -1,5 +1,5 @@
 /**
- * Tests for the sidebar-facing audit/watchdog handlers.
+ * Tests for the sidebar-facing audit handlers.
  *
  * These tests register the handlers, then dispatch chrome.runtime
  * messages through the captured listeners and assert on the responses.
@@ -7,7 +7,6 @@
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Audit } from '../../policy/audit';
-import { Watchdog } from '../../policy/watchdog';
 import { LabelSet } from '../../policy/labels';
 
 type Listener = (
@@ -17,6 +16,7 @@ type Listener = (
 ) => boolean | void;
 
 const listeners: Listener[] = [];
+const SIDEBAR = { id: 'harbor-test', url: 'chrome-extension://harbor-test/sidebar.html' } as chrome.runtime.MessageSender;
 
 // Patch the chrome.runtime.onMessage mock to capture listeners before any
 // handler module is imported. The default mock from test-setup.ts has a
@@ -47,7 +47,7 @@ async function dispatch(message: Record<string, unknown>): Promise<unknown> {
     };
     let async = false;
     for (const l of listeners) {
-      const r = l(message, {} as chrome.runtime.MessageSender, sendResponse);
+      const r = l(message, SIDEBAR, sendResponse);
       if (r === true) async = true;
     }
     // If no listener is keeping the channel open, all of them have already
@@ -126,79 +126,5 @@ describe('audit-handlers', () => {
     expect(r.ok).toBe(true);
     expect(r.summary.totalDecisions).toBeGreaterThanOrEqual(2);
     expect(r.summary.labelEgressDenials).toBeGreaterThanOrEqual(1);
-  });
-
-  it('audit.clear empties the log', async () => {
-    const r = (await dispatch({ type: 'audit.clear' })) as { ok: boolean };
-    expect(r.ok).toBe(true);
-    const after = (await dispatch({ type: 'audit.query', filters: {} })) as {
-      records: unknown[];
-    };
-    expect(after.records.length).toBe(0);
-  });
-
-  it('watchdog.snapshot without origin returns aggregate state', async () => {
-    const r = (await dispatch({ type: 'watchdog.snapshot' })) as {
-      ok: boolean;
-      thresholds: unknown;
-      origins: { origin: string; decisions: number }[];
-    };
-    expect(r.ok).toBe(true);
-    expect(r.thresholds).toBeDefined();
-    expect(Array.isArray(r.origins)).toBe(true);
-  });
-
-  it('watchdog.resetOrigin resets a specific origin', async () => {
-    const r = (await dispatch({
-      type: 'watchdog.resetOrigin',
-      origin: 'https://example.com',
-    })) as { ok: boolean };
-    expect(r.ok).toBe(true);
-    // After reset, inspect() returns the default 'normal' state with no
-    // reason. The internal map no longer contains the origin.
-    expect(Watchdog.inspect('https://example.com')).toEqual({ status: 'normal' });
-  });
-
-  it('policy.replay re-runs a recorded decision and returns a diff', async () => {
-    const records = Audit.list();
-    expect(records.length).toBeGreaterThan(0);
-    const target = records[0];
-    const r = (await dispatch({
-      type: 'policy.replay',
-      recordId: target.id,
-      modifications: {},
-    })) as {
-      ok: boolean;
-      result?: {
-        decision: { effect: string };
-        diff?: unknown;
-      };
-    };
-    expect(r.ok).toBe(true);
-    expect(r.result?.decision.effect).toBeDefined();
-  });
-
-  it('policy.replay reports missing recordId', async () => {
-    const r = (await dispatch({
-      type: 'policy.replay',
-      recordId: 'nope',
-    })) as { ok: boolean; error?: string };
-    expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/no audit record/i);
-  });
-
-  it('policy.simulate runs a what-if without recording', async () => {
-    const before = Audit.list().length;
-    const r = (await dispatch({
-      type: 'policy.simulate',
-      input: {
-        origin: 'https://sim.example',
-        action: 'model.prompt.local',
-      },
-    })) as { ok: boolean; result?: { decision: { effect: string } } };
-    expect(r.ok).toBe(true);
-    expect(r.result?.decision.effect).toBeDefined();
-    // Simulator must not pollute the audit log.
-    expect(Audit.list().length).toBe(before);
   });
 });

@@ -32,7 +32,7 @@ vi.mock('../../llm/bridge-client', () => ({
 }));
 vi.mock('../../mcp/host', () => ({
   listServersWithStatus: vi.fn(async () => []), callTool: vi.fn(),
-  startServer: vi.fn(), stopServer: vi.fn(), listTools: vi.fn(async () => []),
+  stopServer: vi.fn(), listTools: vi.fn(async () => []),
 }));
 vi.mock('../../llm/native-bridge', () => ({ isNativeBridgeReady: vi.fn(() => false), rpcRequest: mocks.rpcRequest }));
 vi.mock('../../llm/provider-registry', () => ({

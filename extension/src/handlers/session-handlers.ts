@@ -49,26 +49,4 @@ export function registerSessionHandlers(): void {
     return true;
   });
 
-  // Get session
-  registerHandler('session.get', (message, _sender, sendResponse) => {
-    const { sessionId } = message as { sessionId?: string };
-    if (!sessionId) {
-      sendResponse({ ok: false, error: 'Missing sessionId' });
-      return true;
-    }
-    try {
-      const session = SessionRegistry.getSession(sessionId);
-      if (!session) {
-        sendResponse({ ok: false, error: 'Session not found' });
-      } else {
-        sendResponse({ ok: true, session });
-      }
-    } catch (error) {
-      sendResponse({
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    return true;
-  });
 }

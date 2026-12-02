@@ -63,20 +63,6 @@ export async function addServer(manifest: McpServerManifest): Promise<void> {
   await addInstalledServer(manifest);
 }
 
-export async function startServer(serverId: string): Promise<boolean> {
-  const started = await startMcpServer(serverId);
-  if (started) {
-    // Persist autostart state
-    const handle = getMcpServer(serverId);
-    if (handle && !handle.manifest.autostart) {
-      const updated: McpServerManifest = { ...handle.manifest, autostart: true };
-      registerMcpServer(updated);
-      await updateInstalledServer(updated);
-    }
-  }
-  return started;
-}
-
 export async function validateAndStartServer(serverId: string): Promise<{ ok: boolean; tools?: McpServerManifest['tools']; error?: string }> {
   const started = await startMcpServer(serverId);
   if (!started) {

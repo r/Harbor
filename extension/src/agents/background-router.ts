@@ -10,6 +10,7 @@ import type { MessageType } from './types';
 import type { RequestContext, ResponseSender } from './handlers/router-types';
 import { handlePermissionPromptResponse } from '../policy/permissions';
 import { initializeAgentRegistry } from '../multi-agent/registry';
+import { isExtensionPageSender } from '../handlers/types';
 
 // Import all handlers
 import {
@@ -147,10 +148,19 @@ function handlePermissionPromptMessage(
       allowedTools?: string[];
     };
   },
-  _sender: { id?: string; url?: string; tab?: { id?: number } },
+  sender: { id?: string; url?: string; tab?: { id?: number } },
   sendResponse: (response?: unknown) => void,
 ): boolean {
   if (message?.type !== 'permission_prompt_response') {
+    return false;
+  }
+
+  // The answer grants whatever the open prompt asks for, so only Harbor's
+  // own prompt page may send it. A content script runs in the very site the
+  // prompt is about and is treated as possibly compromised
+  // (page-api/background.ts); it must not be able to answer for the person.
+  if (!isExtensionPageSender(sender)) {
+    log('Ignoring permission_prompt_response: not from one of Harbor\'s own pages');
     return false;
   }
 

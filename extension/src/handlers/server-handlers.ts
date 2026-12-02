@@ -7,7 +7,6 @@
 import { registerAsyncHandler, registerHandler, errorResponse } from './types';
 import {
   addServer,
-  startServer,
   stopServer,
   validateAndStartServer,
   removeServer,
@@ -23,19 +22,6 @@ export function registerServerHandlers(): void {
     const servers = await listServersWithStatus();
     const { connected: bridgeConnected } = getBridgeConnectionState();
     return { ok: true, servers, bridgeConnected };
-  });
-
-  // Start a server
-  registerHandler('sidebar_start_server', (message, _sender, sendResponse) => {
-    const serverId = message.serverId as string | undefined;
-    if (!serverId) {
-      sendResponse({ ok: false, error: 'Missing serverId' });
-      return true;
-    }
-    startServer(serverId)
-      .then((started) => sendResponse({ ok: started }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
   });
 
   // Stop a server

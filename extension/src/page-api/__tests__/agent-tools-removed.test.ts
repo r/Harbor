@@ -147,7 +147,6 @@ vi.mock('../../llm/bridge-client', () => ({
 vi.mock('../../mcp/host', () => ({
   listServersWithStatus: vi.fn(async () => []),
   callTool: vi.fn(async () => ({ ok: true, result: { content: [{ type: 'text', text: 'noon' }] } })),
-  startServer: vi.fn(),
   stopServer: vi.fn(),
   listTools: vi.fn(async () => []),
 }));

@@ -5,16 +5,16 @@
  * not be able to read other sites' prompts, or hide what its agent did.
  */
 
-import { registerExtensionPageHandler } from './extension-page-sender';
+import { registerAsyncHandler } from './types';
 import { listAgentTurns, markAgentTurnsSeen } from '../page-api/agent-turns';
 
 export function registerAgentTurnHandlers(): void {
-  registerExtensionPageHandler('agent_turns.list', async () => {
+  registerAsyncHandler('agent_turns.list', async () => {
     const turns = await listAgentTurns();
     return { ok: true, turns, unseen: turns.filter((t) => t.unseen).length };
   });
 
-  registerExtensionPageHandler('agent_turns.mark_seen', async () => {
+  registerAsyncHandler('agent_turns.mark_seen', async () => {
     await markAgentTurnsSeen();
     return { ok: true };
   });

@@ -21,7 +21,6 @@ vi.mock('../../llm/bridge-client', () => ({
 vi.mock('../../mcp/host', () => ({
   listServersWithStatus: vi.fn(async () => []),
   callTool: vi.fn(),
-  startServer: vi.fn(),
   stopServer: vi.fn(),
   listTools: vi.fn(async () => []),
 }));

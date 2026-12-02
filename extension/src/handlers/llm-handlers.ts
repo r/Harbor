@@ -29,22 +29,6 @@ export function registerLlmHandlers(): void {
     return true;
   });
 
-  // List provider types
-  registerHandler('llm_list_provider_types', (_message, _sender, sendResponse) => {
-    bridgeRequest<{ provider_types: unknown[] }>('llm.list_provider_types')
-      .then((result) => sendResponse({ ok: true, provider_types: result.provider_types }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // Get config
-  registerHandler('llm_get_config', (_message, _sender, sendResponse) => {
-    bridgeRequest<{ default_model?: string; providers: Record<string, unknown> }>('llm.get_config')
-      .then((result) => sendResponse({ ok: true, config: result }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
   // Configure provider
   registerHandler('llm_configure_provider', (message, _sender, sendResponse) => {
     const { id, provider, name, api_key, base_url, enabled } = message as {
@@ -67,65 +51,10 @@ export function registerLlmHandlers(): void {
     return true;
   });
 
-  // Set default provider
-  registerHandler('llm_set_default_provider', (message, _sender, sendResponse) => {
-    const { id } = message as { id?: string };
-    if (!id) {
-      sendResponse({ ok: false, error: 'Missing id' });
-      return true;
-    }
-    bridgeRequest<{ ok: boolean; default_provider: string }>('llm.set_default_provider', { id })
-      .then((result) => sendResponse({ ok: result.ok, default_provider: result.default_provider }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // Remove provider
-  registerHandler('llm_remove_provider', (message, _sender, sendResponse) => {
-    const { id } = message as { id?: string };
-    if (!id) {
-      sendResponse({ ok: false, error: 'Missing id' });
-      return true;
-    }
-    bridgeRequest<{ ok: boolean }>('llm.remove_provider', { id })
-      .then((result) => sendResponse({ ok: result.ok }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // Check provider
-  registerHandler('llm_check_provider', (message, _sender, sendResponse) => {
-    const { provider } = message as { provider?: string };
-    if (!provider) {
-      sendResponse({ ok: false, error: 'Missing provider' });
-      return true;
-    }
-    bridgeRequest<{ provider: string; available: boolean; error?: string }>('llm.check_provider', { provider })
-      .then((result) => sendResponse({ ok: true, status: result }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
   // List models
   registerHandler('llm_list_models', (_message, _sender, sendResponse) => {
     bridgeRequest<{ models: unknown[] }>('llm.list_models')
       .then((result) => sendResponse({ ok: true, models: result.models }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // Set default model
-  registerHandler('llm_set_default_model', (message, _sender, sendResponse) => {
-    const { model } = message as { model?: string };
-    if (!model) {
-      sendResponse({ ok: false, error: 'Missing model' });
-      return true;
-    }
-    bridgeRequest<{ ok: boolean; default_model: string }>('llm.set_default_model', { model })
-      .then((result) => {
-        notifySitesBackendMayHaveChanged();
-        sendResponse({ ok: result.ok, default_model: result.default_model });
-      })
       .catch((error) => sendResponse(errorResponse(error)));
     return true;
   });
@@ -268,14 +197,6 @@ export function registerLlmHandlers(): void {
         console.error('[Harbor] Test failed:', error);
         sendResponse(errorResponse(error));
       });
-    return true;
-  });
-
-  // Chrome's on-device model's own availability, for the sidebar.
-  registerHandler('llm_builtin_model_status', (_message, _sender, sendResponse) => {
-    chromeBuiltinAvailability()
-      .then((availability) => sendResponse({ ok: true, availability }))
-      .catch((error) => sendResponse(errorResponse(error)));
     return true;
   });
 

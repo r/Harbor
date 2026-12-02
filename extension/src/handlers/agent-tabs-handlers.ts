@@ -6,8 +6,7 @@
  */
 import { browserAPI } from '../browser-compat';
 import { bridgeRequest } from '../llm/bridge-client';
-import { registerExtensionPageHandler } from './extension-page-sender';
-import { errorResponse } from './types';
+import { errorResponse, registerAsyncHandler } from './types';
 import { createAgentTabs, type AgentTabsRequest } from '../mcp/agent-tabs';
 import { callPageToolForAgent, listPageToolsForTab, policyAllowsPageToolList } from '../page-api/harbor-core';
 
@@ -74,7 +73,7 @@ async function activeWebTab(): Promise<{ id: number; url: string; title: string;
 }
 
 export function registerOutsideAgentHandlers(): void {
-  registerExtensionPageHandler('outside_agents_get', async () => {
+  registerAsyncHandler('outside_agents_get', async () => {
     const stored = await browserAPI.storage.local.get(OUTSIDE_AGENTS_SETTING);
     let mcpCommand: string | null = null;
     try {
@@ -93,13 +92,13 @@ export function registerOutsideAgentHandlers(): void {
     };
   });
 
-  registerExtensionPageHandler('outside_agents_set_enabled', async (message) => {
+  registerAsyncHandler('outside_agents_set_enabled', async (message) => {
     if (typeof message.enabled !== 'boolean') return errorResponse(new Error('enabled must be true or false'));
     await browserAPI.storage.local.set({ [OUTSIDE_AGENTS_SETTING]: message.enabled });
     return { ok: true };
   });
 
-  registerExtensionPageHandler('outside_agents_share_tab', async (message) => {
+  registerAsyncHandler('outside_agents_share_tab', async (message) => {
     const tab = await activeWebTab();
     if (!tab || !tab.origin) return errorResponse(new Error('Only a web page can be shared with your agent'));
     if (message.share === true) agentTabs.shareTab(tab.id, tab.origin);
