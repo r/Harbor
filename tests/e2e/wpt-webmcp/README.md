@@ -67,15 +67,9 @@ leave the result Firefox window open for inspection; otherwise the browser,
 the local server, and the temporary profile are all cleaned up when the run
 ends.
 
-Pass `--gate-on-model-context` (`npm run test:wpt-webmcp:gated`, or
-`npm run test:wpt-webmcp -- --gate-on-model-context`) to also run a second,
-diagnostic pass that holds every test behind one extra check waiting for
-`document.modelContext` to exist, so the load-timing limit below (see
-"Known limits") can't hide what the rest of a test otherwise checks.
-`RESULTS.md` then reports both numbers, the diagnostic one clearly labeled.
-This flag is off by default because it changes what's being measured — the
-page as it sees the API today, not with load timing set aside — and running
-it doubles how long the whole thing takes.
+injected.ts runs as a main-world content script at `document_start`, so
+`document.modelContext` is already there before any of these test files'
+own first script runs.
 
 ## Updating the pinned commit
 
@@ -89,12 +83,6 @@ accordingly before trusting a new `RESULTS.md`.
 - Any failure classed under "needs iframes or cross-frame exposure" reflects
   Harbor's top-frame-only polyfill, not something this run can fix. The same
   applies to the per-subtest exclusions above (`SUBTEST_NOT_APPLICABLE`).
-- In Firefox, the `<script>` Harbor's content script inserts to inject
-  `document.modelContext` only runs once the page's own parser has
-  finished — deterministically, not depending on network timing — so a
-  WPT file's parse-time script never sees it. `RESULTS.md`'s "Root cause"
-  section has the direct reproduction. `--gate-on-model-context` (above)
-  runs a second pass that sets this aside.
 - `registerTool()`'s `exposedTo` validates each entry (an invalid URL, or an
   origin that isn't potentially trustworthy, rejects with `SecurityError`)
   and accepts a valid, trustworthy one — it has no effect, since there's no

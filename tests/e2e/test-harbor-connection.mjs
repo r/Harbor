@@ -104,27 +104,15 @@ function createTestServer() {
       }).catch(() => {});
     }
     
-    // Check for Harbor's page API (window.agent/LanguageModel), which Harbor
-    // injects itself now — there is no separate discovery object to poll for.
+    // Check for Harbor's page API (window.agent/LanguageModel). Both run as
+    // main-world content scripts at document_start, so they're
+    // already defined by the time this script — the page's own — runs at
+    // all; no load-timing poll is needed any more.
     async function checkHarbor() {
       if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
         return { version: window.agent.capabilities().apiVersion, installed: true };
       }
-
-      // Poll briefly in case the content script hasn't injected yet.
-      return new Promise((resolve) => {
-        const pollInterval = setInterval(() => {
-          if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
-            clearInterval(pollInterval);
-            resolve({ version: window.agent.capabilities().apiVersion, installed: true });
-          }
-        }, 200);
-
-        setTimeout(() => {
-          clearInterval(pollInterval);
-          resolve(null);
-        }, 5000);
-      });
+      return null;
     }
 
     // Check bridge status via the ambient (no permission prompt)

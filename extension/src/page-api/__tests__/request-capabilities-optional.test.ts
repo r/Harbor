@@ -46,8 +46,11 @@ function loadPage(answer: Answer) {
   const sandbox = {
     window: win,
     document: {
-      getElementById: (id: string) => (id === 'harbor-page-api-flags' ? { textContent: '{}' } : null),
+      readyState: 'complete',
+      getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     navigator: {},
     crypto: { randomUUID: () => `req-${++n}` },
@@ -61,6 +64,11 @@ function loadPage(answer: Answer) {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: INJECTED_PATH });
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it.
+  for (const listener of listeners) {
+    listener({ source: win, data: { channel: CHANNEL, contentScriptReady: true } });
+  }
   return { agent: win.agent as { requestCapabilities(opts: unknown): Promise<{ sessionId: string }> }, requests };
 }
 

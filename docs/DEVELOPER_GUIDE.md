@@ -114,7 +114,7 @@ Harbor has a hybrid architecture with two execution paths:
 
 - **Node.js** 18+ and npm (for building extension)
 - **Rust** toolchain (for building bridge)
-- **Firefox** 109+ or **Chrome** 120+
+- **Firefox** 128+ or **Chrome** 120+
 - An LLM provider (Ollama or llamafile) - optional, for AI features
 
 ### Development Setup

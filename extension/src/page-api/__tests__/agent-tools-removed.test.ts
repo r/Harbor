@@ -24,7 +24,6 @@ import { resetMockBrowser } from '../../__tests__/test-setup';
 import { resolveFromModule, loadInjectedApi, ALL_FLAGS_TRUE } from './support/api-shape';
 
 const INJECTED_PATH = resolveFromModule(import.meta.url, '../injected.ts');
-const FLAGS_ELEMENT_ID = 'harbor-page-api-flags';
 const CHANNEL = 'harbor_page_api';
 
 // =============================================================================
@@ -61,8 +60,11 @@ function loadPage(answer: Answer) {
   const sandbox = {
     window: win,
     document: {
-      getElementById: (id: string) => (id === 'harbor-page-api-flags' ? { textContent: '{}' } : null),
+      readyState: 'complete',
+      getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     navigator: {},
     crypto: { randomUUID: () => `req-${++n}` },
@@ -73,6 +75,8 @@ function loadPage(answer: Answer) {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: INJECTED_PATH });
+  // The content script's readiness ping; injected.ts holds requests until it.
+  for (const listener of listeners) listener({ source: win, data: { channel: CHANNEL, contentScriptReady: true } });
   return {
     agent: win.agent as {
       requestCapabilities(opts: unknown): Promise<Record<string, unknown>>;
@@ -95,12 +99,12 @@ const sessionCreateSucceeds: Answer = (request) => {
 
 describe('window.agent has no tools surface', () => {
   it('agent.tools is gone, not a feature-disabled stub', () => {
-    const { agent } = loadInjectedApi(INJECTED_PATH, ALL_FLAGS_TRUE, FLAGS_ELEMENT_ID);
+    const { agent } = loadInjectedApi(INJECTED_PATH, ALL_FLAGS_TRUE);
     expect('tools' in (agent as object)).toBe(false);
   });
 
   it('capabilities().surfaces has no tools entry', () => {
-    const { agent } = loadInjectedApi(INJECTED_PATH, ALL_FLAGS_TRUE, FLAGS_ELEMENT_ID);
+    const { agent } = loadInjectedApi(INJECTED_PATH, ALL_FLAGS_TRUE);
     const caps = (agent as { capabilities(): { surfaces: Record<string, unknown> } }).capabilities();
     expect('tools' in caps.surfaces).toBe(false);
   });

@@ -169,7 +169,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => (exact ? t.url === url : t.url.startsWith(url)));
       if (tab) return tab;
@@ -201,7 +202,8 @@ try {
   async function grantPermissionIfPrompted(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
       if (popup) {
         const prompt = await target(popup.actor);
@@ -293,14 +295,12 @@ try {
     return { frameActor: frame.actor, dval: text => evaluate(frame.consoleActor, text) };
   }
 
-  async function waitForPageApiReady(dval, timeoutMs = 15_000) {
-    const expires = Date.now() + timeoutMs;
-    while (Date.now() < expires) {
-      const ready = await dval(`typeof window.agent !== 'undefined' && typeof window.agent.run === 'function'`);
-      if (ready === true) return;
-      await sleep(200);
-    }
-    throw new Error('window.agent never became available on the fixture page');
+  // window.agent runs as a main-world content script at document_start,
+  // so it's already present the moment the fixture tab is
+  // found at all; a single check replaces the old load-timing poll.
+  async function waitForPageApiReady(dval) {
+    const ready = await dval(`typeof window.agent !== 'undefined' && typeof window.agent.run === 'function'`);
+    if (ready !== true) throw new Error('window.agent is not available on the fixture page');
   }
 
   /** Raw agent_turns.list / agent_turns.mark_seen call, sent as Harbor's own extension page would (handlers/agent-turn-handlers.ts only answers an extension-page sender). */

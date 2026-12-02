@@ -1,5 +1,8 @@
 {
-  "languageModel": "undefined",
+  "languageModel": {
+    "availability": "function",
+    "create": "function"
+  },
   "agent": {
     "agents": {
       "broadcast": "function",

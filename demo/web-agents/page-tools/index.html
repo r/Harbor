@@ -59,12 +59,8 @@
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
-    // Harbor injects the API shortly after the page starts, so a page that
-    // checks once while loading can miss it: register now if it's there,
-    // otherwise when Harbor says it's ready.
     function registerPageTools() {
       const mc = document.modelContext;
-      if (!mc) return false;
       // The draft's API: async, an execute callback, unregister by aborting the signal.
       mc.registerTool({
         name: 'reading_position',
@@ -107,14 +103,13 @@
           return words;
         },
       });
-      return true;
     }
 
-    if (!registerPageTools()) {
+    if (!document.modelContext) {
       log.textContent = 'Waiting for Harbor (or another WebMCP implementation). Without one, nothing changes.';
-      window.addEventListener('agent-ready', () => {
-        if (registerPageTools()) log.textContent = 'Tools registered: reading_position, go_to, count_words.';
-      }, { once: true });
+    } else {
+      registerPageTools();
+      log.textContent = 'Tools registered: reading_position, go_to, count_words.';
     }
   </script>
 </body>

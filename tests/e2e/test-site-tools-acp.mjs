@@ -165,7 +165,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => (exact ? t.url === url : t.url.startsWith(url)));
       if (tab) return tab;
@@ -236,9 +237,11 @@ try {
   const readyStatus = await waitForAgentReady();
   console.log(`PASS: selected Claude Code as the agent backend (${readyStatus}).`);
 
-  // --- Wait for Harbor's page API to be ready on the demo tab (its own
-  // page tools register on agent-ready, same wait as test-page-tools-agent.mjs).
-  // The demo registers 3 tools, all with document.modelContext.registerTool
+  // --- Wait for the demo's own page tools to register (document.modelContext
+  // is present from document_start, but the demo's own
+  // registerTool() calls still happen in its own script), same wait as
+  // test-page-tools-agent.mjs. The demo registers 3 tools, all with
+  // document.modelContext.registerTool
   // (reading_position, go_to, count_words — the WebMCP draft's surface,
   // HBR-180).
   // evaluateJSAsync hands back a grip for a returned promise, not its
@@ -266,7 +269,8 @@ try {
   async function grantPermissionIfPrompted(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
       if (popup) {
         const prompt = await target(popup.actor);

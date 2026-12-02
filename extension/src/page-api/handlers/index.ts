@@ -198,10 +198,18 @@ handlers.set('agent.agents.orchestrate.route', handleAgentsRoute);
  */
 export async function routeMessage(ctx: RequestContext): HandlerResponse {
   const handler = handlers.get(ctx.type);
-  
+
   // Enforce the setting at the receiver: a page can send transport messages
   // directly, without going through the injected API's disabled wrapper.
-  const refusal = handler ? featureRefusal(ctx.type, await getFeatureFlags()) : null;
+  //
+  // languageModel.availability() is the one exception: it must
+  // always *resolve*, "unavailable" when Text Generation is off rather
+  // than a refusal, so handleLanguageModelAvailability checks the flag
+  // itself and reports that outcome through its normal return value
+  // instead of going through this generic gate.
+  const refusal = handler && ctx.type !== 'languageModel.availability'
+    ? featureRefusal(ctx.type, await getFeatureFlags())
+    : null;
   if (refusal) {
     return { id: ctx.id, ok: false, error: refusal };
   }

@@ -111,7 +111,7 @@ Keep these apart in every piece of copy. Don't promote something to a higher gro
 - **A site's own MCP server.** A page can point to its MCP server with a `<link rel="mcp-server">` or `rel="mcp"` tag (`agent.mcp.discover()`) or register it (`agent.mcp.register()`). After the person allows it, the server's tools reach the person's agent alongside the page's tools.
 - **Provenance.** Harbor tells the person's agent that a prompt or tool came from a site, and which one. The draft ACP proposal for carrying this is `docs/rfds/provenance.md`.
 - **Per-origin consent.** Harbor shows a consent prompt, keeps per-site grants and an audit log, and gives the person a record of what their agent did for each site.
-- **The Prompt API's `LanguageModel`.** Code written for Chrome's Prompt API runs on Harbor unchanged once the page has loaded, on Harbor's built-in model or the person's own agent. Scripts that run while the page is still parsing don't see it yet. Pages don't list or pick models; the person picks in Harbor. `LanguageModel.create()` asks the person for consent the first time a site uses it. It's text only for now, with no `tools` option. It replaces Harbor's older `window.ai`, a shape of the Prompt API that Chrome has since dropped.
+- **The Prompt API's `LanguageModel`.** Code written for Chrome's Prompt API runs on Harbor unchanged, on Harbor's built-in model or the person's own agent. Pages don't list or pick models; the person picks in Harbor. `LanguageModel.create()` asks the person for consent the first time a site uses it. It's text only for now, with no `tools` option. It replaces Harbor's older `window.ai`, a shape of the Prompt API that Chrome has since dropped.
 
 **Demonstrated in related prototypes, outside Harbor:**
 

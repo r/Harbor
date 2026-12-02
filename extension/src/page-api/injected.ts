@@ -39,9 +39,60 @@ function dwarn(...args: unknown[]): void {
   if (DEBUG) console.warn('[Web Agents API]', ...args);
 }
 
+/**
+ * Schedules `fn` on a later task — not a later microtask, a real task
+ * boundary — without going through `setTimeout`. A real browser clamps
+ * `setTimeout(fn, 0)` once a tab is backgrounded or a window is occluded
+ * (around a second per hop, worse under budget-based throttling once
+ * several hops queue up), so a caller waiting on this page's own promise
+ * can wait far longer than it should whenever the tab isn't the one in
+ * front — exactly the shape of an agent calling a tool on a tab the person
+ * isn't looking at. `MessageChannel`'s `port.postMessage` queues a task the
+ * same way, but isn't a timer, so it isn't subject to that clamp.
+ */
+// Keeps every in-flight `scheduleTask` channel's ports strongly reachable
+// until the message is delivered. Nothing else holds a reference to them
+// once `scheduleTask` returns — unlike a `setTimeout` id, which the event
+// loop's own timer heap keeps alive regardless of any JS-level reference —
+// so a real engine's GC running between `postMessage` and delivery can
+// collect an otherwise-unreferenced port pair and the scheduled task never
+// fires. A plain, test-observed hang, not a theoretical one: this file's
+// own `registerTool()` ends up stuck exactly this way in a real browser.
+const pendingScheduledTasks = new Set<MessageChannel>();
+
+function scheduleTask(fn: () => void): void {
+  const channel = new MessageChannel();
+  pendingScheduledTasks.add(channel);
+  channel.port2.onmessage = () => {
+    pendingScheduledTasks.delete(channel);
+    fn();
+  };
+  channel.port1.postMessage(null);
+}
+
 // =============================================================================
 // Feature Flags
 // =============================================================================
+//
+// No surface's *shape* depends on these: every member
+// below always exists, calls through, and the background refuses the call
+// when its flag is off (policy/feature-flag-set.ts's featureRefusal). This
+// section only has to track the *current* flags for the two things that
+// read them locally and never cross to the background at all: reporting
+// in window.agent.capabilities() and the `agent-ready` event. (Even
+// agent.agents.onMessage/onInvoke, which also never cross to the
+// background, don't gate on these — see createMultiAgentApi's own
+// comment: the background already refused this page's register() call
+// when the flag was off, so it never routes a message or invocation to an
+// agent id this page didn't successfully register.)
+//
+// This script runs at document_start, before the isolated-world content
+// script (page-api/content-script.ts) necessarily has the real flags from
+// chrome.storage, let alone has posted them here — so `liveFlags` starts
+// at these defaults (mirroring policy/feature-flag-set.ts's DEFAULT_FLAGS,
+// which this standalone script can't import) and is updated in place
+// whenever a flags message arrives, including the content script's own
+// first delivery.
 
 interface FeatureFlags {
   textGeneration: boolean;
@@ -52,52 +103,153 @@ interface FeatureFlags {
   multiAgent: boolean;
 }
 
-// Read feature flags from injected JSON element
-function getFeatureFlags(): FeatureFlags {
-  const defaults: FeatureFlags = {
-    textGeneration: true,
-    toolCalling: true,
-    toolAccess: true,
-    browserInteraction: false,
-    browserControl: false,
-    multiAgent: false,
-  };
+const liveFlags: FeatureFlags = {
+  textGeneration: true,
+  toolCalling: true,
+  toolAccess: true,
+  browserInteraction: false,
+  browserControl: false,
+  multiAgent: false,
+};
 
+function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
+  return !!value && typeof value === 'object';
+}
+
+/** Whether a native LanguageModel was found at registration time (bottom of this file) — set once, read here. */
+let languageModelAlreadyDetected = false;
+
+/** All six flags equal — what `dispatchAgentReadyIfChanged` compares against the last firing to skip a no-op repeat. */
+function flagsEqual(a: FeatureFlags, b: FeatureFlags): boolean {
+  return a.textGeneration === b.textGeneration
+    && a.toolCalling === b.toolCalling
+    && a.toolAccess === b.toolAccess
+    && a.browserInteraction === b.browserInteraction
+    && a.browserControl === b.browserControl
+    && a.multiAgent === b.multiAgent;
+}
+
+/** The flags the last fired `agent-ready` carried, or null before the first one. */
+let lastFiredFlags: FeatureFlags | null = null;
+
+/**
+ * Fires `agent-ready`, reporting the live flags. The first firing waits
+ * for the person's real settings and for parsing to finish (see
+ * `maybeFireFirstAgentReady` below); every later one is a flag change
+ * (`dispatchAgentReadyIfChanged`, below, is what actually decides that).
+ */
+function dispatchAgentReady(): void {
+  lastFiredFlags = { ...liveFlags };
+  window.dispatchEvent(
+    new CustomEvent('agent-ready', {
+      detail: {
+        version: '1.0.0',
+        languageModelDetected: languageModelAlreadyDetected,
+        features: {
+          textGeneration: liveFlags.textGeneration,
+          toolCalling: liveFlags.toolCalling,
+          toolAccess: liveFlags.toolAccess,
+          browserInteraction: liveFlags.browserInteraction,
+          browserControl: liveFlags.browserControl,
+          multiAgent: liveFlags.multiAgent,
+        },
+      },
+    }),
+  );
+}
+
+/**
+ * Fires `agent-ready` only if the live flags actually differ from what
+ * the last firing carried. Two flags deliveries can carry the same
+ * values — the content script sends them once at startup and again in
+ * reply to this script's own `pageScriptReady` announcement, and a
+ * bfcache restore resends them too — and none of those is a change worth
+ * telling the page about twice.
+ */
+function dispatchAgentReadyIfChanged(): void {
+  if (lastFiredFlags && flagsEqual(liveFlags, lastFiredFlags)) return;
+  dispatchAgentReady();
+}
+
+// The first `agent-ready` has to both carry the person's real settings
+// (not these module-load defaults) and actually reach a listener the page
+// adds in its own first script, deferred script, or module script. A
+// page's first <head> script runs before the parser reaches anything
+// later, so firing at registration — before that script has even had a
+// chance to call addEventListener — would be missed entirely.
+//
+// Waiting merely for `document.readyState !== 'loading'` isn't enough
+// either: readyState becomes "interactive" — and stays that way — at the
+// same point deferred and `type="module"` scripts are about to run,
+// strictly *before* they actually run and strictly before DOMContentLoaded
+// fires. A flags delivery landing in that window would read readyState as
+// already past "loading" and fire early, missing a deferred or module
+// script's own listener (confirmed directly: an 800ms-deferred script's
+// listener got zero events under the readyState check). Waiting for the
+// DOMContentLoaded *event* to actually have fired — not just inferring it
+// from the readyState value — is what's guaranteed to run after every
+// deferred and module script.
+//
+// This script doesn't always start while the document is "loading",
+// though: Firefox injects a main-world content script into tabs that are
+// already open when the extension installs or is enabled, which can
+// start this script at "interactive" (DOMContentLoaded may or may not
+// have actually fired yet — deferred/module scripts can still be
+// pending) or "complete" (DOMContentLoaded has definitely already
+// fired, and this script missed it outright). So:
+//   - "loading": wait for DOMContentLoaded, as above.
+//   - "complete": DOMContentLoaded has already fired; treat it as done.
+//   - "interactive": check whether DOMContentLoaded has *really* already
+//     fired, via the navigation timing entry's own record of it
+//     (`domContentLoadedEventStart`, 0 until that event's listeners have
+//     run) rather than guessing from readyState alone. If it hasn't,
+//     keep waiting for the event, the same as from "loading".
+//
+// A `window` `load` listener is a second, belt-and-braces path to the
+// same place: `load` always fires strictly after DOMContentLoaded, so if
+// something keeps the DOMContentLoaded listener itself from ever running
+// (a timing quirk this script didn't anticipate), this still catches up
+// instead of leaving `agent-ready` stuck forever.
+//
+// Every later firing (a flag change) needs neither condition, since both
+// already held once for the first one.
+let flagsKnown = false;
+let firstAgentReadyFired = false;
+
+function domContentLoadedAlreadyFired(): boolean {
+  if (document.readyState === 'loading') return false;
+  if (document.readyState === 'complete') return true;
+  // "interactive": may or may not have fired yet. Ask the navigation
+  // timing entry, which records exactly when (0 until it has).
   try {
-    const flagsElement = document.getElementById('harbor-page-api-flags');
-    if (flagsElement?.textContent) {
-      const parsed = JSON.parse(flagsElement.textContent) as Partial<FeatureFlags>;
-      return { ...defaults, ...parsed };
-    }
+    const nav = performance.getEntriesByType('navigation')[0] as { domContentLoadedEventStart?: number } | undefined;
+    return !!nav && typeof nav.domContentLoadedEventStart === 'number' && nav.domContentLoadedEventStart > 0;
   } catch {
-    // Ignore parse errors, use defaults
+    return false; // Can't tell — the safe default is to keep waiting.
   }
-
-  return defaults;
 }
 
-const FEATURE_FLAGS = getFeatureFlags();
+let domContentLoadedFired = domContentLoadedAlreadyFired();
 
-/**
- * Create a function that throws ERR_FEATURE_DISABLED for disabled features.
- */
-function featureDisabled(featureName: string): () => never {
-  return () => {
-    const err = new Error(`Feature "${featureName}" is not enabled. Enable it in Web Agents API settings.`);
-    (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-    throw err;
-  };
+function documentDoneParsing(): boolean {
+  return domContentLoadedFired;
 }
 
-/**
- * Create an async function that rejects with ERR_FEATURE_DISABLED for disabled features.
- */
-function featureDisabledAsync(featureName: string): () => Promise<never> {
-  return async () => {
-    const err = new Error(`Feature "${featureName}" is not enabled. Enable it in Web Agents API settings.`);
-    (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-    throw err;
-  };
+function maybeFireFirstAgentReady(): void {
+  if (firstAgentReadyFired || !flagsKnown || !documentDoneParsing()) return;
+  firstAgentReadyFired = true;
+  dispatchAgentReady();
+}
+
+function markDomContentLoadedFired(): void {
+  if (domContentLoadedFired) return;
+  domContentLoadedFired = true;
+  maybeFireFirstAgentReady();
+}
+
+if (!domContentLoadedFired) {
+  document.addEventListener('DOMContentLoaded', markDomContentLoadedFired, { once: true });
+  window.addEventListener('load', markDomContentLoadedFired, { once: true });
 }
 
 // =============================================================================
@@ -444,6 +596,65 @@ const pendingRequests = new Map<
 
 const streamListeners = new Map<string, (event: StreamToken, done: boolean) => void>();
 
+// Whether the isolated-world content script (page-api/content-script.ts)
+// has attached its own message listener yet. The two content scripts run
+// in different worlds at the same run_at ("document_start"), so their
+// relative order isn't guaranteed. A request posted here before the
+// content script is listening would otherwise be silently lost —
+// window.postMessage doesn't replay a message nothing was listening for —
+// so outbound traffic is queued until the content script's own readiness
+// ping arrives, then sent in order.
+let contentScriptReady = false;
+const outboundQueue: Array<Record<string, unknown>> = [];
+
+/** Post one message to the content script, queuing it if that script isn't listening yet (see above). */
+function postToContentScript(message: Record<string, unknown>): void {
+  if (contentScriptReady) {
+    window.postMessage({ channel: CHANNEL, ...message }, '*');
+  } else {
+    outboundQueue.push(message);
+  }
+}
+
+// The content script's readiness ping, and its current feature flags —
+// sent once it has them and again whenever they change
+// (content-script.ts's sendCurrentFlags). Never from the page itself,
+// which has no reason to send either and gains nothing by forging them:
+// the background re-checks the real flags for every call that needs one
+// (policy/feature-flag-set.ts's featureRefusal), so a flags message is
+// only ever this script's own best current knowledge, never a grant.
+window.addEventListener('message', (event: MessageEvent) => {
+  if (event.source !== window) return;
+  const data = event.data as { channel?: string; contentScriptReady?: boolean; flags?: unknown };
+  if (data?.channel !== CHANNEL) return;
+
+  if (data.contentScriptReady === true) {
+    if (contentScriptReady) return;
+    contentScriptReady = true;
+    for (const message of outboundQueue) {
+      window.postMessage({ channel: CHANNEL, ...message }, '*');
+    }
+    outboundQueue.length = 0;
+    return;
+  }
+
+  if (isFeatureFlags(data.flags)) {
+    Object.assign(liveFlags, data.flags);
+    flagsKnown = true;
+    // The first agent-ready waits for parsing to finish too (see
+    // maybeFireFirstAgentReady); every later delivery only fires if it
+    // actually changed something (dispatchAgentReadyIfChanged) — two
+    // deliveries with the same values (the content script's own startup
+    // send plus its reply to this script's pageScriptReady, or a bfcache
+    // restore resending the same flags) must not double-fire.
+    if (firstAgentReadyFired) {
+      dispatchAgentReadyIfChanged();
+    } else {
+      maybeFireFirstAgentReady();
+    }
+  }
+});
+
 // Initialize transport
 window.addEventListener('message', (event: MessageEvent) => {
   if (event.source !== window) return;
@@ -513,6 +724,18 @@ window.addEventListener('message', (event: MessageEvent) => {
   }
 });
 
+// Tell the content script this script is listening, right away — not
+// contingent on anything later in this module. The two content scripts
+// run in different worlds at the same run_at, so their relative order
+// isn't guaranteed: if the content script's own readiness ping went out
+// before this listener existed, it's gone (window.postMessage doesn't
+// replay), so this is the other half of a two-way handshake — the content
+// script answers a `pageScriptReady` with its own ping and the current
+// flags again, in case its first one went unheard. A page forging this
+// message only gets Harbor's real ping and flags sent back to it again,
+// nothing it couldn't already ask for.
+window.postMessage({ channel: CHANNEL, pageScriptReady: true }, '*');
+
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
 /**
@@ -581,7 +804,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
       if (!pendingRequests.has(id)) return;
       pendingRequests.delete(id);
       clearTimeout(timer);
-      window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+      postToContentScript({ abort: { id } });
       reject(externalSignal?.reason);
     };
     if (externalSignal) {
@@ -603,7 +826,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
       },
     });
 
-    window.postMessage({ channel: CHANNEL, request: { id, type, payload } }, '*');
+    postToContentScript({ request: { id, type, payload } });
 
     timer = setTimeout(() => {
       if (pendingRequests.has(id)) {
@@ -612,7 +835,7 @@ function sendRequest<T>(type: string, payload?: unknown, externalSignal?: AbortS
         // a hung createTextSession keeps the agent process running
         // unobserved, and a hung session.prompt would block every later
         // prompt still queued behind it on the same session.
-        window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+        postToContentScript({ abort: { id } });
         const err = new Error('Request timeout');
         (err as Error & { code?: string }).code = 'ERR_TIMEOUT';
         reject(err);
@@ -679,7 +902,7 @@ function createStreamIterable<T extends StreamToken>(
       });
 
       // Send the request
-      window.postMessage({ channel: CHANNEL, request: { id, type, payload } }, '*');
+      postToContentScript({ request: { id, type, payload } });
 
       return {
         async next(): Promise<IteratorResult<T>> {
@@ -711,7 +934,7 @@ function createStreamIterable<T extends StreamToken>(
             rejectNext = null;
           }
           // Send abort signal
-          window.postMessage({ channel: CHANNEL, abort: { id } }, '*');
+          postToContentScript({ abort: { id } });
           return { done: true, value: undefined };
         },
       };
@@ -1374,175 +1597,148 @@ interface BrowserElement {
   rect?: { x: number; y: number; width: number; height: number };
 }
 
-// Create browser API object
+// Create browser API object. Every member always exists and calls
+// through regardless of browserInteraction/browserControl — the
+// background refuses the call when its flag is off
+// (policy/feature-flag-set.ts's featureRefusal).
 function createBrowserApi() {
   return Object.freeze({
     activeTab: Object.freeze({
       /**
        * Get the active tab's URL, title and main text.
        */
-      readability: FEATURE_FLAGS.browserInteraction || FEATURE_FLAGS.browserControl
-        ? async function(): Promise<ReadabilityContent> {
-            return sendRequest<ReadabilityContent>('agent.browser.activeTab.readability');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async readability(): Promise<ReadabilityContent> {
+        return sendRequest<ReadabilityContent>('agent.browser.activeTab.readability');
+      },
 
       /**
        * Get visible interactive elements on the page.
        */
-      getElements: FEATURE_FLAGS.browserInteraction
-        ? async function(): Promise<BrowserElement[]> {
-            return sendRequest<BrowserElement[]>('agent.browser.activeTab.getElements');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async getElements(): Promise<BrowserElement[]> {
+        return sendRequest<BrowserElement[]>('agent.browser.activeTab.getElements');
+      },
 
       /**
        * Click an element by ref.
        */
-      click: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.click', { ref });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async click(ref: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.click', { ref });
+      },
 
       /**
        * Fill a form field.
        */
-      fill: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string, value: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.fill', { ref, value });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async fill(ref: string, value: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.fill', { ref, value });
+      },
 
       /**
        * Scroll the page.
        */
-      scroll: FEATURE_FLAGS.browserInteraction
-        ? async function(direction: 'up' | 'down' | 'left' | 'right', amount?: number): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.scroll', { direction, amount });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async scroll(direction: 'up' | 'down' | 'left' | 'right', amount?: number): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.scroll', { direction, amount });
+      },
 
       /**
        * Select an option from a dropdown.
        */
-      select: FEATURE_FLAGS.browserInteraction
-        ? async function(ref: string, value: string): Promise<{ success: boolean }> {
-            return sendRequest('agent.browser.activeTab.select', { ref, value });
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async select(ref: string, value: string): Promise<{ success: boolean }> {
+        return sendRequest('agent.browser.activeTab.select', { ref, value });
+      },
 
       /**
        * Take a screenshot.
        */
-      screenshot: FEATURE_FLAGS.browserInteraction
-        ? async function(): Promise<{ dataUrl: string }> {
-            return sendRequest('agent.browser.activeTab.screenshot');
-          }
-        : featureDisabledAsync('browserInteraction'),
+      async screenshot(): Promise<{ dataUrl: string }> {
+        return sendRequest('agent.browser.activeTab.screenshot');
+      },
     }),
 
     /**
      * Navigate to a URL.
      */
-    navigate: FEATURE_FLAGS.browserControl
-      ? async function(url: string): Promise<{ success: boolean }> {
-          return sendRequest('agent.browser.navigate', { url });
-        }
-      : featureDisabledAsync('browserControl'),
+    async navigate(url: string): Promise<{ success: boolean }> {
+      return sendRequest('agent.browser.navigate', { url });
+    },
 
     /**
      * Fetch a URL (CORS-bypassing).
      */
-    fetch: FEATURE_FLAGS.browserControl
-      ? async function(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }> {
-          return sendRequest('agent.browser.fetch', { url, options });
-        }
-      : featureDisabledAsync('browserControl'),
+    async fetch(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }> {
+      return sendRequest('agent.browser.fetch', { url, options });
+    },
 
     /**
      * Tab management (browserControl required).
      */
-    tabs: FEATURE_FLAGS.browserControl
-      ? Object.freeze({
-          async list(): Promise<Array<{
-            id: number;
-            url: string;
-            title: string;
-            active: boolean;
-            index: number;
-            windowId: number;
-            favIconUrl?: string;
-            status?: 'loading' | 'complete';
-            canControl: boolean;
-          }>> {
-            return sendRequest('agent.browser.tabs.list');
-          },
-          async create(options: {
-            url: string;
-            active?: boolean;
-            index?: number;
-            windowId?: number;
-          }): Promise<{
-            id: number;
-            url: string;
-            title: string;
-            active: boolean;
-            index: number;
-            windowId: number;
-            canControl: boolean;
-          }> {
-            return sendRequest('agent.browser.tabs.create', options);
-          },
-          async close(tabId: number): Promise<boolean> {
-            return sendRequest('agent.browser.tabs.close', { tabId });
-          },
-        })
-      : {
-          list: featureDisabledAsync('browserControl'),
-          create: featureDisabledAsync('browserControl'),
-          close: featureDisabledAsync('browserControl'),
-        },
+    tabs: Object.freeze({
+      async list(): Promise<Array<{
+        id: number;
+        url: string;
+        title: string;
+        active: boolean;
+        index: number;
+        windowId: number;
+        favIconUrl?: string;
+        status?: 'loading' | 'complete';
+        canControl: boolean;
+      }>> {
+        return sendRequest('agent.browser.tabs.list');
+      },
+      async create(options: {
+        url: string;
+        active?: boolean;
+        index?: number;
+        windowId?: number;
+      }): Promise<{
+        id: number;
+        url: string;
+        title: string;
+        active: boolean;
+        index: number;
+        windowId: number;
+        canControl: boolean;
+      }> {
+        return sendRequest('agent.browser.tabs.create', options);
+      },
+      async close(tabId: number): Promise<boolean> {
+        return sendRequest('agent.browser.tabs.close', { tabId });
+      },
+    }),
 
     /**
      * Spawned tab operations - for tabs this origin created.
      */
-    tab: FEATURE_FLAGS.browserControl
-      ? Object.freeze({
-          /**
-           * Extract readable content from a tab this origin created.
-           */
-          async readability(tabId: number): Promise<ReadabilityContent> {
-            return sendRequest('agent.browser.tab.readability', { tabId });
-          },
+    tab: Object.freeze({
+      /**
+       * Extract readable content from a tab this origin created.
+       */
+      async readability(tabId: number): Promise<ReadabilityContent> {
+        return sendRequest('agent.browser.tab.readability', { tabId });
+      },
 
-          /**
-           * Get HTML content from a tab this origin created.
-           * @param tabId - The tab ID
-           * @param selector - Optional CSS selector to scope the HTML extraction
-           */
-          async getHtml(tabId: number, selector?: string): Promise<{
-            html: string;
-            url: string;
-            title: string;
-          }> {
-            return sendRequest('agent.browser.tab.getHtml', { tabId, selector });
-          },
+      /**
+       * Get HTML content from a tab this origin created.
+       * @param tabId - The tab ID
+       * @param selector - Optional CSS selector to scope the HTML extraction
+       */
+      async getHtml(tabId: number, selector?: string): Promise<{
+        html: string;
+        url: string;
+        title: string;
+      }> {
+        return sendRequest('agent.browser.tab.getHtml', { tabId, selector });
+      },
 
-          /**
-           * Wait for a tab to finish loading.
-           * @param tabId - The tab ID
-           * @param options - Optional timeout in milliseconds (default 30000)
-           */
-          async waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void> {
-            return sendRequest('agent.browser.tab.waitForLoad', { tabId, ...options });
-          },
-        })
-      : {
-          readability: featureDisabledAsync('browserControl'),
-          getHtml: featureDisabledAsync('browserControl'),
-          waitForLoad: featureDisabledAsync('browserControl'),
-        },
+      /**
+       * Wait for a tab to finish loading.
+       * @param tabId - The tab ID
+       * @param options - Optional timeout in milliseconds (default 30000)
+       */
+      async waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void> {
+        return sendRequest('agent.browser.tab.waitForLoad', { tabId, ...options });
+      },
+    }),
   });
 }
 
@@ -1790,8 +1986,18 @@ function createMultiAgentApi() {
     async subscribe(eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void): Promise<void> {
       if (!agentEventSubscriptions.has(eventType)) {
         agentEventSubscriptions.set(eventType, []);
-        // Tell background we're subscribing to this event type
-        await sendRequest('agent.agents.subscribe', { eventType });
+        // Tell background we're subscribing to this event type. A
+        // refusal — the flag off, the permission denied, a timeout, or
+        // anything else sendRequest rejects with — must roll this back:
+        // left in place, a *later* subscribe(eventType) would see
+        // `has(eventType)` already true and skip sending the request at
+        // all, resolving locally without ever reaching the background.
+        try {
+          await sendRequest('agent.agents.subscribe', { eventType });
+        } catch (e) {
+          agentEventSubscriptions.delete(eventType);
+          throw e;
+        }
       }
       agentEventSubscriptions.get(eventType)!.push(handler);
     },
@@ -2156,7 +2362,7 @@ const agentApi = Object.freeze({
     };
     scopes: PermissionScope[];
   } {
-    const f = FEATURE_FLAGS;
+    const f = liveFlags;
     return {
       apiVersion: API_VERSION,
       features: {
@@ -2232,15 +2438,15 @@ const agentApi = Object.freeze({
      *   transport: 'streamable-http',
      * });
      */
-    register: FEATURE_FLAGS.toolAccess
-      ? async (options: McpRegisterOptions): Promise<McpRegisterResult> => {
-        const result = await sendRequest<McpRegisterResult>('agent.mcp.register', options);
-        // Kept to register it again if the page comes back from the
-        // back/forward cache.
-        if (result?.success && typeof result.serverId === 'string') pageMcpServers.set(result.serverId, options);
-        return result;
-      }
-      : featureDisabledAsync('toolAccess'),
+    // Always present and calling through, regardless of toolAccess — the
+    // background refuses agent.mcp.register itself when it's off.
+    async register(options: McpRegisterOptions): Promise<McpRegisterResult> {
+      const result = await sendRequest<McpRegisterResult>('agent.mcp.register', options);
+      // Kept to register it again if the page comes back from the
+      // back/forward cache.
+      if (result?.success && typeof result.serverId === 'string') pageMcpServers.set(result.serverId, options);
+      return result;
+    },
 
     /**
      * Unregister a previously registered MCP server.
@@ -2312,90 +2518,90 @@ const agentApi = Object.freeze({
    *   }
    * }
    */
-  run: FEATURE_FLAGS.toolCalling
-    ? function(options: {
-        task: string;
-        maxToolCalls?: number;
-        systemPrompt?: string;
-      }): AsyncIterable<
-        | { type: 'thinking'; content: string }
-        | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
-        | { type: 'tool_result'; tool: string; result: unknown }
-        | { type: 'final'; output: string }
-        | { type: 'error'; error: { code: string; message: string } }
-      > {
-        type AgentEvent =
-          | { type: 'thinking'; content: string }
-          | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
-          | { type: 'tool_result'; tool: string; result: unknown }
-          | { type: 'final'; output: string }
-          | { type: 'error'; error: { code: string; message: string } };
+  // Always present and calling through, regardless of toolCalling — the
+  // background refuses agent.run itself when it's off.
+  run(options: {
+    task: string;
+    maxToolCalls?: number;
+    systemPrompt?: string;
+  }): AsyncIterable<
+    | { type: 'thinking'; content: string }
+    | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+    | { type: 'tool_result'; tool: string; result: unknown }
+    | { type: 'final'; output: string }
+    | { type: 'error'; error: { code: string; message: string } }
+  > {
+    type AgentEvent =
+      | { type: 'thinking'; content: string }
+      | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+      | { type: 'tool_result'; tool: string; result: unknown }
+      | { type: 'final'; output: string }
+      | { type: 'error'; error: { code: string; message: string } };
 
-        // The background needs the page's current tools before the run starts.
-        flushPageToolSync();
-        const tokenStream = createStreamIterable<StreamToken>('agent.run', options);
+    // The background needs the page's current tools before the run starts.
+    flushPageToolSync();
+    const tokenStream = createStreamIterable<StreamToken>('agent.run', options);
+
+    return {
+      [Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
+        const tokenIterator = tokenStream[Symbol.asyncIterator]();
+        // After an error event the run is over: later reads report done.
+        let ended = false;
 
         return {
-          [Symbol.asyncIterator](): AsyncIterator<AgentEvent> {
-            const tokenIterator = tokenStream[Symbol.asyncIterator]();
-            // After an error event the run is over: later reads report done.
-            let ended = false;
-
-            return {
-              async next(): Promise<IteratorResult<AgentEvent>> {
-                while (true) {
-                  if (ended) {
-                    return { done: true, value: undefined };
-                  }
-
-                  // Every failure reaches the page the same way: as an `error`
-                  // event carrying Harbor's code and message, then the end of
-                  // the run. That includes refusals (a missing permission, a
-                  // disabled feature) and failures partway through.
-                  let result: IteratorResult<StreamToken>;
-                  try {
-                    result = await tokenIterator.next();
-                  } catch (e) {
-                    ended = true;
-                    const err = e as Error & { code?: string };
-                    return {
-                      done: false,
-                      value: { type: 'error', error: { code: err.code || 'ERR_INTERNAL', message: err.message || 'Agent run failed' } },
-                    };
-                  }
-
-                  if (result.done) {
-                    return { done: true, value: undefined };
-                  }
-
-                  const token = result.value;
-                  
-                  if (token.type === 'done') {
-                    return { done: true, value: undefined };
-                  }
-
-                  if (token.type === 'token' && token.token) {
-                    try {
-                      // Parse the JSON event from the token
-                      const event = JSON.parse(token.token) as AgentEvent;
-                      return { done: false, value: event };
-                    } catch {
-                      // If it's not JSON, skip this token
-                      continue;
-                    }
-                  }
-                }
-              },
-
-              async return(): Promise<IteratorResult<AgentEvent>> {
-                await tokenIterator.return?.();
+          async next(): Promise<IteratorResult<AgentEvent>> {
+            while (true) {
+              if (ended) {
                 return { done: true, value: undefined };
-              },
-            };
+              }
+
+              // Every failure reaches the page the same way: as an `error`
+              // event carrying Harbor's code and message, then the end of
+              // the run. That includes refusals (a missing permission, a
+              // disabled feature) and failures partway through.
+              let result: IteratorResult<StreamToken>;
+              try {
+                result = await tokenIterator.next();
+              } catch (e) {
+                ended = true;
+                const err = e as Error & { code?: string };
+                return {
+                  done: false,
+                  value: { type: 'error', error: { code: err.code || 'ERR_INTERNAL', message: err.message || 'Agent run failed' } },
+                };
+              }
+
+              if (result.done) {
+                return { done: true, value: undefined };
+              }
+
+              const token = result.value;
+
+              if (token.type === 'done') {
+                return { done: true, value: undefined };
+              }
+
+              if (token.type === 'token' && token.token) {
+                try {
+                  // Parse the JSON event from the token
+                  const event = JSON.parse(token.token) as AgentEvent;
+                  return { done: false, value: event };
+                } catch {
+                  // If it's not JSON, skip this token
+                  continue;
+                }
+              }
+            }
+          },
+
+          async return(): Promise<IteratorResult<AgentEvent>> {
+            await tokenIterator.return?.();
+            return { done: true, value: undefined };
           },
         };
-      }
-    : featureDisabled('toolCalling'),
+      },
+    };
+  },
 
   // Session management API (explicit sessions)
   sessions: Object.freeze({
@@ -2520,92 +2726,15 @@ const agentApi = Object.freeze({
     return createAgentSessionObject(result.sessionId, result.capabilities);
   },
 
-  // Multi-agent API (Extension 3) — re-reads feature flags at call time so toggling in the sidebar takes effect without refresh.
-  agents: (() => {
-    const real = createMultiAgentApi();
-    const check = () => {
-      if (!getFeatureFlags().multiAgent) {
-        const err = new Error('Feature "multiAgent" is not enabled. Enable it in Web Agents API settings.');
-        (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-        throw err;
-      }
-    };
-    const checkAsync = async () => {
-      if (!getFeatureFlags().multiAgent) {
-        const err = new Error('Feature "multiAgent" is not enabled. Enable it in Web Agents API settings.');
-        (err as Error & { code?: string }).code = 'ERR_FEATURE_DISABLED';
-        throw err;
-      }
-    };
-    return Object.freeze({
-      register: async (options: AgentRegisterOptions) => {
-        await checkAsync();
-        return real.register(options);
-      },
-      unregister: async (agentId?: string) => {
-        await checkAsync();
-        return real.unregister(agentId);
-      },
-      getInfo: async (agentId: string) => {
-        await checkAsync();
-        return real.getInfo(agentId);
-      },
-      discover: async (query?: AgentDiscoveryQuery) => {
-        await checkAsync();
-        return real.discover(query);
-      },
-      list: async () => {
-        await checkAsync();
-        return real.list();
-      },
-      invoke: async (agentId: string, request: AgentInvocationRequest) => {
-        await checkAsync();
-        return real.invoke(agentId, request);
-      },
-      send: async (agentId: string, payload: unknown) => {
-        await checkAsync();
-        return real.send(agentId, payload);
-      },
-      onMessage: (handler: (message: AgentMessage) => void) => {
-        check();
-        return real.onMessage(handler);
-      },
-      onInvoke: (handler: (request: IncomingInvocation) => Promise<unknown>) => {
-        check();
-        return real.onInvoke(handler);
-      },
-      subscribe: async (eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void) => {
-        await checkAsync();
-        return real.subscribe(eventType, handler);
-      },
-      unsubscribe: async (eventType: string, handler?: (event: { type: string; data: unknown; source: string }) => void) => {
-        await checkAsync();
-        return real.unsubscribe(eventType, handler);
-      },
-      broadcast: async (eventType: string, data: unknown) => {
-        await checkAsync();
-        return real.broadcast(eventType, data);
-      },
-      orchestrate: Object.freeze({
-        pipeline: async (config: { steps: PipelineStep[] }, initialInput: unknown) => {
-          await checkAsync();
-          return real.orchestrate.pipeline(config, initialInput);
-        },
-        parallel: async (config: { tasks: ParallelTask[]; combineStrategy?: 'array' | 'merge' | 'first' }) => {
-          await checkAsync();
-          return real.orchestrate.parallel(config);
-        },
-        route: async (
-          config: { routes: Array<{ condition: string; agentId: string }>; defaultAgentId?: string },
-          input: unknown,
-          task: string
-        ) => {
-          await checkAsync();
-          return real.orchestrate.route(config, input, task);
-        },
-      }),
-    });
-  })(),
+  // Multi-agent API (Extension 3). Always present and calling through,
+  // regardless of multiAgent — the background refuses the agent.agents.*
+  // message itself when it's off (policy/feature-flag-set.ts's
+  // featureRefusal). onMessage/onInvoke register a local handler only
+  // (there's no message for the background to gate), but that's fine:
+  // the background already refused this page's own register() call when
+  // the flag was off, so it's never routed an invocation or message to
+  // an agent id this page never successfully registered.
+  agents: createMultiAgentApi(),
 });
 
 // =============================================================================
@@ -2948,7 +3077,7 @@ class ModelContext extends EventTarget {
       let settled = false;
       const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
       if (signal) signal.addEventListener('abort', () => finish(() => reject(signal.reason)), { once: true });
-      setTimeout(() => finish(() => resolve(undefined)), 0);
+      scheduleTask(() => finish(() => resolve(undefined)));
     });
   }
 
@@ -3075,14 +3204,19 @@ class ModelContext extends EventTarget {
         // code — including attaching that `.catch()` — has already run
         // first, so the promise is still pending when this task starts,
         // and `reject()` here queues the caller's reaction before the
-        // following `queueMicrotask` queues this step's own.
-        setTimeout(() => {
+        // following `queueMicrotask` queues this step's own. `scheduleTask`,
+        // not `setTimeout`: a real browser's own abort can arrive while the
+        // tab isn't the one in front — an agent's own tool call is the
+        // common case, not an edge case — and a throttled `setTimeout(…,0)`
+        // would hold this rejection, the callback signal's own abort, and
+        // `toolcancel` back for as long as that clamp runs.
+        scheduleTask(() => {
           finish(() => reject(callerSignal!.reason));
           queueMicrotask(() => {
             controller.abort(new DOMException('The operation was aborted.', 'AbortError'));
             modelContext.dispatchEvent(new ToolCancelEvent('toolcancel', { toolName: record.name }));
           });
-        }, 0);
+        });
       };
       callerSignal?.addEventListener('abort', onAbort, { once: true });
 
@@ -3239,15 +3373,16 @@ function defineInterfaceGlobal(name: string, value: unknown): void {
 
 try {
   // A native LanguageModel (a browser's own Prompt API implementation)
-  // already present means Harbor leaves it alone.
+  // already present means Harbor leaves it alone. Otherwise LanguageModel
+  // is always registered — a turned-off Text Generation flag no
+  // longer hides it; availability()/create() report it unavailable
+  // instead (handlers/language-model-handlers.ts).
   const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;
   const languageModelDetected = existingLanguageModel !== undefined && existingLanguageModel !== null;
+  languageModelAlreadyDetected = languageModelDetected;
 
-  // Register LanguageModel only when textGeneration is on and none exists already.
-  if (FEATURE_FLAGS.textGeneration && !languageModelDetected) {
+  if (!languageModelDetected) {
     safeDefineProperty('LanguageModel', LanguageModelImpl);
-  } else if (!FEATURE_FLAGS.textGeneration) {
-    console.debug('[Web Agents API] Text generation disabled, LanguageModel not registered.');
   } else {
     console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
   }
@@ -3306,25 +3441,13 @@ try {
   defineInterfaceGlobal('ToolActivatedEvent', ToolActivatedEvent);
   defineInterfaceGlobal('ToolCancelEvent', ToolCancelEvent);
 
-  // Dispatch ready event with feature flags info
-  window.dispatchEvent(
-    new CustomEvent('agent-ready', {
-      detail: {
-        version: '1.0.0',
-        languageModelDetected,
-        features: {
-          textGeneration: FEATURE_FLAGS.textGeneration,
-          toolCalling: FEATURE_FLAGS.toolCalling,
-          toolAccess: FEATURE_FLAGS.toolAccess,
-          browserInteraction: FEATURE_FLAGS.browserInteraction,
-          browserControl: FEATURE_FLAGS.browserControl,
-          multiAgent: FEATURE_FLAGS.multiAgent,
-        },
-      },
-    }),
-  );
-  
-  console.debug('[Web Agents API] Registered with features:', FEATURE_FLAGS);
+  // No agent-ready dispatch here: at this point the real flags haven't
+  // arrived yet (this registration block is synchronous, at
+  // document_start), so firing now would carry only the module-load
+  // defaults above, not the person's real settings. maybeFireFirstAgentReady
+  // fires it once both that and parsing are done.
+
+  console.debug('[Web Agents API] Registered with features:', liveFlags);
 } catch (error) {
   console.warn('[Web Agents API] Failed to register API', error);
 }

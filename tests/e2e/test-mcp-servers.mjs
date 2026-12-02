@@ -359,8 +359,10 @@ function createTestServer() {
       }).catch(() => {});
     }
     
-    // Test 1: Check for Harbor's page API (window.agent/LanguageModel),
-    // which Harbor injects itself now — there is no separate discovery object.
+    // Test 1: Check for Harbor's page API (window.agent/LanguageModel).
+    // Both run as main-world content scripts at document_start,
+    // so they're already defined by the time this script — the page's
+    // own — runs at all; no load-timing poll is needed any more.
     async function checkHarbor() {
       log('harbor', 'Checking for Harbor\'s page API...');
 
@@ -370,23 +372,9 @@ function createTestServer() {
         return true;
       }
 
-      // Poll briefly in case the content script hasn't injected yet.
-      return new Promise((resolve) => {
-        const poll = setInterval(() => {
-          if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
-            clearInterval(poll);
-            log('harbor', 'Found via polling');
-            setTestStatus('harbor', 'pass');
-            resolve(true);
-          }
-        }, 200);
-        setTimeout(() => {
-          clearInterval(poll);
-          log('harbor', 'Timeout waiting for Harbor');
-          setTestStatus('harbor', 'fail');
-          resolve(false);
-        }, 5000);
-      });
+      log('harbor', 'window.agent/LanguageModel not found');
+      setTestStatus('harbor', 'fail');
+      return false;
     }
 
     // Test 2: Check native bridge connection. LanguageModel.availability()

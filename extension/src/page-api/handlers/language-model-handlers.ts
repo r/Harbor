@@ -28,6 +28,7 @@ import { errorResponse, successResponse } from './types';
 import { hasPermission, ensureConsent } from './permission-handlers';
 import { policyRefusalCode } from '../policy-refusal';
 import { readAgentBackendSetting } from '../agent-backend-setting';
+import { getFeatureFlags } from '../policy/feature-flags';
 import { isAcpTextSession } from '../acp-text-session-registry';
 import { acpBackendChangeSignal } from '../acp-backend-generation';
 import { AGENT_CHANGED_MESSAGE } from './ai-handlers';
@@ -217,6 +218,12 @@ async function checkAvailability(): Promise<'available' | 'unavailable'> {
 export async function handleLanguageModelAvailability(ctx: RequestContext): HandlerResponse {
   const payload = (ctx.payload || {}) as { expectedInputs?: unknown; expectedOutputs?: unknown; tools?: unknown };
   if (hasUnsupportedOptions(payload)) return successResponse(ctx.id, 'unavailable');
+  // routeMessage (handlers/index.ts) deliberately skips the generic
+  // featureRefusal gate for this one message type, so this is the only
+  // place Text Generation is checked for it: "unavailable" is a
+  // normal, successful answer — never a refusal — matching the Prompt
+  // API's own availability() contract (it never rejects).
+  if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');
   return successResponse(ctx.id, await checkAvailability());
 }
 

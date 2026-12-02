@@ -78,9 +78,9 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 
 ## Feature Flags
 
-The extension exposes different APIs based on feature flags. Users control these in the extension sidebar.
+A turned-off flag leaves its APIs present, but refusing: `LanguageModel`, `window.agent` and every member underneath it always exist, whatever the flags say. Users control the flags in the extension sidebar.
 
-| Flag | Default | APIs Enabled |
+| Flag | Default | APIs Gated |
 |------|---------|--------------|
 | `textGeneration` | ✅ On | `LanguageModel` |
 | `toolAccess` | ✅ On | `agent.mcp.register/discover/unregister` (site MCP server registration) |
@@ -91,7 +91,7 @@ The extension exposes different APIs based on feature flags. Users control these
 
 Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction, browser control and multi-agent features remain off by default.
 
-When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off.
+When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. The one exception is `LanguageModel.availability()`: with `textGeneration` off it resolves `"unavailable"`, matching the Prompt API's own contract that `availability()` never rejects, rather than throwing `ERR_FEATURE_DISABLED`.
 
 ---
 
@@ -100,12 +100,24 @@ When a feature is disabled, calling its APIs throws an error with code `ERR_FEAT
 ### Check Availability
 
 ```javascript
-// Basic check
+// LanguageModel and window.agent are there before your page's own first
+// script runs, so a plain feature-detect works with no wait:
 if (self.LanguageModel && window.agent) {
   console.log('Web Agents API is available');
 }
 
-// Wait for ready event (recommended)
+// To find out which features are currently enabled, read agent-ready's
+// detail. It fires once the page has reached DOMContentLoaded (confirmed
+// even if this script starts after that already happened, such as in a
+// tab that was already open when Harbor installed or was enabled) and
+// Harbor knows the person's real settings — whichever happens second —
+// then again only when a setting actually changes.
+//
+// window.agent.capabilities().features reports the same thing
+// synchronously, but can still read Harbor's defaults for a script that
+// calls it before that first agent-ready: a script that runs very early
+// should read capabilities() again inside its agent-ready listener,
+// rather than trust a capabilities() call made before the event fired.
 window.addEventListener('agent-ready', (event) => {
   console.log('Version:', event.detail.version);
   console.log('Features:', event.detail.features);
@@ -1508,7 +1520,9 @@ declare global {
   <script>
     // Register as a research agent
     async function init() {
-      if (!window.agent?.agents) {
+      // window.agent.agents always exists; check the flag itself, not
+      // its presence.
+      if (!window.agent?.capabilities()?.features.multiAgent) {
         document.getElementById('output').textContent = 'Multi-agent not enabled';
         return;
       }
