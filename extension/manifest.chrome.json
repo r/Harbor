@@ -17,8 +17,9 @@
     "cookies"
   ],
   "host_permissions": [
-    "http://localhost/*",
-    "https://*/*"
+    "http://*/*",
+    "https://*/*",
+    "file://*/*"
   ],
   "content_scripts": [
     {

@@ -33,10 +33,12 @@ export const CHROME_INJECTED_SCRIPT_ID = 'harbor-injected-main-world-chrome';
 const MARKER_SCRIPT_PATH = 'page-api/native-lm-override.js';
 const INJECTED_SCRIPT_PATH = 'page-api/injected.js';
 
-// Exactly manifest.chrome.json's own (removed) content_scripts entry for
-// injected.js — not wider, so this registration asks for nothing beyond
-// what the manifest's host_permissions already cover.
-const CHROME_INJECTED_MATCHES = ['http://*/*', 'https://*/*', 'file://*/*'];
+// Exactly the pages manifest.chrome.json's content-script.js entry
+// matches. A runtime registration only injects where the extension has
+// host permission (a manifest content_scripts entry grants its own
+// matches; this doesn't), so manifest.chrome.json's host_permissions must
+// cover every pattern here — a test checks that.
+export const CHROME_INJECTED_MATCHES = ['http://*/*', 'https://*/*', 'file://*/*'];
 
 function desiredJs(override: boolean): string[] {
   return override ? [MARKER_SCRIPT_PATH, INJECTED_SCRIPT_PATH] : [INJECTED_SCRIPT_PATH];

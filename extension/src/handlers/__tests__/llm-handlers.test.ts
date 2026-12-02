@@ -16,7 +16,7 @@ vi.mock('../../llm/chrome-builtin', () => ({
 const chromeDefault = vi.hoisted(() => ({ isChromeDefaultModel: vi.fn(), setChromeDefaultModel: vi.fn() }));
 vi.mock('../../llm/chrome-default-model', () => chromeDefault);
 
-const sitesBackend = vi.hoisted(() => ({ getSitesBackend: vi.fn() }));
+const sitesBackend = vi.hoisted(() => ({ getSitesBackend: vi.fn(), notifySitesBackendMayHaveChanged: vi.fn() }));
 vi.mock('../../llm/sites-backend', () => sitesBackend);
 
 const handlers = new Map<string, MessageHandler>();
@@ -111,6 +111,16 @@ describe('llm_set_configured_model_default', () => {
     expect(await dispatch('llm_set_configured_model_default', { name: 'ollama' })).toEqual({ ok: true, default: 'ollama' });
     expect(chromeDefault.setChromeDefaultModel).toHaveBeenCalledWith(false);
     expect(bridgeRequest).toHaveBeenCalledWith('llm.set_configured_model_default', { name: 'ollama' });
+    // The bridge's default lives outside storage, so Chrome's page API
+    // registration hears about it through this notification.
+    expect(sitesBackend.notifySitesBackendMayHaveChanged).toHaveBeenCalled();
+  });
+
+  it("doesn't notify when the bridge refuses the change", async () => {
+    vi.mocked(bridgeRequest).mockRejectedValue(new Error('Bridge not connected'));
+    sitesBackend.notifySitesBackendMayHaveChanged.mockClear();
+    expect(await dispatch('llm_set_configured_model_default', { name: 'ollama' })).toMatchObject({ ok: false });
+    expect(sitesBackend.notifySitesBackendMayHaveChanged).not.toHaveBeenCalled();
   });
 });
 
