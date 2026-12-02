@@ -3,8 +3,9 @@
  *
  * Replays a past decision (from the audit log) against modified context
  * — modified rules, modified labels, modified watchdog state — without
- * actually performing the action. Used by the `policy.simulate` and
- * `policy.replay` messages and the unit-test harness for policy authors.
+ * actually performing the action. Only the unit tests call it so far;
+ * extension-api.ts's `policy.simulate` and `policy.replay` cases can't be
+ * reached from a page (harbor-core.ts doesn't route `policy.*`).
  *
  * The simulator is *pure*: it never writes to storage, never updates the
  * watchdog, never appends to the audit log. It builds a sandbox copy of
