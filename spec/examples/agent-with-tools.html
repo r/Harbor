@@ -30,19 +30,6 @@
       color: #888;
       margin-bottom: 15px;
     }
-    .tools-list {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .tool-badge {
-      background: #1a1a1a;
-      border: 1px solid #333;
-      padding: 6px 12px;
-      border-radius: 20px;
-      font-size: 12px;
-      font-family: monospace;
-    }
     .input-area {
       display: flex;
       gap: 10px;
@@ -119,13 +106,6 @@
     </div>
   </div>
   
-  <div class="panel">
-    <h2>Available Tools</h2>
-    <div id="tools" class="tools-list">
-      <span class="tool-badge">Loading...</span>
-    </div>
-  </div>
-  
   <div class="input-area">
     <input type="text" id="task" placeholder="Enter a task (e.g., 'Search for news about AI')" disabled>
     <button id="run" disabled>Run Agent</button>
@@ -139,7 +119,6 @@
 
   <script type="module">
     const permsEl = document.getElementById('permissions');
-    const toolsEl = document.getElementById('tools');
     const taskEl = document.getElementById('task');
     const runBtn = document.getElementById('run');
     const abortBtn = document.getElementById('abort');
@@ -167,29 +146,17 @@
       });
       
       updatePermissionDisplay(result.scopes);
-      
+
       if (!result.granted) {
-        toolsEl.innerHTML = '<span class="tool-badge">Permission denied</span>';
         return;
       }
-      
-      // Load available tools
-      try {
-        const tools = await window.agent.tools.list();
-        if (tools.length === 0) {
-          toolsEl.innerHTML = '<span class="tool-badge">No MCP servers connected</span>';
-        } else {
-          toolsEl.innerHTML = tools.map(t => 
-            `<span class="tool-badge" title="${t.description || ''}">${t.name}</span>`
-          ).join('');
-        }
-        
-        taskEl.disabled = false;
-        runBtn.disabled = false;
-        taskEl.focus();
-      } catch (err) {
-        toolsEl.innerHTML = `<span class="tool-badge">Error: ${err.message}</span>`;
-      }
+
+      // The page can't list or call the person's installed MCP tools
+      // itself; only their agent can, inside run(). There's nothing left
+      // to load here — just let the task be submitted.
+      taskEl.disabled = false;
+      runBtn.disabled = false;
+      taskEl.focus();
     }
     
     function updatePermissionDisplay(scopes) {

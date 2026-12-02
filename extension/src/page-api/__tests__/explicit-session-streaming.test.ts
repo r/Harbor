@@ -84,7 +84,7 @@ beforeEach(() => {
       const s = harbor.get(p.sessionId);
       if (!s || s.terminated) throw new Error('Session not found');
       if (s.origin !== p.origin) throw new Error('Session belongs to different origin');
-      return { session: { capabilities: { hasLLM: s.hasLLM, toolCount: 0, hasBrowserAccess: false } } };
+      return { session: { capabilities: { hasLLM: s.hasLLM, hasBrowserAccess: false } } };
     }
     if (method === 'session.recordUsage') return {};
     if (method === 'session.terminate') { const s = harbor.get(p.sessionId); if (s) s.terminated = true; return { terminated: !!s }; }
@@ -150,7 +150,7 @@ describe('promptStreaming on explicit sessions', () => {
     expect(mocks.harborStreamRequest).not.toHaveBeenCalled();
   });
   it('refuses a session without llm', async () => {
-    const id = await create({ tools: ['a/b'] });
+    const id = await create({});
     expect(errCode(await stream(id))).toBe('ERR_PERMISSION_DENIED');
     expect(mocks.harborStreamRequest).not.toHaveBeenCalled();
   });

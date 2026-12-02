@@ -2616,12 +2616,10 @@ type SessionSummary = {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: {
     promptCount: number;
-    toolCallCount: number;
   };
 };
 
@@ -2700,9 +2698,6 @@ function renderSessions(sessions: SessionSummary[]): void {
     if (session.capabilities.hasLLM) {
       capBadges.push('<span class="session-cap-badge llm">LLM</span>');
     }
-    if (session.capabilities.toolCount > 0) {
-      capBadges.push(`<span class="session-cap-badge tools">${session.capabilities.toolCount} Tools</span>`);
-    }
     if (session.capabilities.hasBrowserAccess) {
       capBadges.push('<span class="session-cap-badge browser">Browser</span>');
     }
@@ -2727,7 +2722,6 @@ function renderSessions(sessions: SessionSummary[]): void {
         </div>
         <div class="session-stats">
           <span class="session-stat">${icon('message-circle', { size: 12 })} ${session.usage.promptCount} prompts</span>
-          <span class="session-stat">${icon('wrench', { size: 12 })} ${session.usage.toolCallCount} tool calls</span>
         </div>
         ${session.status === 'active' ? `
           <div class="session-actions" style="display:flex;gap:6px;align-items:center;">

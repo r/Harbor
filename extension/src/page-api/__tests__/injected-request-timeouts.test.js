@@ -137,9 +137,9 @@ describe('per-type request timeouts', () => {
     expect(abortedIds()).toContain(id);
   });
 
-  it('leaves an unrelated request type (agent.tools.list) on the default 30-second timeout', async () => {
+  it('leaves an unrelated request type (agent.sessions.list) on the default 30-second timeout', async () => {
     const { window } = page();
-    const state = track(window.agent.tools.list());
+    const state = track(window.agent.sessions.list());
 
     await vi.advanceTimersByTimeAsync(29_000);
     expect(state.settled).toBe(false);

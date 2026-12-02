@@ -99,6 +99,6 @@ describe('the page keeps the same flags as the extension', () => {
     const { window, deliver } = page();
     deliver({ flags: { toolAccess: false } });
     expect(window.agent.capabilities().features.toolAccess).toBe(false);
-    expect(window.agent.tools.list).toBeTypeOf('function');
+    expect(window.agent.mcp.register).toBeTypeOf('function');
   });
 });

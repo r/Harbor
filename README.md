@@ -67,9 +67,8 @@ The Web Agent API gives your web pages access to:
 | API | What It Does |
 |-----|--------------|
 | `LanguageModel.create()` | Chat with AI models (asks for consent itself, if needed) |
-| `window.agent.tools.list()` | List available MCP tools |
-| `window.agent.tools.call()` | Execute tools (search, files, databases) |
-| `window.agent.run()` | Run autonomous agent tasks |
+| `document.modelContext.registerTool()` | Register your page's own tools (WebMCP) |
+| `window.agent.run()` | Run autonomous agent tasks, including the person's installed tools (search, files, databases) |
 | `window.agent.browser.activeTab.readability()` | Read page content |
 
 ### Minimal Example

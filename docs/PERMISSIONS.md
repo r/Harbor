@@ -281,14 +281,14 @@ A manifest's risk tags would count from any source, since they only make a tool 
 
 ## Sessions
 
-A **session** is origin-bound state for a task: the capabilities it requested, its limits (`maxToolCalls`, TTL), its history, and its usage so far. Each session is bound to:
+A **session** is origin-bound state for a task: the capabilities it requested, its limits (TTL), its history, and its usage so far. Each session is bound to:
 
 - An origin (the requesting site)
-- The capabilities it asked for: model access, a list of tools, browser access
+- The capabilities it asked for: model access, browser access
 
-Authority comes from the origin's grants — the permission prompt, `agent.requestPermissions`, per-tool allowlists — checked against the policy engine's tiers on every call. The engine sees the origin and the action, not the session. Harbor's background also refuses a prompt on a session that didn't ask for model access. The session's tool list and browser access are kept only by Harbor's page script, so a page can always use what its origin was granted. Treat the origin's grants as the boundary.
+Authority comes from the origin's grants — the permission prompt, `agent.requestPermissions`, per-tool allowlists — checked against the policy engine's tiers on every call. The engine sees the origin and the action, not the session. Harbor's background also refuses a prompt on a session that didn't ask for model access. The session's browser access is kept only by Harbor's page script, so a page can always use what its origin was granted. Treat the origin's grants as the boundary.
 
-Session tool budgets are enforced in the background, against the session's `maxToolCalls`; calls past the budget fail with `ERR_BUDGET_EXCEEDED` without running the tool. Before the policy engine checks a `callTool()`, the call holds one of the session's slots (`SessionRegistry.reserveToolCall`). If the engine allows it, the slot is counted (`commitToolCall`); if the engine refuses it (a deny rule, a quarantined origin, a declined prompt), the slot is given back. A call refused by the page-side permission or allowlist check never holds a slot. So refused calls don't count against the budget, and a call whose tool runs and fails does. A call that finds every slot counted or held is refused before the policy engine, so it never prompts, and parallel calls can't each be prompted for the last slot. While one call's prompt is open, its slot stays held: another call that needs it is refused, even if the person then declines the first.
+Sessions carry no tool capability: there is no session `tools` list, no `callTool()`/`listAllowedTools()`, and no session `maxToolCalls` limit. A page reaches its own tools through `document.modelContext`; the person's installed tools are reachable only through their agent, in `agent.run()` or `agent.chat.open()`, under `mcp:tools.list`/`mcp:tools.call` and the origin's tool allowlist — not through a session.
 
 ### Getting more authority later
 
@@ -392,7 +392,7 @@ A mismatch — the live backend's allow doesn't cover the current backend, or a 
 
 The older, separate Web Agents API extension no longer injects anything, and Harbor no longer accepts a message or connection from it, or from any other extension: there is no cross-extension entry point left to reach.
 
-For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. For most page calls that's because the page API has just checked the grant in Harbor's store. Creating a session is the exception: `session.create` checks only `model:prompt` and `mcp:tools.call`, so a session's browser capabilities are recorded as consented without a browser grant. Each browser call still checks its own grant when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
+For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. For most page calls that's because the page API has just checked the grant in Harbor's store. Creating a session is the exception: `session.create` checks only `model:prompt` (sessions carry no tool capability), so a session's browser capabilities are recorded as consented without a browser grant. Each browser call still checks its own grant when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
 
 The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Calling or messaging another agent on this device (`agent.invoke`, `agent.message`) doesn't count as one: the call itself changes nothing, and the other agent's own actions are checked separately. So once a site holds `agents:invoke` or `agents:message`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again. If that tab also chooses Allow once, both tabs keep their grants, each running out ten minutes after its own answer (`policy/once-grants.ts`).
 
@@ -456,19 +456,18 @@ const session = await agent.requestCapabilities({
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
   ],
-  budget: { maxToolCalls: 10, ttlMinutes: 30 },
+  budget: { ttlMinutes: 30 },
   reason: 'Read this page and draft a fix.',
 });
 ```
 
-`requestCapabilities()` takes `require` and `optional` lists of `{ action, server?, toolNames? }`, an optional `budget` of `maxToolCalls` and `ttlMinutes`, and a `name` and `reason`. It turns three kinds of action into a session's capabilities: any `model.prompt.*` becomes model access, `tool.call` with a `server` becomes tools, and `browser.*` becomes browser access. Anything else (`network.egress.*`, `agent.*`, `chat.open`, a `tool.call` without a `server`) is ignored. It doesn't prompt for grants itself:
+`requestCapabilities()` takes `require` and `optional` lists of `{ action }`, an optional `budget` of `ttlMinutes`, and a `name` and `reason`. It turns two kinds of action into a session's capabilities: any `model.prompt.*` becomes model access, and `browser.*` becomes browser access. Anything else (`network.egress.*`, `agent.*`, `chat.open`, `tool.call`) is ignored — sessions carry no tool capability. It doesn't prompt for grants itself:
 
-- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access and `mcp:tools.call` for tools. Browser access isn't checked against a grant when the session is created, unless the site has *denied* it, which fails the request; each browser call checks its own grant when it's made.
+- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access. Browser access isn't checked against a grant when the session is created, unless the site has *denied* it, which fails the request; each browser call checks its own grant when it's made.
 - An **optional** capability whose grant the site lacks is left out of the session quietly.
-- **Tools** are narrowed to the site's tool allowlist (the tools named when it was granted `mcp:tools.call`). A tool outside it is left out quietly, even if required. Name the tools: a `tool.call` with a `server` and no `toolNames` asks for `server/*`, which matches only if the allowlist holds that exact entry.
 - A policy refusal (a deny rule, a quarantine, a declined prompt) fails the request with the policy engine's code.
 
-`session.capabilities` describes what the session can use: `{ llm, tools, browser, limits }`.
+`session.capabilities` describes what the session can use: `{ llm, browser, limits }`.
 
 A few things worth knowing up front:
 
@@ -484,16 +483,15 @@ A few things worth knowing up front:
 // Good
 await agent.requestCapabilities({
   require: [
-    { action: 'tool.call', server: 'memory', toolNames: ['save_memory', 'search_memories'] },
+    { action: 'model.prompt.local' },
   ],
-  reason: 'Save and search your notes across sessions',
+  reason: 'Draft a reply using the page you have open',
 });
 
 // Bad — broad, unjustified, dishonest
 await agent.requestCapabilities({
   require: [
     { action: 'model.prompt.remote.thirdParty' },
-    { action: 'tool.call' },
     { action: 'browser.read.activeTab' },
     { action: 'browser.write.interact' },
     { action: 'browser.write.navigate' },
@@ -584,7 +582,9 @@ Errors carry a `code` and a `message`. The codes to expect:
 
 ```ts
 try {
-  await agent.tools.call({ tool: 'filesystem/delete_file', args: { path } });
+  for await (const event of agent.run({ task: 'Delete the draft file', tools: ['filesystem/delete_file'] })) {
+    if (event.type === 'error') throw Object.assign(new Error(event.error), { code: event.code });
+  }
 } catch (err) {
   switch (err.code) {
     case 'ERR_PERMISSION_DENIED':
@@ -600,9 +600,6 @@ try {
     case 'ERR_LABEL_FLOW_BLOCKED':
       // The input carries a data label this action doesn't accept.
       break;
-    case 'ERR_BUDGET_EXCEEDED':
-      // The session used up its maxToolCalls.
-      break;
     case 'ERR_FEATURE_DISABLED':
       // The person switched this family of the API off in the sidebar.
       break;
@@ -617,7 +614,6 @@ Treat `ERR_BLOCKED_BY_POLICY`, `ERR_LABEL_FLOW_BLOCKED`, and `ERR_QUARANTINED` a
 
 These are the policy engine's codes, and Harbor reports them as is wherever its policy check refuses a page's call:
 
-- `agent.tools.call()` and a session's `callTool()` throw them.
 - `agent.sessions.create()` and `agent.requestCapabilities()` throw them when creating the session is refused.
 - A `LanguageModel` session's `prompt()` throws them, and `promptStreaming()` ends with them, when the session runs on Harbor's own model.
 - `agent.run()` on Harbor's own model ends with them as its `error` event when its tool list or a model call is refused.
@@ -653,7 +649,7 @@ A run or session can return `ERR_LABEL_FLOW_BLOCKED` when its next destination r
 
 ### 6. Pre-action previews
 
-When the engine decides a write needs a preview, a page call goes through on the origin's grant (see [Page calls](#page-calls)); Harbor doesn't yet show a separate preview of the action. Letting a site describe its action for a preview (a `preview` option on `agent.tools.call()`) is designed but not built: `agent.tools.call()` takes a single `{ tool, args }` object.
+When the engine decides a write needs a preview, a page call goes through on the origin's grant (see [Page calls](#page-calls)); Harbor doesn't yet show a separate preview of the action. Letting a site describe its action for a preview is designed but not built: there's no `preview` option a page can pass, since a page never calls an installed tool directly — only `agent.run()`'s tool-call arguments would carry one.
 
 ### 7. Test against the harness
 

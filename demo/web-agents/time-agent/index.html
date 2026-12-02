@@ -57,7 +57,7 @@
       </div>
       
       <p style="color: var(--demo-text-secondary); font-size: var(--demo-text-sm); margin-bottom: var(--demo-space-4);">
-        Click the button to call the <code>time.now</code> tool via the Web Agent API.
+        Click the button to have your agent call the <code>time.now</code> tool via <code>agent.run()</code>.
       </p>
 
       <button id="call" class="demo-btn demo-btn-primary demo-mb-4">Get Current Time</button>
@@ -75,11 +75,13 @@ await window.agent.requestPermissions({
   scopes: ['mcp:tools.call'],
   tools: ['time-wasm/time.now']
 });
-<span class="keyword">const</span> result = <span class="keyword">await</span> window.<span class="property">agent</span>.<span class="property">tools</span>.<span class="method">call</span>({
-  <span class="property">tool</span>: <span class="string">'time-wasm/time.now'</span>,
-  <span class="property">args</span>: {}
-});
-console.<span class="method">log</span>(result);</pre>
+<span class="comment">// The page never lists or calls the tool itself; your agent does, inside run().</span>
+<span class="keyword">for await</span> (<span class="keyword">const</span> event <span class="keyword">of</span> window.<span class="property">agent</span>.<span class="method">run</span>({
+  <span class="property">task</span>: <span class="string">'What is the current time?'</span>,
+  <span class="property">maxToolCalls</span>: <span class="number">1</span>
+})) {
+  <span class="keyword">if</span> (event.<span class="property">type</span> === <span class="string">'tool_result'</span>) console.<span class="method">log</span>(event.<span class="property">result</span>);
+}</pre>
     </div>
 
     <footer class="footer">

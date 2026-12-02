@@ -72,8 +72,17 @@ try {
     }
   }
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const { tabs } = await remote.client.request('listTabs');
-  const descriptor = tabs.find(tab => tab.url === url).actor;
+  // Firefox may still be on its first page when web-ext connects, so wait for
+  // the tab to reach the checklist.
+  let descriptor;
+  let seen = [];
+  for (let i = 0; i < 150 && !descriptor; i++) {
+    const { tabs } = await remote.client.request('listTabs');
+    seen = tabs.map(tab => tab.url);
+    descriptor = tabs.find(tab => tab.url === url)?.actor;
+    if (!descriptor) await sleep(100);
+  }
+  assert.ok(descriptor, `No tab reached ${url}; tabs were: ${JSON.stringify(seen)}`);
   const target = async actor => (await remote.client.request({ to: actor, type: 'getTarget' })).frame;
   let frame = await target(descriptor);
   // The initial page can load before web-ext installs the second extension.
@@ -83,13 +92,14 @@ try {
   const value = text => evaluate(frame.consoleActor, text);
   assert.equal(await value('document.title'), 'Getting Started — Web Agent API');
   await remote.client.request({ to: frame.consoleActor, type: 'startListeners', listeners: ['PageError', 'ConsoleAPI'] });
-  for (let step = 0; step < 5; step++) {
+  for (let step = 0; step < 4; step++) {
     await value('document.querySelector("#next-btn").click(); true');
     const expires = Date.now() + 120_000;
     let accepted = false;
     while (true) {
       controller.signal.throwIfAborted();
-      if (step === 1 && !accepted) {
+      // Steps 2 and 3 each ask for a grant; accept whichever prompt is open.
+      if (!accepted) {
         const { tabs } = await remote.client.request('listTabs');
         const popup = tabs.find(tab => tab.url.includes('/permission-prompt.html'));
         if (popup) {
@@ -105,7 +115,7 @@ try {
       assert.ok(!state.state.includes('error'), `Step ${step + 1}: ${state.output}`);
       if (state.state.includes('completed')) {
         assert.ok(state.output, `Step ${step + 1} must produce output`);
-        if (step === 2) assert.match(state.output, /time\.now/);
+        if (step === 2) assert.match(state.output, /time-wasm\/time\.now/);
         console.log(`Step ${step + 1}: ${state.output}`);
         break;
       }
@@ -116,7 +126,7 @@ try {
   const calls = JSON.parse(await value('JSON.stringify(window._webAgentDemoToolCalls)'));
   assert.ok(calls.includes('time-wasm/time.now'), 'The model must actually call the time tool');
   assert.deepEqual(errors, [], 'The checklist must have no page or console errors');
-  console.log('PASS: all five steps completed with the real time tool, without sidebar setup.');
+  console.log('PASS: all four steps completed with the real time tool, without sidebar setup.');
 } finally {
   clearTimeout(deadline);
   await session?.close();

@@ -260,23 +260,19 @@ const response = await session.prompt('What is JavaScript?');
 session.destroy();
 ```
 
-**List and Call Tools:**
+**Use Your Installed Tools (through your agent):**
+
+A page never calls an installed tool directly. Ask the agent to, inside
+`agent.run()`:
+
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['mcp:tools.list', 'mcp:tools.call']
+  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call']
 });
 
-const tools = await window.agent.tools.list();
-const result = await window.agent.tools.call({
-  tool: 'time-wasm/time.now',
-  args: { timezone: 'America/New_York' }
-});
-```
-
-**Autonomous Agent:**
-```javascript
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
+  tools: ['time-wasm/time.now'],
   maxToolCalls: 5
 })) {
   if (event.type === 'final') {
@@ -333,11 +329,15 @@ async function handleToolCall(toolName, args) {
 
 ### 4. Use Your Tool
 
+Ask your agent to use it, inside `agent.run()`:
+
 ```javascript
-const result = await window.agent.tools.call({
-  tool: 'my-tool/my_tool',
-  args: { input: 'hello world' }
-});
+for await (const event of window.agent.run({
+  task: 'Process this: hello world',
+  tools: ['my-tool/my_tool'],
+})) {
+  if (event.type === 'final') console.log(event.output);
+}
 ```
 
 → **[MCP Authoring Guide](mcp-servers/AUTHORING_GUIDE.md)**

@@ -300,13 +300,6 @@ interface StreamToken {
   error?: { code: string; message: string };
 }
 
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  serverId?: string;
-}
-
 /**
  * The spec's four tool-annotation hints
  * (https://webmachinelearning.github.io/webmcp/). When a `PageToolRecord`
@@ -366,7 +359,7 @@ interface ModelContextExecuteToolOptions {
   signal?: AbortSignal;
 }
 
-/** Registry of page-provided tools, keyed by name. Shared by document.modelContext, window.agent.tools (this page's own convenience call) and the agent-call relay below. */
+/** Registry of page-provided tools, keyed by name. Shared by document.modelContext and the agent-call relay below. */
 const pageTools = new Map<string, PageToolRecord>();
 
 const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
@@ -528,14 +521,12 @@ async function runPageToolCall(callId: string, name: string, input: unknown): Pr
 // Session types
 interface SessionCapabilities {
   llm: { allowed: boolean; provider?: string; model?: string };
-  tools: { allowed: boolean; allowedTools: string[] };
   browser: { readActiveTab: boolean; interact: boolean; screenshot: boolean };
-  limits?: { maxToolCalls?: number; expiresAt?: number };
+  limits?: { expiresAt?: number };
 }
 
 interface SessionUsage {
   promptCount: number;
-  toolCallCount: number;
 }
 
 interface SessionSummary {
@@ -548,7 +539,6 @@ interface SessionSummary {
   lastActiveAt: number;
   capabilities: {
     hasLLM: boolean;
-    toolCount: number;
     hasBrowserAccess: boolean;
   };
   usage: SessionUsage;
@@ -559,11 +549,9 @@ interface CreateSessionOptions {
   reason?: string;
   capabilities: {
     llm?: { provider?: string; model?: string };
-    tools?: string[];
     browser?: ('read' | 'interact' | 'screenshot')[];
   };
   limits?: {
-    maxToolCalls?: number;
     ttlMinutes?: number;
   };
   options?: {
@@ -1510,19 +1498,19 @@ interface AgentSession {
   readonly capabilities: SessionCapabilities;
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
-  callTool(tool: string, args?: Record<string, unknown>): Promise<unknown>;
-  listAllowedTools(): string[];
   terminate(): Promise<void>;
 }
 
 /**
  * The grants a typed action in a `requestCapabilities()` request needs,
  * matching how that request is turned into a session's capabilities.
- * Actions that don't become a capability need none.
+ * Actions that don't become a capability need none — a session has no
+ * direct tool-call capability of its own (maintainer decision, 2026-12-01;
+ * `tool.call` isn't translated here), so a `require`/`optional` entry for
+ * it is sent along with the rest but grants nothing.
  */
 function scopesForTypedAction(action: string): string[] {
   if (action.startsWith('model.prompt')) return ['model:prompt'];
-  if (action === 'tool.call') return ['mcp:tools.call'];
   if (action === 'browser.read.screenshot') return ['browser:activeTab.read', 'browser:activeTab.screenshot'];
   if (action.startsWith('browser.read.')) return ['browser:activeTab.read'];
   if (action.startsWith('browser.write.')) return ['browser:activeTab.interact'];
@@ -1579,20 +1567,6 @@ function createAgentSessionObject(
           };
         },
       };
-    },
-
-    async callTool(tool: string, args?: Record<string, unknown>): Promise<unknown> {
-      if (!capabilities.tools.allowed) {
-        throw new Error('Session does not have tool access');
-      }
-      if (!capabilities.tools.allowedTools.includes(tool)) {
-        throw new Error(`Tool ${tool} not allowed in this session`);
-      }
-      return sendRequest('agent.tools.call', { tool, args, sessionId });
-    },
-
-    listAllowedTools(): string[] {
-      return capabilities.tools.allowedTools;
     },
 
     async terminate(): Promise<void> {
@@ -2378,7 +2352,6 @@ const agentApi = Object.freeze({
     };
     surfaces: {
       languageModel: boolean;
-      tools: boolean;
       run: boolean;
       browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
       mcp: boolean;
@@ -2402,7 +2375,6 @@ const agentApi = Object.freeze({
       },
       surfaces: {
         languageModel: f.textGeneration,
-        tools: f.toolAccess,
         run: f.toolCalling,
         browser: {
           activeTab: f.browserInteraction,
@@ -2426,60 +2398,6 @@ const agentApi = Object.freeze({
       ],
     };
   },
-
-  // Always present and calling through, regardless of toolAccess — the
-  // background refuses agent.tools.list/call itself when it's off.
-  tools: Object.freeze({
-    async list(): Promise<ToolDescriptor[]> {
-      // 1. Fetch MCP tools from background/Harbor
-      const mcpTools = await sendRequest<ToolDescriptor[]>('agent.tools.list');
-
-      // 2. Build page tool descriptors (serverId: 'page', prefixed name)
-      const pageToolDescriptors: ToolDescriptor[] = Array.from(pageTools.values()).map(pt => ({
-        name: `page/${pt.name}`,
-        description: pt.description,
-        inputSchema: pt.inputSchema,
-        serverId: 'page',
-      }));
-
-      // 3. Merge: MCP tools first, page tools appended
-      return [...mcpTools, ...pageToolDescriptors];
-    },
-
-    async call(options: { tool: string; args?: Record<string, unknown> }): Promise<unknown> {
-      const { tool, args = {} } = options;
-
-      // Check if this is a page tool (serverId 'page' prefix or bare name match)
-      let pageToolName: string | null = null;
-      if (tool.startsWith('page/')) {
-        pageToolName = tool.slice('page/'.length);
-      } else if (pageTools.has(tool)) {
-        // Bare name also works if it matches a registered page tool
-        pageToolName = tool;
-      }
-
-      if (pageToolName) {
-        const descriptor = pageTools.get(pageToolName);
-        if (!descriptor) {
-          const err = new Error(`Page tool "${pageToolName}" not found`);
-          (err as Error & { code?: string }).code = 'ERR_TOOL_NOT_FOUND';
-          throw err;
-        }
-
-        // Execute the handler in page context
-        try {
-          return await Promise.resolve(descriptor.execute(args, { signal: new AbortController().signal }));
-        } catch (e) {
-          const err = new Error(e instanceof Error ? e.message : 'Page tool failed');
-          (err as Error & { code?: string }).code = 'ERR_TOOL_FAILED';
-          throw err;
-        }
-      }
-
-      // Not a page tool — forward to background (MCP) as before
-      return sendRequest('agent.tools.call', options);
-    },
-  }),
 
   browser: createBrowserApi(),
 
@@ -2509,8 +2427,7 @@ const agentApi = Object.freeze({
 
     /**
      * Register an MCP server with the browser. Follows the Tool Access
-     * setting, the same as `window.agent.tools.*` — `discover`/
-     * `unregister` above and below don't.
+     * setting — `discover`/`unregister` above and below don't.
      *
      * @example
      * const result = await window.agent.mcp.register({
@@ -2696,11 +2613,10 @@ const agentApi = Object.freeze({
      *   name: 'Recipe Assistant',
      *   capabilities: {
      *     llm: { provider: 'ollama' },
-     *     tools: ['time-wasm/time.now'],
      *   },
-     *   limits: { maxToolCalls: 10 },
+     *   limits: { ttlMinutes: 10 },
      * });
-     * 
+     *
      * const response = await session.prompt('What time is it?');
      */
     async create(options: CreateSessionOptions): Promise<AgentSession> {
@@ -2759,15 +2675,17 @@ const agentApi = Object.freeze({
   async requestCapabilities(opts: {
     name?: string;
     reason?: string;
-    require: Array<{ action: string; server?: string; toolNames?: string[] }>;
-    optional?: Array<{ action: string; server?: string; toolNames?: string[] }>;
-    budget?: { maxToolCalls?: number; ttlMinutes?: number };
+    require: Array<{ action: string }>;
+    optional?: Array<{ action: string }>;
+    budget?: { ttlMinutes?: number };
   }): Promise<AgentSession> {
     // An optional capability the site hasn't been granted is left out
     // quietly (no prompt); what's required is always sent. This only
-    // decides what the site asks for: session.create refuses model access or
-    // tools without their grants, and each browser call checks its own grant
-    // when it's made.
+    // decides what the site asks for: session.create refuses model access
+    // without its grant, and each browser call checks its own grant when
+    // it's made. A session has no tool-call capability of its own
+    // (maintainer decision, 2026-12-01), so a `tool.call` action here is
+    // accepted but grants nothing — see `scopesForTypedAction`.
     let optional = opts.optional ?? [];
     if (optional.length > 0) {
       const held = await sendRequest<{ scopes?: Record<string, string> }>('agent.permissions.list');
@@ -2780,16 +2698,6 @@ const agentApi = Object.freeze({
     const all = [...opts.require, ...optional];
 
     const wantsLLM = all.some((r) => r.action.startsWith('model.prompt'));
-    const tools: string[] = [];
-    for (const r of all) {
-      if (r.action === 'tool.call' && r.server && r.toolNames?.length) {
-        for (const tn of r.toolNames) tools.push(`${r.server}/${tn}`);
-      } else if (r.action === 'tool.call' && r.server) {
-        // Server-only request: leave as a wildcard. Backend allowlist
-        // narrows further; the engine then gates by per-tool rules.
-        tools.push(`${r.server}/*`);
-      }
-    }
     const browser: ('read' | 'interact' | 'screenshot')[] = [];
     if (all.some((r) => r.action.startsWith('browser.read.'))) browser.push('read');
     if (all.some((r) => r.action.startsWith('browser.write.'))) browser.push('interact');
@@ -2800,12 +2708,10 @@ const agentApi = Object.freeze({
       reason: opts.reason,
       capabilities: {
         ...(wantsLLM ? { llm: {} } : {}),
-        tools,
         browser,
       },
       limits: opts.budget
         ? {
-            maxToolCalls: opts.budget.maxToolCalls,
             ttlMinutes: opts.budget.ttlMinutes,
           }
         : undefined,

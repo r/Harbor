@@ -306,9 +306,8 @@ describe('the agent behind an agent.sessions session', () => {
 
   it("doesn't start for a session without model access", async () => {
     await setAgent(AGENT_ID);
-    await grant(['mcp:tools.call']);
     const port = connectPort();
-    const created = await port.request('agent.sessions.create', { capabilities: { tools: ['time/now'] } });
+    const created = await port.request('agent.sessions.create', { capabilities: {} });
     expect(created.ok, created.error?.message).toBe(true);
     expect(mocks.bridge.current!.openCalls).toEqual([]);
   });
@@ -353,10 +352,9 @@ describe('sessions made on the built-in model before an agent was picked', () =>
     });
   });
 
-  it('a tools-only agent.sessions session is left alone', async () => {
-    await grant(['mcp:tools.call']);
+  it('an agent.sessions session without model access is left alone', async () => {
     const port = connectPort();
-    const created = await port.request('agent.sessions.create', { capabilities: { tools: ['time/now'] } });
+    const created = await port.request('agent.sessions.create', { capabilities: {} });
     expect(created.ok, created.error?.message).toBe(true);
     const sessionId = (created.result as { sessionId: string }).sessionId;
     await setAgent(AGENT_ID);

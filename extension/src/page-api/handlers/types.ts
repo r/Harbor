@@ -15,7 +15,7 @@ import type { LabelFlow } from '../harbor-core';
 export interface RequestContext {
   /** Unique request ID for correlation */
   id: string;
-  /** Message type (e.g., 'languageModel.create', 'agent.tools.list') */
+  /** Message type (e.g., 'languageModel.create', 'agent.sessions.create') */
   type: string;
   /** Request payload */
   payload: unknown;

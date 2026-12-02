@@ -90,9 +90,8 @@ const session = await window.agent.requestCapabilities({
   require: [
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
-    { action: 'tool.call', server: 'time-wasm', toolNames: ['time.now'] },
   ],
-  budget: { maxToolCalls: 30, ttlMinutes: 15 },
+  budget: { ttlMinutes: 15 },
 });
 
 // Need more later? Ask with requestPermissions() (that shows the
@@ -120,8 +119,8 @@ else { /* check result.scopes['model:prompt'] === 'granted-always' */ }
 |-------|------|---------|
 | `model:prompt` | Low | `LanguageModel.create`, `session.prompt` (asked for by `create()` itself if missing) |
 | `model:tools` | Medium | `agent.run` autonomous loop |
-| `mcp:tools.list` | Low | `agent.tools.list` |
-| `mcp:tools.call` | Medium | `agent.tools.call` |
+| `mcp:tools.list` | Low | `agent.run()` seeing the person's installed tools |
+| `mcp:tools.call` | Medium | `agent.run()` using the person's installed tools |
 | `mcp:servers.register` | Medium | `agent.mcp.register` (BYOC) |
 | `browser:activeTab.read` | Medium | `agent.browser.activeTab.readability/getElements` |
 | `browser:activeTab.interact` | High | `click`, `fill`, `select`, `scroll` |
@@ -160,7 +159,7 @@ const caps = window.agent.capabilities();
 //   features: { textGeneration, toolCalling, toolAccess,
 //               browserInteraction, browserControl, multiAgent },
 //   surfaces: {
-//     tools, run,
+//     run,
 //     browser: { activeTab, tabs, navigate, fetch },
 //     mcp, chat, sessions, agents, modelContext
 //   },
@@ -170,8 +169,10 @@ const caps = window.agent.capabilities();
 
 Use `caps.features.*` instead of try/catching `ERR_FEATURE_DISABLED`.
 `surfaces.mcp`, `chat`, `sessions` and `modelContext` are always `true`
-because no toggle gates them. Sessions still need permission grants:
-`model:prompt` for model access and `mcp:tools.call` for tools.
+because no toggle gates them. There is no `surfaces.tools`: a page reaches
+its own tools through `document.modelContext`, and only the person's agent
+reaches their installed tools. Sessions still need a `model:prompt` grant
+for model access; they no longer carry tool access.
 
 ---
 
@@ -207,19 +208,13 @@ const availability = await LanguageModel.availability();
 
 ---
 
-## window.agent.tools - Direct Tool Access
+## Tools
 
-```javascript
-const tools = await window.agent.tools.list();
-// [{ serverId: 'time-wasm', name: 'time-wasm/time.now', description, inputSchema }, …]
-
-const result = await window.agent.tools.call({
-  tool: 'time-wasm/time.now',
-  args: { timezone: 'America/New_York' }
-});
-```
-
-Page-defined tools (via `document.modelContext`) appear with `serverId: 'page'` and a `page/` prefix.
+There is no `window.agent.tools`. A page reaches its own tools through
+WebMCP (`document.modelContext`, below). A page cannot call the person's
+installed MCP tools directly; only the person's agent does, inside
+`agent.run()` or `agent.chat.open()`, gated by the `mcp:tools.list` and
+`mcp:tools.call` scopes and the per-origin tool allowlist.
 
 ---
 
@@ -307,7 +302,9 @@ You can only drive tabs your origin spawned (same-origin or "owned" model). You 
 
 ## Sessions API
 
-Capability-bounded, named sessions with budgets.
+Capability-bounded, named sessions with budgets. Sessions carry LLM and
+browser capabilities only; there is no session tool access, so no
+`callTool()`, `listAllowedTools()` or `maxToolCalls` limit.
 
 ```javascript
 const session = await window.agent.sessions.create({
@@ -315,16 +312,13 @@ const session = await window.agent.sessions.create({
   reason: 'multi-step research',
   capabilities: {
     llm: { provider: 'ollama', model: 'llama3.2' },
-    tools: ['web-search/search', 'memory/save'],
     browser: ['read', 'screenshot'],
   },
-  limits: { maxToolCalls: 20, ttlMinutes: 30 },
+  limits: { ttlMinutes: 30 },
   options: { systemPrompt: 'Cite sources.', temperature: 0.2 },
 });
 
 const response = await session.prompt('Find AI news');
-const result = await session.callTool('web-search/search', { query: 'AI' });
-const allowed = session.listAllowedTools();
 await session.terminate();
 
 const summaries = await window.agent.sessions.list();
@@ -399,7 +393,7 @@ await document.modelContext.registerTool({
 }, { signal: controller.signal }); // controller.abort() unregisters
 ```
 
-These show up in `agent.tools.list()` as `page/add_to_cart`. `registerTool` follows the WebMCP draft: it is async, `execute` is required (there's no `handler` alias), it rejects a duplicate or invalid name (1–128 of `A-Z a-z 0-9 _ - .`) or a description that's empty or all whitespace with `InvalidStateError`, and it validates each `exposedTo` entry (`SecurityError` for an invalid URL or a non-trustworthy origin) but otherwise accepts it with no effect, since Harbor's polyfill runs in the top frame only and has no other frame to expose a tool to. There is no `navigator.modelContext`, `addTool` or `removeTool`; unregister by aborting the `signal` passed to `registerTool`'s options.
+`document.modelContext.getTools()` resolves to this document's own registered tools. `registerTool` follows the WebMCP draft: it is async, `execute` is required (there's no `handler` alias), it rejects a duplicate or invalid name (1–128 of `A-Z a-z 0-9 _ - .`) or a description that's empty or all whitespace with `InvalidStateError`, and it validates each `exposedTo` entry (`SecurityError` for an invalid URL or a non-trustworthy origin) but otherwise accepts it with no effect, since Harbor's polyfill runs in the top frame only and has no other frame to expose a tool to. There is no `navigator.modelContext`, `addTool` or `removeTool`; unregister by aborting the `signal` passed to `registerTool`'s options.
 
 The person's agent can call page tools during the `agent.run()` the page starts (both backends), and during its `agent.chat.open()` only on the person's ACP agent (built-in page chat has no tools). Harbor's built-in agent sees them as `page:<host>/<tool>`, and the person's ACP agent gets one MCP server named by the site's host on 127.0.0.1 for that session, carrying the page's tools and the site's registered servers' tools (`<server>__<tool>`). They need no extra permission: `mcp:tools.*` isn't needed, and a policy rule on server `page:<host>` can refuse them. They last as long as the document; a hash or `pushState` change keeps them. A failed, timed-out (60 s) or orphaned call is `ERR_TOOL_FAILED`. `maxToolCalls` counts them. `LanguageModel` sessions never get them. The person's own agent outside the browser can also call them, on pages it opened or the person shared (via `harbor-mcp`; see AGENT_REACHES_TABS.md). A page doesn't need an Ask button.
 
@@ -454,12 +448,9 @@ See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the
 | `ERR_HARBOR_NOT_FOUND` | Harbor extension not found |
 | `ERR_PERMISSION_DENIED` | User denied, or a required scope was missing and they declined |
 | `ERR_INVALID_REQUEST` | Bad parameters |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
-| `ERR_TOOL_NOT_FOUND` | Tool doesn't exist |
 | `ERR_TOOL_FAILED` | Tool execution failed, or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM error |
 | `ERR_SESSION_NOT_FOUND` | Session terminated/destroyed |
-| `ERR_BUDGET_EXCEEDED` | A session's `maxToolCalls` budget is spent |
 | `ERR_TIMEOUT` | Request timed out |
 | `ERR_ELEMENT_NOT_FOUND` | DOM ref not found |
 | `ERR_AGENT_NOT_FOUND` | Agent not registered (or another site's, for `unregister`), or its page went away before answering |
@@ -470,7 +461,7 @@ See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the
 
 ```javascript
 try {
-  await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   if (err.code === 'ERR_FEATURE_DISABLED') { /* tell user to enable in sidebar */ }
   if (err.code === 'ERR_PERMISSION_DENIED') { /* fall back */ }
@@ -486,7 +477,7 @@ Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabili
 | Flag | Default | Surfaces |
 |------|---------|----------|
 | `textGeneration` | ON | `LanguageModel` |
-| `toolAccess` | ON | `agent.tools.*`, a session's `callTool()` |
+| `toolAccess` | ON | `agent.mcp.register/discover/unregister` (site MCP server registration) |
 | `toolCalling` | ON | `agent.run()` |
 | `browserInteraction` | OFF | `agent.browser.activeTab.*` |
 | `browserControl` | OFF | `agent.browser.navigate/fetch/tabs/tab` |

@@ -94,7 +94,7 @@ Harbor has a hybrid architecture with two execution paths:
 ### Data Flow
 
 **In-Browser Path (WASM/JS MCP servers):**
-1. **Web Page** → Calls `window.agent.tools.call()`
+1. **Web Page** → Starts `window.agent.run()`, which may use the person's installed tools
 2. **Content Script** → Routes to background script
 3. **Background Script** → Executes via in-browser WASM or JS runtime
 4. **Response** → Flows back through the same chain
@@ -310,55 +310,15 @@ console.log('Scopes:', status.scopes);
 
 ---
 
-#### agent.tools.list()
+#### Tools
 
-List all available tools from connected MCP servers.
-
-**Requires:** `mcp:tools.list` permission
-
-```typescript
-const tools = await window.agent.tools.list();
-for (const tool of tools) {
-  console.log(`${tool.name}: ${tool.description}`);
-  // Example output:
-  // memory-server/save_memory: Save a memory to long-term storage
-  // filesystem/read_file: Read contents of a file
-}
-```
-
----
-
-#### agent.tools.call(options)
-
-Execute a specific MCP tool.
-
-**Requires:** `mcp:tools.call` permission
-
-**Signature:**
-```typescript
-agent.tools.call(options: {
-  tool: string;  // Format: "serverId/toolName"
-  args: Record<string, unknown>;
-}): Promise<unknown>
-```
-
-**Example:**
-```javascript
-// Save a memory
-const result = await window.agent.tools.call({
-  tool: 'memory-server/save_memory',
-  args: {
-    content: 'User prefers dark mode',
-    metadata: { category: 'preferences' }
-  }
-});
-
-// Read a file
-const content = await window.agent.tools.call({
-  tool: 'filesystem/read_file',
-  args: { path: '/path/to/file.txt' }
-});
-```
+There is no `agent.tools.list()` or `agent.tools.call()`. A page reaches
+its own tools through WebMCP (`document.modelContext.registerTool()`,
+`getTools()`, `executeTool()`, below). A page cannot list or call the
+person's installed MCP tools directly — only the person's agent does,
+inside `agent.run()` (gated by `mcp:tools.list` and `mcp:tools.call`, plus
+the origin's tool allowlist) or `agent.chat.open()` on the person's own
+agent.
 
 ---
 
@@ -485,12 +445,10 @@ extension code.
    Default-for-Effect. Tiers 1–4 are a safety floor that user policy
    cannot override.
 4. **Sessions.** Every active agent session is origin-bound state:
-   the capabilities it asked for, its limits (`maxToolCalls`, TTL),
-   its history, and its usage. The engine checks origin grants, not
-   sessions; `SessionRegistry` enforces a session's tool budget in the
-   background, holding a slot while a call is checked
-   (`reserveToolCall`) and counting it once the call is allowed
-   (`commitToolCall`).
+   the capabilities it asked for (LLM and browser only; no tool
+   capability), its limits (TTL), its history, and its usage. The
+   engine checks origin grants, not sessions. Tool budgets live on
+   `agent.run()`'s own `maxToolCalls`, not on a session.
 5. **Audit + simulator.** Every decision lands in
    `extension/src/policy/audit.ts` and shows up in the sidebar's
    Activity panel, with a "Why?" trace. The decision simulator
@@ -957,20 +915,17 @@ All APIs use consistent error codes. See [docs/WEB_AGENTS_API.md#error-handling]
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call |
 | `ERR_QUARANTINED` | Harbor has quarantined the site |
 | `ERR_LABEL_FLOW_BLOCKED` | The call carries a data label the destination doesn't accept |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
-| `ERR_TOOL_NOT_FOUND` | Tool does not exist |
 | `ERR_TOOL_FAILED` | Tool execution failed, or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed |
 | `ERR_NOT_IMPLEMENTED` | Feature not available |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded for run |
 | `ERR_INTERNAL` | Internal error |
 
 **Example:**
 ```javascript
 try {
-  const tools = await window.agent.tools.list();
+  await document.modelContext.executeTool(tool, input);
 } catch (err) {
   switch (err.code) {
     case 'ERR_PERMISSION_DENIED':

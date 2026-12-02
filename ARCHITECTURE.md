@@ -59,7 +59,6 @@ await window.agent.requestPermissions({
   reason: 'Enable AI features'
 });
 
-const tools = await window.agent.tools.list();
 for await (const event of window.agent.run({ task: 'Search for news' })) {
   console.log(event);
 }
@@ -118,7 +117,6 @@ For LLM inference and native MCP servers, Harbor uses a Rust native messaging br
 │  LanguageModel                       window.agent                            │
 │  ├── availability()                  ├── requestPermissions()                │
 │  └── create()                        ├── capabilities()                      │
-│                                      ├── tools.list() / tools.call()        │
 │                                      ├── browser.activeTab.*                 │
 │                                      ├── run({ task })                       │
 │                                      ├── sessions.create()                   │
@@ -245,7 +243,7 @@ Every page-facing member exists and calls through regardless of these flags; a t
 |------|-------------|---------|
 | `textGeneration` | Gates `LanguageModel` (prompts and prompt streaming; `availability()` reports `"unavailable"` instead of refusing) | `true` |
 | `toolCalling` | Gates `agent.run()` for autonomous tasks | `true` |
-| `toolAccess` | Gates `agent.tools.list()` and `call()` | `true` |
+| `toolAccess` | Gates `agent.mcp.register()`, a site registering its own MCP server (`discover()` and `unregister()` aren't gated) | `true` |
 | `browserInteraction` | Gates click/fill/scroll on pages | `false` |
 | `browserControl` | Gates navigation and tab management | `false` |
 | `multiAgent` | Gates multi-agent orchestration | `false` |
@@ -356,12 +354,12 @@ Web Page                    Extension                    Bridge                 
    │ "Hello! How can I help?"  │                           │                        │
 ```
 
-### 2. Tool Call Flow
+### 2. Tool Call Flow (inside an agent.run())
 
 ```
 Web Page                    Extension                    Bridge                 MCP Server
    │                           │                           │                        │
-   │ agent.tools.call(...)     │                           │                        │
+   │ agent.run({ task, tools })│                           │                        │
    ├──────────────────────────►│                           │                        │
    │                           │ ① Check permission        │                        │
    │                           │ ② host_call_tool          │                        │
@@ -401,12 +399,12 @@ User: "Find my recent GitHub PRs and summarize them"
 "You have 3 open PRs: #123 fixes auth bug, #124 adds dark mode..."
 ```
 
-### 4. In-Browser Tool Call (WASM/JS)
+### 4. In-Browser Tool Call (WASM/JS, inside an agent.run())
 
 ```
 Web Page                    Extension                   WASM/JS Runtime
    │                           │                              │
-   │ tools.call('time/now')    │                              │
+   │ agent.run({ task: '…', tools: ['time/now'] })             │
    ├──────────────────────────►│                              │
    │                           │ ① Check permission           │
    │                           │ ② Route to runtime           │
@@ -802,8 +800,8 @@ Permissions are scoped per-origin with capability-based grants. Harbor holds the
 |-------|-------------|------------------|
 | `model:prompt` | Basic text generation | `LanguageModel.create()` (asked for by `create()` itself if missing) |
 | `model:tools` | AI with tool calling | `agent.run()` |
-| `mcp:tools.list` | List available tools | `agent.tools.list()` |
-| `mcp:tools.call` | Execute tools | `agent.tools.call()` |
+| `mcp:tools.list` | Let your agent see your installed tools | `agent.run()` |
+| `mcp:tools.call` | Let your agent use your installed tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read active tab | `agent.browser.activeTab.readability()` |
 | `chat:open` | Open browser chat UI | `agent.chat.open()` |
@@ -879,31 +877,6 @@ Tools available for invocation
 
 ---
 
-## Rate Limiting
-
-| Limit | Default | Purpose |
-|-------|---------|---------|
-| `maxCallsPerRun` | 5 | Prevent runaway agent loops |
-| `maxConcurrentPerOrigin` | 2 | Fair resource sharing |
-| `defaultTimeoutMs` | 30,000 | Prevent hanging calls |
-
-### Budget Tracking
-
-```typescript
-// Create a run with budget
-const run = rateLimiter.createRun(origin, 5);
-
-// Each tool call decrements budget
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → Budget: 5 → 4
-
-// Exceeding budget returns error
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → ERR_BUDGET_EXCEEDED
-```
-
----
-
 ## Server Lifecycle
 
 ```
@@ -960,13 +933,11 @@ A sample of the codes these layers return:
 | `ERR_TIMEOUT` | Request timed out |
 | `ERR_INVALID_REQUEST` | Invalid request format |
 | `ERR_PERMISSION_DENIED` | Permission denied by user or policy |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
 | `ERR_SESSION_NOT_FOUND` | Session not found |
 | `ERR_AGENT_NOT_FOUND` | Agent not found |
 | `ERR_TOOL_FAILED` | Tool execution failed |
 | `ERR_MODEL_FAILED` | Model/LLM execution failed |
 | `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting requests |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded (tool calls, tokens, etc.) |
 | `ERR_INTERNAL` | Internal error |
 
 See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handling) for the full list.
