@@ -3372,17 +3372,50 @@ function defineInterfaceGlobal(name: string, value: unknown): void {
 }
 
 try {
+  // Chrome only: native-lm-override.ts, a MAIN-world marker script,
+  // registered immediately before this one in the same
+  // scripting.registerContentScripts call (chrome-injection.ts), sets
+  // this property on `window` when the person's chosen backend means
+  // Harbor's own LanguageModel should replace Chrome's native one on
+  // this page. Read it and delete it as the very first thing this
+  // registration block does, before anything else below can run: both
+  // scripts run at document_start, strictly before any page script gets
+  // a turn, so this never survives long enough for a page to observe it
+  // or set the same name itself ahead of time. Firefox and Safari never
+  // run that marker script, so this is always false there.
+  let overrideNativeLanguageModel = false;
+  try {
+    const marker = window as unknown as Record<string, unknown>;
+    overrideNativeLanguageModel = marker.__harborChromeNativeLMOverride === true;
+    delete marker.__harborChromeNativeLMOverride;
+  } catch (error) {
+    console.debug('[Web Agents API] Could not read the Chrome override marker:', error);
+  }
+
   // A native LanguageModel (a browser's own Prompt API implementation)
-  // already present means Harbor leaves it alone. Otherwise LanguageModel
-  // is always registered — a turned-off Text Generation flag no
-  // longer hides it; availability()/create() report it unavailable
-  // instead (handlers/language-model-handlers.ts).
+  // already present means Harbor leaves it alone — unless the person's
+  // chosen backend overrides it (the marker above), in which case
+  // Harbor's own LanguageModel replaces it instead. Otherwise
+  // LanguageModel is always registered — a turned-off Text Generation
+  // flag no longer hides it; availability()/create() report it
+  // unavailable instead (handlers/language-model-handlers.ts).
   const existingLanguageModel = (window as { LanguageModel?: unknown }).LanguageModel;
   const languageModelDetected = existingLanguageModel !== undefined && existingLanguageModel !== null;
   languageModelAlreadyDetected = languageModelDetected;
 
   if (!languageModelDetected) {
     safeDefineProperty('LanguageModel', LanguageModelImpl);
+  } else if (overrideNativeLanguageModel) {
+    // safeDefineProperty itself already handles a non-configurable
+    // native property gracefully: it checks the existing descriptor and
+    // skips with a debug log rather than throwing, so a browser that
+    // doesn't allow this redefine just keeps its own native
+    // LanguageModel instead of this one.
+    if (safeDefineProperty('LanguageModel', LanguageModelImpl)) {
+      console.debug("[Web Agents API] Replaced the native LanguageModel with Harbor's, per the chosen backend.");
+    } else {
+      console.warn('[Web Agents API] Could not replace the native LanguageModel (its property is not configurable); leaving the native one in place.');
+    }
   } else {
     console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
   }
