@@ -140,7 +140,7 @@ When the engine asks, the person answers in Harbor's permission prompt, with a d
 
 - Temporary access lasts ten minutes. Harbor restricts it to the requesting tab when the request carries a tab ID. If concurrent requests from the same origin share a prompt, each requesting tab receives its own grant.
 - Ongoing access lasts until the person revokes the site in the sidebar.
-- *Deny* is remembered until revoked when the prompt came from `agent.requestPermissions()`. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat) stores only a grant; denying it refuses that one call and stores nothing.
+- A prompt from `agent.requestPermissions()` refuses with **Deny**, which is remembered until revoked. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat), and `agent.requestPermissions()`'s follow-up prompt for extra tools, refuse with **Not now**: it refuses that one request and stores nothing, so the next one asks again. If both kinds of request share one prompt, it says **Deny**, and the refusal is stored for the `agent.requestPermissions()` request.
 
 Persisting a grant only after repeated trusted use, and a separate session-length grant, are designed but not built.
 
@@ -820,7 +820,7 @@ When a site asks for something you haven't decided on, Harbor opens a prompt tha
 - for tools, which tools; for an agent, which sites it covers;
 - separate actions to deny the request, allow it temporarily, or let the site use the requested capabilities without asking.
 
-The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again.
+The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again. When the prompt says **Not now** instead, Harbor asked because of a rule or a watchdog restriction, not the site's own request, and nothing is remembered: you'll be asked again next time.
 
 ## Why did Harbor decide that?
 

@@ -570,6 +570,14 @@ let promptTools: string[] = [];
 /** Target sites the current prompt asks about for agents:crossOrigin. */
 let promptAgentOrigins: string[] = [];
 let promptReason: string | undefined;
+/**
+ * Whether Harbor stores a refusal of the current prompt. Only
+ * `requestPermissions` does; a prompt the engine raises on its own declines
+ * just that call. The page labels its refusing button "Deny" when this is
+ * true and "Not now" otherwise. A merged prompt is remembered if any of its
+ * requests is, since that request's caller stores the refusal.
+ */
+let promptDenyRemembered = false;
 let promptSessionContext: SessionPromptContext | undefined;
 let pendingPromptResolvers: PromptResolve[] = [];
 /**
@@ -665,6 +673,7 @@ function buildPromptUrl(opts: {
   sessionContext?: SessionPromptContext;
   agentName?: string | null;
   backendTag: BackendTag;
+  denyRemembered: boolean;
 }): string {
   const params = new URLSearchParams({
     origin: opts.origin,
@@ -677,6 +686,7 @@ function buildPromptUrl(opts: {
     backendTag: opts.backendTag,
   });
   if (opts.reason) params.set('reason', opts.reason);
+  if (opts.denyRemembered) params.set('deny', 'remembered');
   // Names where a model:prompt/model:tools request actually goes when the
   // person has selected an ACP agent — permission-prompt.ts switches those
   // two scopes' wording on it (agent-consent-copy.ts). Absent (or null)
@@ -709,6 +719,7 @@ function clearPromptState(): void {
   promptTools = [];
   promptAgentOrigins = [];
   promptReason = undefined;
+  promptDenyRemembered = false;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
   const resolvers = pendingPromptResolvers;
@@ -737,7 +748,11 @@ export async function showPermissionPrompt(
   // registerPromptResolver. Optional: callers with nothing of their own to
   // watch (none today) simply never discard early.
   signal?: AbortSignal,
+  // True only when the caller stores a refusal (requestPermissions). The
+  // prompt then labels its refusing button "Deny"; otherwise "Not now".
+  options: { denyRemembered?: boolean } = {},
 ): Promise<PermissionPromptResult> {
+  const denyRemembered = options.denyRemembered === true;
   console.log('[Permissions] showPermissionPrompt called:', { origin, scopes, hasSessionContext: !!sessionContext });
 
   // Resolved once per call, from the same snapshot: null (agentName) /
@@ -755,6 +770,7 @@ export async function showPermissionPrompt(
     promptTools = [...new Set([...promptTools, ...(requestedTools || [])])];
     promptAgentOrigins = [...new Set([...promptAgentOrigins, ...(agentOrigins || [])])];
     if (reason) promptReason = reason;
+    if (denyRemembered) promptDenyRemembered = true;
     if (sessionContext) promptSessionContext = sessionContext;
     // Re-recorded on every merge, same as the URL itself is rebuilt below
     // — a later request for the same origin can find a different live
@@ -771,6 +787,7 @@ export async function showPermissionPrompt(
       sessionContext: promptSessionContext,
       agentName,
       backendTag,
+      denyRemembered: promptDenyRemembered,
     });
 
     if (promptWindowId !== null) {
@@ -809,6 +826,7 @@ export async function showPermissionPrompt(
   promptTools = requestedTools ? [...requestedTools] : [];
   promptAgentOrigins = agentOrigins ? [...new Set(agentOrigins)] : [];
   promptReason = reason;
+  promptDenyRemembered = denyRemembered;
   promptSessionContext = sessionContext;
   promptBackendTag = backendTag;
 
@@ -821,6 +839,7 @@ export async function showPermissionPrompt(
     sessionContext: promptSessionContext,
     agentName,
     backendTag,
+    denyRemembered: promptDenyRemembered,
   });
   console.log('[Permissions] Opening permission prompt for', origin);
 
@@ -890,6 +909,7 @@ export function handlePermissionPromptResponse(response: PermissionPromptResult)
   promptTools = [];
   promptAgentOrigins = [];
   promptReason = undefined;
+  promptDenyRemembered = false;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
 }
@@ -986,6 +1006,8 @@ export async function requestPermissions(
     undefined,
     missingTargets.length > 0 ? missingTargets : undefined,
     signal,
+    // A refusal here is stored (denyPermissions below), so the prompt says "Deny".
+    { denyRemembered: true },
   );
 
   if (promptResult.granted && promptResult.grantType) {
