@@ -2,18 +2,19 @@
  * Harbor Page API - text sessions on the ACP agent backend
  *
  * When `harbor_agent_backend` names an ACP agent (agent-backend-selection.ts),
- * a `window.ai` text session (`ai.createTextSession` / `ai.languageModel.create`)
- * or an `agent.sessions` session with model access runs on that agent
- * instead of Harbor's own `llm.chat`. See
- * docs/ACP_BACKEND_DESIGN.md section 2's `window.ai` bullets.
+ * a `LanguageModel` session (`languageModel.create`) or an `agent.sessions`
+ * session with model access runs on that agent instead of Harbor's own
+ * `llm.chat`. See docs/ACP_BACKEND_DESIGN.md section 2's `LanguageModel`
+ * bullets.
  *
- * One ACP session per text session, opened once at `createTextSession` and
- * kept until `destroy()`, a tab closing, its port disconnecting (navigation
- * or reload), or handlers/ai-handlers.ts's own expiry/cleanup path removes
- * the session — this module only owns the live agent process and
- * connection; ai-handlers.ts/background.ts still own the `TextSessionState`
- * entry, the origin and feature-flag checks (`resolveTextSession`), and
- * delivering events to the page.
+ * One ACP session per text session, opened once at `createAcpTextSession`
+ * and kept until `destroy()`, a tab closing, its port disconnecting
+ * (navigation or reload), or the owning handler's own expiry/cleanup path
+ * removes the session — this module only owns the live agent process and
+ * connection; handlers/ai-handlers.ts (agent.sessions) and
+ * handlers/language-model-handlers.ts (LanguageModel), plus background.ts,
+ * still own their own session-state entry, the origin and feature-flag
+ * checks, and delivering events to the page.
  *
  * This reuses acp-connection.ts's shared pieces (opening the channel,
  * `initialize`/`session/new`, the scrubber, the provenance/prompt builder,
@@ -26,9 +27,11 @@
  * exists — settling with a coded error instead of hanging, and killing the
  * agent process rather than leaking it.
  *
- * Only `agent_message_chunk` text reaches the page: neither `window.ai` nor
- * `session.prompt()` has vocabulary for the agent's thinking or tool calls, so `session/update`
- * notifications for those are dropped rather than relayed. `tool_call` and
+ * Only `agent_message_chunk` text reaches the page: neither `LanguageModel`
+ * nor `session.prompt()` has vocabulary for the agent's thinking or tool calls, so `session/update`
+ * notifications for those are dropped rather than relayed. Harbor still
+ * records the tool calls in its own record of the turn (agent-turns.ts), so
+ * the person can see what the agent did. `tool_call` and
  * `tool_call_update`, though, still re-check the site's `model:prompt`
  * grant mid-turn and cancel on a revoked one, exactly as `agent.run` does —
  * a long turn can outlive the grant it started with. The agent's own
@@ -45,7 +48,7 @@ import {
   type ClientContext,
 } from '@agentclientprotocol/sdk';
 
-import { acpClose, acpOpenStream, closePageToolEndpoint, isModelPromptGrantedForAgent, openPageToolEndpointForAcp, requireAgentPromptAction, type SiteMcpServerDescriptor } from './harbor-core';
+import { acpClose, acpOpenStream, closePageToolEndpoint, isModelPromptGrantedForAgent, openPageToolEndpointForAcp, checkAgentPromptAction, type LabelFlow, type SiteMcpServerDescriptor } from './harbor-core';
 import { hasPermission } from './handlers/permission-handlers';
 import { PER_SITE_AGENT_LIMIT, tryAcquireAgentSlot, releaseAgentSlot } from './acp-agent-limits';
 import type { StreamToken } from './types';
@@ -65,6 +68,7 @@ import {
   stopReasonOutcome,
   type CancelReason,
 } from './acp-connection';
+import { startAgentTurn, unansweredTurnOutcome, type AgentTurnApi, type AgentTurnRecorder } from './agent-turns';
 
 /** State for whichever `session/prompt` call is currently running, read by the handlers `open()` registers once for the life of the connection. */
 interface PendingTurn {
@@ -73,6 +77,8 @@ interface PendingTurn {
   requestAbort: AbortController;
   runEnded: AbortController;
   onMessageChunk: (text: string) => void;
+  /** Harbor's own record of this turn (agent-turns.ts), set once the prompt is sent; unset for a page chat, which isn't recorded. */
+  recorder?: AgentTurnRecorder;
   /** Sends `session/cancel` once for this turn and aborts its request; used by this turn's own timeout/page-abort, and by the mid-turn grant recheck below. */
   triggerCancel: (reason: CancelReason) => void;
 }
@@ -112,8 +118,11 @@ export class AcpTextSession {
     private readonly origin: string,
     private readonly tabId: number | undefined,
     private readonly systemPrompt: string | undefined,
-    /** `'website'` for a `window.ai` text session (the default); a page chat (`handlers/page-chat-agent-sessions.ts`) passes `'page-chat'` so the provenance `_meta` on every prompt says so. */
+    /** `'website'` for a `LanguageModel` session (the default); a page chat (`handlers/page-chat-agent-sessions.ts`) passes `'page-chat'` so the provenance `_meta` on every prompt says so. */
     private readonly provenanceSource: 'website' | 'page-chat' = 'website',
+    private readonly labelFlow?: LabelFlow,
+    /** Which page API this session serves, for Harbor's record of each turn (agent-turns.ts). Unset for a page chat: the person typed that turn in Harbor's own UI. */
+    private readonly turnApi?: AgentTurnApi,
   ) {}
 
   /**
@@ -124,7 +133,7 @@ export class AcpTextSession {
    * handshake — settles this (never hangs) and kills the agent process if a
    * channel was ever opened. Throws (with `.code` set, when known) on any
    * failure — the caller (this module's `createAcpTextSession`) turns that
-   * into the `ai.createTextSession` error response. `signal`, when given,
+   * into the `languageModel.create` error response. `signal`, when given,
    * aborts the open the same way `destroy()` would (the page's own
    * create-request timeout, or the tab/port going away while this is still
    * in flight).
@@ -175,7 +184,7 @@ export class AcpTextSession {
         // `open()` hangs forever (nothing else ever settles it).
         try {
           // A page chat gets the calling page's own tools, through the
-          // bridge's MCP endpoint; a window.ai text session stays
+          // bridge's MCP endpoint; a LanguageModel session stays
           // tool-less. Closed in destroy().
           const pageServers: SiteMcpServerDescriptor[] = [];
           if (this.provenanceSource === 'page-chat') {
@@ -303,7 +312,10 @@ export class AcpTextSession {
           return;
         case 'tool_call':
         case 'tool_call_update': {
-          // window.ai has no events for tool calls, so nothing is relayed
+          // Recorded even once the turn is cancelled: the agent may already
+          // have run it, and Harbor's record is where the person finds out.
+          turn?.recorder?.toolCall(update.toolCallId, update.title, update.kind);
+          // LanguageModel has no events for tool calls, so nothing is relayed
           // to the page here — but a turn can run for minutes while the
           // agent uses its own tools, and the site's grant can be revoked
           // during that time, same as `agent.run`'s own mid-turn recheck.
@@ -408,10 +420,13 @@ export class AcpTextSession {
       // engine and the audit log, exactly as a prompt to Harbor's own model
       // does — in addition to, not instead of, resolveTextSession's own
       // model:prompt origin-grant check before this turn was ever queued.
-      if (!await requireAgentPromptAction(this.origin, this.tabId)) {
+      const denial = await checkAgentPromptAction(this.origin, this.tabId, this.labelFlow);
+      if (denial) {
         turn.terminalSent = true;
         turn.runEnded.abort();
-        return { ok: false, error: cancelReasonEvent('permission-denied') };
+        return { ok: false, error: denial.code === 'ERR_LABEL_FLOW_BLOCKED'
+          ? { type: 'error', error: denial }
+          : cancelReasonEvent('permission-denied') };
       }
 
       const prompt = buildPromptBlocks(this.origin, input, this.systemPrompt, !this.firstPromptSent);
@@ -420,6 +435,9 @@ export class AcpTextSession {
       // so a failed first turn still doesn't get it resent on the next one.
       this.firstPromptSent = true;
 
+      if (this.turnApi) {
+        turn.recorder = startAgentTurn({ origin: this.origin, api: this.turnApi, agentId: this.agentId, prompt: input });
+      }
       const result = await ctx.request(
         AGENT_METHODS.session_prompt,
         { sessionId, prompt, _meta: provenanceMeta(this.origin, this.provenanceSource) },
@@ -429,11 +447,16 @@ export class AcpTextSession {
       turn.runEnded.abort();
 
       const outcome = stopReasonOutcome(result.stopReason, turn.cancelReason);
-      if (!outcome.ok) return { ok: false, error: outcome.error };
+      if (!outcome.ok) {
+        turn.recorder?.end(unansweredTurnOutcome(turn.cancelReason));
+        return { ok: false, error: outcome.error };
+      }
+      turn.recorder?.end('answered');
       return { ok: true, text: this.scrub(accumulatedText) };
     } catch (e) {
       turn.terminalSent = true;
       turn.runEnded.abort();
+      turn.recorder?.end(unansweredTurnOutcome(turn.cancelReason));
       if (turn.cancelReason) return { ok: false, error: cancelReasonEvent(turn.cancelReason) };
       return { ok: false, error: agentFailedEvent(this.scrub(e instanceof Error ? e.message : 'Agent run failed')) };
     } finally {
@@ -446,7 +469,7 @@ export class AcpTextSession {
 }
 
 // =============================================================================
-// Registry — one AcpTextSession instance per window.ai sessionId backed by
+// Registry — one AcpTextSession instance per LanguageModel sessionId backed by
 // this backend. Membership itself (`isAcpTextSession`) lives in the
 // lightweight acp-text-session-registry.ts, which ai-handlers.ts/
 // background.ts can check without loading this heavier module (the ACP SDK,
@@ -466,7 +489,7 @@ const sessions = new Map<string, AcpTextSession>();
 /**
  * Opens an ACP-backed text session and registers it under `sessionId`
  * (ai-handlers.ts's own id for the session). Throws on failure — the
- * caller turns that into `ai.createTextSession`'s error response; nothing
+ * caller turns that into `languageModel.create`'s error response; nothing
  * is registered when this throws, so `isAcpTextSession(sessionId)` stays
  * `false`.
  *
@@ -485,6 +508,8 @@ export async function createAcpTextSession(
   tabId: number | undefined,
   systemPrompt: string | undefined,
   signal?: AbortSignal,
+  labelFlow?: LabelFlow,
+  turnApi: AgentTurnApi = 'languageModel',
 ): Promise<void> {
   registerPendingOpen(sessionId, tabId);
   // `cancelPendingOpensForTab` (the tab closing, or its port disconnecting
@@ -496,7 +521,7 @@ export async function createAcpTextSession(
   setPendingOpenAbort(sessionId, () => tabAbort.abort());
   const openSignal = signal ? combineAbortSignals([signal, tabAbort.signal]) : tabAbort.signal;
 
-  const session = new AcpTextSession(agentId, origin, tabId, systemPrompt);
+  const session = new AcpTextSession(agentId, origin, tabId, systemPrompt, 'website', labelFlow, turnApi);
   try {
     await session.open(openSignal);
   } catch (e) {

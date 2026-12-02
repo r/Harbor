@@ -21,7 +21,8 @@ const bridge = vi.hoisted(() => ({
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: bridge.bridgeChat }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: bridge.bridgeStreamRequest,
   getBridgeConnectionState: vi.fn(() => ({ connected: true, bridgeReady: true, error: undefined })),
   checkBridgeHealth: vi.fn(async () => true),
@@ -49,10 +50,6 @@ vi.mock('../../sessions', () => ({
     terminateSession: vi.fn(),
     setMode: vi.fn(),
     recordPrompt: vi.fn(),
-    // As the real registry does for a session without maxToolCalls.
-    reserveToolCall: vi.fn(() => true),
-    releaseToolCall: vi.fn(),
-    commitToolCall: vi.fn(),
     touchSession: vi.fn(),
   },
 }));
@@ -139,58 +136,58 @@ function connectPort(tab = TAB) {
 }
 
 async function openSession(port: ReturnType<typeof connectPort>): Promise<string> {
-  const created = await port.request('c1', 'ai.createTextSession', {});
+  const created = await port.request('c1', 'languageModel.create', {});
   expect(created).toMatchObject({ ok: true });
-  return created.result as string;
+  return (created.result as { sessionId: string }).sessionId;
 }
 
 describe('a revoked model:prompt grant stops prompts on an open session', () => {
-  it('session.prompt is refused after the site is revoked', async () => {
+  it('languageModel.prompt is refused after the site is revoked', async () => {
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     const port = connectPort();
     const sessionId = await openSession(port);
 
-    expect(await port.request('p1', 'session.prompt', { sessionId, input: 'Hi' }))
+    expect(await port.request('p1', 'languageModel.prompt', { sessionId, input: 'Hi' }))
       .toMatchObject({ ok: true, result: 'Hello' });
     expect(bridge.bridgeChat).toHaveBeenCalledTimes(1);
 
     await revokePermissions(ORIGIN);
 
-    const denied = await port.request('p2', 'session.prompt', { sessionId, input: 'Again' });
+    const denied = await port.request('p2', 'languageModel.prompt', { sessionId, input: 'Again' });
     expect(denied).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(bridge.bridgeChat).toHaveBeenCalledTimes(1);
   });
 
-  it('session.promptStreaming is refused after the site is revoked', async () => {
+  it('languageModel.promptStreaming is refused after the site is revoked', async () => {
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     const port = connectPort();
     const sessionId = await openSession(port);
 
-    const first = await port.stream('s1', 'session.promptStreaming', { sessionId, input: 'Hi' });
+    const first = await port.stream('s1', 'languageModel.promptStreaming', { sessionId, input: 'Hi' });
     expect(first.filter((m) => m.event?.type === 'token').map((m) => m.event?.token).join('')).toBe('Hello');
     expect(first.at(-1)?.event?.type).toBe('done');
     expect(bridge.bridgeStreamRequest).toHaveBeenCalledTimes(1);
 
     await revokePermissions(ORIGIN);
 
-    const denied = await port.stream('s2', 'session.promptStreaming', { sessionId, input: 'Again' });
+    const denied = await port.stream('s2', 'languageModel.promptStreaming', { sessionId, input: 'Again' });
     expect(denied).toHaveLength(1);
     expect(denied[0].event).toMatchObject({ type: 'error', error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(bridge.bridgeStreamRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('session.prompt is refused once a one-time grant expires', async () => {
+  it('languageModel.prompt is refused once a one-time grant expires', async () => {
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-once', TAB);
     const port = connectPort();
     const sessionId = await openSession(port);
 
-    expect(await port.request('p1', 'session.prompt', { sessionId, input: 'Hi' }))
+    expect(await port.request('p1', 'languageModel.prompt', { sessionId, input: 'Hi' }))
       .toMatchObject({ ok: true });
 
     const realNow = Date.now();
     vi.spyOn(Date, 'now').mockReturnValue(realNow + ONCE_GRANT_MS + 1000);
 
-    const denied = await port.request('p2', 'session.prompt', { sessionId, input: 'Later' });
+    const denied = await port.request('p2', 'languageModel.prompt', { sessionId, input: 'Later' });
     expect(denied).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(bridge.bridgeChat).toHaveBeenCalledTimes(1);
   });
@@ -200,7 +197,7 @@ describe('a revoked model:prompt grant stops prompts on an open session', () => 
     const sessionId = await openSession(connectPort(TAB));
 
     const otherTab = connectPort(TAB + 1);
-    const denied = await otherTab.request('p1', 'session.prompt', { sessionId, input: 'Hi' });
+    const denied = await otherTab.request('p1', 'languageModel.prompt', { sessionId, input: 'Hi' });
     expect(denied).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED' } });
     expect(bridge.bridgeChat).not.toHaveBeenCalled();
   });

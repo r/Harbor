@@ -29,6 +29,13 @@
       "js": ["dist/page-api/content-script.js"],
       "run_at": "document_start",
       "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*", "file://*/*"],
+      "js": ["dist/page-api/injected.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "MAIN"
     }
   ],
   "web_accessible_resources": [
@@ -37,7 +44,6 @@
         "dist/page-chat.js",
         "dist/design-tokens.css",
         "dist/js-runtime/builtin-echo-worker.js",
-        "dist/page-api/injected.js",
         "assets/*",
         "bundled/*"
       ],

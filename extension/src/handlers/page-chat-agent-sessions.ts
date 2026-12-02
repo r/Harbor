@@ -6,14 +6,14 @@
  * Each open chat (`chatId`) gets at most one `AcpTextSession`
  * (page-api/acp-text-session.ts), opened lazily on the chat's first
  * message and kept for every later message in that chat — exactly like a
- * `window.ai` text session's own session reuse, systemPrompt-once
+ * `LanguageModel` session's own session reuse, systemPrompt-once
  * labelling, mid-turn grant recheck, permission relay and per-site agent
  * cap. This reuses that class rather than a second implementation; the
  * only thing specific to page chat is how the session is keyed (`chatId`,
- * not a `window.ai` sessionId) and how it's torn down below.
+ * not a `LanguageModel` sessionId) and how it's torn down below.
  *
  * `page-api/acp-text-session-registry.ts` has no entry for these: a page
- * chat's agent session isn't a `window.ai` session, so
+ * chat's agent session isn't a `LanguageModel` session, so
  * `destroyAllAcpTextSessions`/`cleanupAcpTextSessionsForTab` (background.ts)
  * never see it. This module keeps its own, much smaller, registry and its
  * own teardown for the same three events:
@@ -24,7 +24,7 @@
  *     `registerPageChatHandlers()`;
  *   - a `harbor_agent_backend` switch — the same kind of "destroy every
  *     live session" teardown page-api/background.ts already does for
- *     window.ai text sessions, but over this module's own map.
+ *     LanguageModel sessions, but over this module's own map.
  *
  * `AcpTextSession` is loaded with a dynamic `import()`, not a top-level
  * one, for the same reason handlers/ai-handlers.ts loads it lazily:

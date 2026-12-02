@@ -174,7 +174,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => (exact ? t.url === url : t.url.startsWith(url)));
       if (tab) return tab;
@@ -242,11 +243,39 @@ try {
   assert.ok(openResult && openResult.isError !== true, 'open_page must succeed: ' + JSON.stringify(openResult));
   const page = openResult.structuredContent?.page;
   assert.ok(page, 'open_page must return a page handle: ' + JSON.stringify(openResult));
-  await sleep(1500);
-
-  const listToolsResult = await mcpSession.callTool('list_page_tools', { page });
-  assert.ok(listToolsResult && listToolsResult.isError !== true, 'list_page_tools must succeed: ' + JSON.stringify(listToolsResult));
+  // The page registers its tools once it has loaded, which can take a while
+  // on a busy machine, so ask until they're there instead of after a fixed
+  // sleep.
+  let listToolsResult;
+  const toolsDeadline = Date.now() + 20_000;
+  do {
+    listToolsResult = await mcpSession.callTool('list_page_tools', { page });
+    const text = listToolsResult?.content?.[0]?.text ?? '';
+    // "Still loading" is Harbor asking the agent to try again shortly.
+    const stillLoading = listToolsResult?.isError === true && /still loading/i.test(text);
+    if (!stillLoading) {
+      assert.ok(listToolsResult && listToolsResult.isError !== true, 'list_page_tools must succeed: ' + JSON.stringify(listToolsResult));
+      if (/go_to/.test(text)) break;
+    }
+    await sleep(500);
+  } while (Date.now() < toolsDeadline);
   assert.match(listToolsResult.content[0].text, /go_to/, 'the page must offer a go_to tool');
+  // A tool's WebMCP title, outputSchema and annotations reach the agent as
+  // MCP Tool fields; a tool registered without them gets none. Harbor
+  // keeps only the WebMCP draft's four annotation hints (readOnlyHint,
+  // untrustedContentHint, consequentialHint, debugging — HBR-180); older
+  // MCP-style hints such as destructiveHint and idempotentHint are dropped
+  // wherever Harbor handles hints, regardless of what a page sends. Since
+  // the demo gives annotations at all, getTools() (and so the agent) sees
+  // all four, defaults filled in for the ones it didn't set.
+  const listed = Object.fromEntries((listToolsResult.structuredContent?.tools ?? []).map(t => [t.name, t]));
+  assert.equal(listed.reading_position?.title, 'Reading position', 'reading_position must keep its title: ' + JSON.stringify(listed));
+  assert.deepEqual(listed.reading_position?.annotations, { readOnlyHint: true, untrustedContentHint: false, consequentialHint: false, debugging: false }, 'reading_position must keep its annotations');
+  assert.deepEqual(listed.go_to?.outputSchema, { type: 'object', properties: { at: { type: 'string' } }, required: ['at'] }, 'go_to must keep its outputSchema');
+  assert.deepEqual(listed.go_to?.annotations, { readOnlyHint: false, untrustedContentHint: false, consequentialHint: false, debugging: false }, 'go_to must keep its annotations');
+  assert.ok(listed.count_words && !('title' in listed.count_words) && !('annotations' in listed.count_words) && !('outputSchema' in listed.count_words),
+    'count_words, registered without them, must get none: ' + JSON.stringify(listed.count_words));
+  console.log('PASS: list_page_tools carries title, outputSchema and annotations, keeps only the WebMCP draft\'s own hints, and adds none to a tool without them.');
   console.log('PASS: harbor__open_page and harbor__list_page_tools reached the page through the real relay.');
 
   const goToResult = await mcpSession.callTool('call_page_tool', { page, tool: 'go_to', input: { anchor: 'p4' } });

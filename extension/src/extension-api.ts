@@ -21,6 +21,7 @@ import type { CreateSessionOptions, SessionSummary } from './sessions';
 import { Audit } from './policy/audit';
 import { simulate, replay } from './policy/simulator';
 import { Watchdog } from './policy/watchdog';
+import type { LabelFlow } from './policy/label-flow';
 import { requireAction } from './agents/handlers/helpers';
 import type { RequestContext, ResponseSender } from './agents/handlers/router-types';
 import { type TypedAction } from './policy/actions';
@@ -29,7 +30,6 @@ import { getPermissionStatus, requestPermissions, SCOPE_DESCRIPTIONS } from './p
 import type { PermissionScope } from './agents/types';
 import { ErrorCodes } from './page-api/types';
 import { readAgentBackendSetting } from './page-api/agent-backend-setting';
-import { resolveConsentAgentName } from './policy/agent-consent';
 
 // =============================================================================
 // Types
@@ -47,8 +47,8 @@ export interface ExtensionApiResponse {
   error?: string;
   /**
    * A page-facing error code, set only by Harbor's own refusals (the policy
-   * gate, a session's budget) so the page can tell them apart from a failure
-   * whose text came from elsewhere, such as a tool's error message.
+   * gate) so the page can tell them apart from a failure whose text came
+   * from elsewhere, such as a tool's error message.
    */
   code?: string;
 }
@@ -58,10 +58,6 @@ type MessageType =
   // LLM Operations
   | 'llm.chat'
   | 'llm.chatStream'
-  | 'llm.listProviders'
-  | 'llm.getActiveProvider'
-  | 'llm.listConfiguredModels'
-  | 'llm.getConfiguredModelsMetadata'
   // MCP Operations
   | 'mcp.listTools'
   | 'mcp.callTool'
@@ -158,62 +154,6 @@ async function handleLlmChat(payload: unknown): Promise<ExtensionApiResponse> {
   }
 }
 
-/**
- * With an agent selected, the page's provider info reports the agent: it
- * is the only thing answering, and it picks its own model, so there are no
- * configured models to list.
- */
-async function selectedAgentProvider(): Promise<{ id: string; type: 'agent'; name: string; available: true; isDefault: true } | null> {
-  const backend = await readAgentBackendSetting();
-  if (!backend) return null;
-  const name = (await resolveConsentAgentName()) ?? backend.agentId;
-  return { id: backend.agentId, type: 'agent', name, available: true, isDefault: true };
-}
-
-async function handleLlmListProviders(): Promise<ExtensionApiResponse> {
-  const agent = await selectedAgentProvider();
-  if (agent) return success({ providers: [agent], default_provider: agent.id });
-  try {
-    const result = await bridgeRequest<{ providers: unknown[]; default_provider?: string }>('llm.list_providers');
-    return success({ providers: result.providers, default_provider: result.default_provider });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmGetActiveProvider(): Promise<ExtensionApiResponse> {
-  const agent = await selectedAgentProvider();
-  if (agent) return success({ default_model: null, provider: agent.id });
-  try {
-    const result = await bridgeRequest<{ default_model?: string; providers: Record<string, unknown> }>('llm.get_config');
-    return success({ default_model: result.default_model, providers: result.providers });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmListConfiguredModels(): Promise<ExtensionApiResponse> {
-  if (await readAgentBackendSetting()) return success({ models: [] });
-  try {
-    const result = await bridgeRequest<{ models: unknown[] }>('llm.list_configured_models');
-    return success({ models: result.models });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleLlmGetConfiguredModelsMetadata(): Promise<ExtensionApiResponse> {
-  if (await readAgentBackendSetting()) return success({ metadata: [] });
-  try {
-    const result = await bridgeRequest<{ metadata: Array<{ model_id: string; is_local: boolean }> }>(
-      'llm.get_configured_models_metadata'
-    );
-    return success({ metadata: result.metadata });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
 async function handleMcpListTools(payload: unknown): Promise<ExtensionApiResponse> {
   const { serverId, origin, tabId } = (payload || {}) as { serverId?: string; origin?: string; tabId?: number };
 
@@ -264,7 +204,7 @@ async function handleMcpListTools(payload: unknown): Promise<ExtensionApiRespons
 
 async function handleMcpCallTool(
   payload: unknown,
-  slot: SessionToolSlot | null = null,
+  labelFlow?: LabelFlow,
 ): Promise<ExtensionApiResponse> {
   const { serverId, toolName, args, origin, tabId } = payload as {
     serverId?: string;
@@ -278,11 +218,6 @@ async function handleMcpCallTool(
     return failure('Missing serverId or toolName');
   }
 
-  // The policy gate has allowed this call, so the slot held for it becomes
-  // a counted call.
-  const refusal = slot?.commit(`${serverId}/${toolName}`);
-  if (refusal) return refusal;
-
   try {
     // A site-registered server only ever answers the origin and tab that
     // registered it — with no match (wrong origin/tab, or none given),
@@ -292,7 +227,7 @@ async function handleMcpCallTool(
       if (!origin || typeof tabId !== 'number') {
         return failure('MCP server not found');
       }
-      const result = await callSiteTool(origin, tabId, serverId, toolName, args || {});
+      const result = await callSiteTool(origin, tabId, serverId, toolName, args || {}, labelFlow);
       if (!result.ok) return failure(result.error);
       return success({ result: result.result });
     }
@@ -307,86 +242,31 @@ async function handleMcpCallTool(
   }
 }
 
-/** A tool call slot held in a session's budget while the call is checked. */
-interface SessionToolSlot {
-  /**
-   * Count the call. Returns the failure to send back if the session went away
-   * while the call was being checked.
-   */
-  commit(tool: string): ExtensionApiResponse | null;
-  /** Give the slot back unless it was committed. Safe to call more than once. */
-  release(): void;
-}
-
-// Not found, terminated, expired, or another origin's session: all look the
-// same to the page. Refusals carry their page-facing code, so the page API
-// never has to guess from the message, which a failing tool could also produce.
-const SESSION_GONE: ExtensionApiResponse = {
-  ok: false,
-  error: 'Session not found',
-  code: ErrorCodes.SESSION_NOT_FOUND,
-};
-const SESSION_BUDGET_SPENT: ExtensionApiResponse = {
-  ok: false,
-  error: 'Session tool call budget exceeded',
-  code: ErrorCodes.BUDGET_EXCEEDED,
-};
-
 /**
- * A page's `session.callTool()` reaches `mcp.callTool` with the session's id.
- * Before the policy gate, hold one of the session's `maxToolCalls` slots, so
- * a call the budget can't run is refused without a prompt, and parallel calls
- * can't all be prompted for the last slot. Returns the refusal if the session
- * is gone or every slot is used or held; a null slot if the call has no
- * session. The hold is synchronous: no await between the check and the hold.
+ * Whether at least one model is configured — `LanguageModel.availability()`
+ * needs this in addition to `bridgeReady`: the bridge
+ * can be up with no model set up yet. Agent selection is checked
+ * separately by the caller (readAgentBackendSetting), since that's a
+ * page-api concept this layer doesn't know about.
  */
-function holdSessionToolSlot(
-  payload: unknown,
-): { refusal: ExtensionApiResponse } | { slot: SessionToolSlot | null } {
-  const { sessionId, origin } = (payload || {}) as { sessionId?: unknown; origin?: unknown };
-  if (sessionId === undefined) return { slot: null };
-  if (typeof sessionId !== 'string' || typeof origin !== 'string') return { refusal: SESSION_GONE };
-  const valid = () => {
-    try {
-      SessionRegistry.getValidatedSession(sessionId, origin);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!valid()) return { refusal: SESSION_GONE };
-  if (!SessionRegistry.reserveToolCall(sessionId)) return { refusal: SESSION_BUDGET_SPENT };
-
-  let held = true;
-  const release = () => {
-    if (held) SessionRegistry.releaseToolCall(sessionId);
-    held = false;
-  };
-  return {
-    slot: {
-      commit: (tool) => {
-        // The session may have been terminated or expired while a prompt was open.
-        if (!valid()) {
-          release();
-          return SESSION_GONE;
-        }
-        held = false;
-        SessionRegistry.commitToolCall(sessionId, tool);
-        SessionRegistry.touchSession(sessionId);
-        return null;
-      },
-      release,
-    },
-  };
+async function hasConfiguredModel(bridgeReady: boolean): Promise<boolean> {
+  if (!bridgeReady) return false;
+  try {
+    const result = await bridgeRequest<{ models: unknown[] }>('llm.list_configured_models');
+    return Array.isArray(result.models) && result.models.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 async function handleSystemGetCapabilities(): Promise<ExtensionApiResponse> {
   try {
     const capabilities = await getRuntimeCapabilities();
     const bridgeReady = isNativeBridgeReady();
-    
+
     return success({
       bridgeReady,
+      hasConfiguredModel: await hasConfiguredModel(bridgeReady),
       capabilities,
       features: {
         llm: bridgeReady,
@@ -494,12 +374,10 @@ async function handlePermissionsRequest(payload: unknown, signal?: AbortSignal):
  * Create an explicit session with specified capabilities.
  */
 async function handleSessionCreate(payload: unknown): Promise<ExtensionApiResponse> {
-  const { origin, tabId, options, allowedTools } = payload as {
+  const { origin, tabId, options } = payload as {
     origin?: string;
     tabId?: number;
     options?: CreateSessionOptions;
-    /** Tools the origin was granted, as recorded by the Web Agents API. */
-    allowedTools?: string[];
   };
 
   if (!origin) {
@@ -511,16 +389,9 @@ async function handleSessionCreate(payload: unknown): Promise<ExtensionApiRespon
   }
 
   try {
-    // The caller checks the origin's scopes and sends the tools it was
-    // granted. The session gets only requested tools that are also granted;
-    // with no grant, it gets no tools.
-    const result = SessionRegistry.createExplicitSession(
-      origin,
-      options,
-      Array.isArray(allowedTools) ? allowedTools : [],
-      tabId,
-    );
-    
+    // The caller checks the origin's scopes before sending this.
+    const result = SessionRegistry.createExplicitSession(origin, options, tabId);
+
     if (result.success) {
       return success({
         sessionId: result.sessionId,
@@ -572,7 +443,7 @@ async function handleSessionList(payload: unknown): Promise<ExtensionApiResponse
   const { origin, status, type, activeOnly } = (payload || {}) as {
     origin?: string;
     status?: 'active' | 'suspended' | 'terminated';
-    type?: 'implicit' | 'explicit';
+    type?: 'explicit';
     activeOnly?: boolean;
   };
 
@@ -606,8 +477,7 @@ async function handleSessionTerminate(payload: unknown): Promise<ExtensionApiRes
 }
 
 /**
- * Record a prompt and its reply in a session's history. Tool calls are
- * counted by `mcp.callTool`, after its policy gate.
+ * Record a prompt and its reply in a session's history.
  */
 async function handleSessionRecordUsage(payload: unknown): Promise<ExtensionApiResponse> {
   const { sessionId, origin, type, detail } = payload as {
@@ -661,7 +531,6 @@ function sessionToResponse(session: ReturnType<typeof SessionRegistry.getSession
     lastActiveAt: session.lastActiveAt,
     capabilities: {
       hasLLM: session.capabilities.llm.allowed,
-      toolCount: session.capabilities.tools.allowedTools.length,
       hasBrowserAccess:
         session.capabilities.browser.readActiveTab ||
         session.capabilities.browser.interact ||
@@ -718,12 +587,6 @@ const PAGE_GATES: Partial<
   'llm.chat': async (p) => [await promptCheck(p.model)],
   'llm.chatStream': async (p) => [await promptCheck(p.model)],
   'mcp.listTools': () => [{ action: 'tool.list' }],
-  // A page's own model listings (window.ai.providers.*). The page API has
-  // already checked the site's model:list grant.
-  'llm.listProviders': () => [{ action: 'model.list' }],
-  'llm.getActiveProvider': () => [{ action: 'model.list' }],
-  'llm.listConfiguredModels': () => [{ action: 'model.list' }],
-  'llm.getConfiguredModelsMetadata': () => [{ action: 'model.list' }],
   'mcp.callTool': (p) => [
     {
       action: 'tool.call',
@@ -738,7 +601,6 @@ const PAGE_GATES: Partial<
     const checks: PageCheck[] = [];
     const caps = options.capabilities;
     if (caps?.llm) checks.push(await promptCheck(caps.llm.model));
-    if (caps?.tools?.length) checks.push({ action: 'tool.call' });
     for (const access of caps?.browser ?? []) {
       checks.push({ action: BROWSER_CAPABILITY_ACTIONS[access] });
     }
@@ -753,6 +615,7 @@ async function gatePageCall(
   type: MessageType,
   payload: unknown,
   requestId?: string,
+  labelFlow?: LabelFlow,
 ): Promise<ExtensionApiResponse | null> {
   const checksFor = PAGE_GATES[type];
   if (!checksFor) return null;
@@ -771,6 +634,7 @@ async function gatePageCall(
       tabId: typeof p.tabId === 'number' ? p.tabId : undefined,
     },
     await checksFor(p),
+    { labelFlow },
   );
 }
 
@@ -802,7 +666,7 @@ export async function gatePageAction(
     // A page opening, navigating to or fetching a sensitive domain isn't
     // moving data there it didn't already have, so the host is recorded and
     // matched by rules but not classified.
-    { classifyHost: false, pageFetch: options.pageFetch },
+    { ...options, classifyHost: false },
   );
   if (!refusal) return null;
   return {
@@ -814,7 +678,7 @@ export async function gatePageAction(
 async function runPageChecks(
   ctx: RequestContext,
   checks: PageCheck[],
-  options: { classifyHost?: boolean; pageFetch?: boolean } = {},
+  options: { classifyHost?: boolean; pageFetch?: boolean; labelFlow?: LabelFlow } = {},
 ): Promise<ExtensionApiResponse | null> {
   let denied: ExtensionApiResponse | null = null;
   const sender: ResponseSender = {
@@ -871,29 +735,12 @@ export async function routeExtensionApiMessage(
   // own giving-up needs a way to reach it (see
   // page-api/handlers/permission-handlers.ts and
   // policy/permissions.ts's showPermissionPrompt).
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; labelFlow?: LabelFlow } = {},
 ): Promise<ExtensionApiResponse> {
   const { type, payload } = message;
   const { signal } = options;
 
   log(`Request from ${sender.id}: ${type}`);
-
-  // A session's tool call holds a budget slot before the policy gate, so a
-  // call the budget can't run is refused without being audited as allowed or
-  // prompting. The slot is counted only once the gate allows the call, and
-  // given back if the gate refuses it.
-  if (type === 'mcp.callTool') {
-    const held = holdSessionToolSlot(payload);
-    if ('refusal' in held) return held.refusal;
-    try {
-      const gateFailure = await gatePageCall(type, payload);
-      if (gateFailure) return gateFailure;
-      if (options.signal?.aborted) return abandoned();
-      return await handleMcpCallTool(payload, held.slot);
-    } finally {
-      held.slot?.release();
-    }
-  }
 
   // Refused before the gate, so the person isn't asked to allow a call
   // that can't run.
@@ -902,7 +749,7 @@ export async function routeExtensionApiMessage(
     if (refusal) return refusal;
   }
 
-  const gateFailure = await gatePageCall(type as MessageType, payload);
+  const gateFailure = await gatePageCall(type as MessageType, payload, undefined, options.labelFlow);
   if (gateFailure) return gateFailure;
   if (options.signal?.aborted) return abandoned();
   // And again after it: the person may have picked an agent while the
@@ -916,19 +763,12 @@ export async function routeExtensionApiMessage(
     // LLM Operations
     case 'llm.chat':
       return handleLlmChat(payload);
-    case 'llm.listProviders':
-      return handleLlmListProviders();
-    case 'llm.getActiveProvider':
-      return handleLlmGetActiveProvider();
-    case 'llm.listConfiguredModels':
-      return handleLlmListConfiguredModels();
-    case 'llm.getConfiguredModelsMetadata':
-      return handleLlmGetConfiguredModelsMetadata();
 
     // MCP Operations
     case 'mcp.listTools':
       return handleMcpListTools(payload);
-    // 'mcp.callTool' is handled above, around its budget slot.
+    case 'mcp.callTool':
+      return handleMcpCallTool(payload, options.labelFlow);
 
     // Session Operations
     case 'session.create':
@@ -1110,6 +950,7 @@ export async function* streamLlmChat(
   payload: unknown,
   requestId?: string,
   signal?: AbortSignal,
+  labelFlow?: LabelFlow,
 ): AsyncGenerator<ChatStreamEvent> {
   const { messages, model, max_tokens, temperature, system, tools } = (payload || {}) as {
     messages?: Array<{ role: string; content: string }>;
@@ -1132,7 +973,7 @@ export async function* streamLlmChat(
   }
 
   // Fail closed, so a gate error can't leave the page's stream waiting forever.
-  const gateFailure = await gatePageCall('llm.chatStream', payload, requestId).catch((e: unknown) => failure(e));
+  const gateFailure = await gatePageCall('llm.chatStream', payload, requestId, labelFlow).catch((e: unknown) => failure(e));
   if (gateFailure) {
     yield { type: 'error', error: { code: gateFailure.code, message: gateFailure.error ?? 'Permission denied' } };
     return;

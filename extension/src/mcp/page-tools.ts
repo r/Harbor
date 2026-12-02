@@ -1,6 +1,6 @@
 /**
- * Page tools: the tools a page registers with `document.modelContext` /
- * `navigator.modelContext`, as the background knows them.
+ * Page tools: the tools a page registers with
+ * `document.modelContext.registerTool()`, as the background knows them.
  *
  * The handlers stay in the page. The page sends only descriptors
  * (`page_tools.sync`, the full list each time it changes), and a call is
@@ -18,9 +18,12 @@
  * See docs/PAGE_TOOLS_FOR_AGENTS.md.
  */
 
+import type { LabelFlow } from '../policy/label-flow';
+
 export const PAGE_TOOL_LIMITS = Object.freeze({
   maxTools: 64,
   maxDescriptionBytes: 4 * 1024,
+  maxTitleBytes: 1024,
   maxSchemaBytes: 64 * 1024,
   maxResultBytes: 1024 * 1024,
   maxErrorChars: 1024,
@@ -31,9 +34,27 @@ const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface PageToolDescriptor {
   name: string;
+  title?: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  /**
+   * The page's own WebMCP ToolAnnotations hints. They're the page's claims
+   * about its tool, passed to the agent to inform it. No Harbor gate reads
+   * them.
+   */
+  annotations?: PageToolAnnotations;
 }
+
+/** The WebMCP draft's four tool-annotation hints (https://webmachinelearning.github.io/webmcp/), each a boolean. */
+export type PageToolAnnotations = {
+  readOnlyHint?: boolean;
+  untrustedContentHint?: boolean;
+  consequentialHint?: boolean;
+  debugging?: boolean;
+};
+
+const ANNOTATION_HINTS = ['readOnlyHint', 'untrustedContentHint', 'consequentialHint', 'debugging'] as const;
 
 /** The part of a runtime.Port this module uses. */
 export interface PageToolPort {
@@ -49,6 +70,7 @@ export interface PageConnection {
 }
 
 interface PendingCall {
+  labelFlow?: LabelFlow;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -72,8 +94,43 @@ function byteLength(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
+/** Whether `title` is a tool title Harbor passes on: a string of at most `maxTitleBytes`. Shared with `site-servers.ts`. */
+export function isToolTitleWithinLimit(title: unknown): title is string {
+  return typeof title === 'string' && byteLength(title) <= PAGE_TOOL_LIMITS.maxTitleBytes;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A fresh copy of a page- or site-supplied schema within the size cap, or null. Shared with `site-servers.ts`. */
+export function copySchema(schema: unknown): Record<string, unknown> | null {
+  if (!isPlainObject(schema)) return null;
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(schema);
+  } catch {
+    return null;
+  }
+  if (byteLength(serialized) > PAGE_TOOL_LIMITS.maxSchemaBytes) return null;
+  // A fresh copy: nothing the page holds a reference to. An object that
+  // serializes to something else (a Date, a boxed string) isn't a schema.
+  const copy: unknown = JSON.parse(serialized);
+  return isPlainObject(copy) ? copy : null;
+}
+
+/**
+ * The WebMCP ToolAnnotations hints in `raw`, each only if it has the right
+ * type; anything else is left out. Undefined when none is left. `title`
+ * isn't one of the draft's four hints — a tool's own title is a top-level
+ * field, picked separately.
+ */
+function pickAnnotations(raw: Record<string, unknown>): PageToolAnnotations | undefined {
+  const out: PageToolAnnotations = {};
+  for (const hint of ANNOTATION_HINTS) {
+    if (typeof raw[hint] === 'boolean') out[hint] = raw[hint] as boolean;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function validateTools(payload: unknown): PageToolDescriptor[] | null {
@@ -84,25 +141,36 @@ function validateTools(payload: unknown): PageToolDescriptor[] | null {
   const tools: PageToolDescriptor[] = [];
   for (const entry of raw) {
     if (!isPlainObject(entry)) return null;
-    const { name, description, inputSchema } = entry;
+    const { name, title, description, inputSchema, outputSchema, annotations } = entry;
     if (typeof name !== 'string' || !TOOL_NAME_PATTERN.test(name) || seen.has(name)) return null;
     if (typeof description !== 'string' || description === '') return null;
     if (byteLength(description) > PAGE_TOOL_LIMITS.maxDescriptionBytes) return null;
     let schema: Record<string, unknown> = { type: 'object' };
     if (inputSchema !== undefined) {
-      if (!isPlainObject(inputSchema)) return null;
-      let serialized: string;
-      try {
-        serialized = JSON.stringify(inputSchema);
-      } catch {
-        return null;
-      }
-      if (byteLength(serialized) > PAGE_TOOL_LIMITS.maxSchemaBytes) return null;
-      // A fresh copy: nothing the page holds a reference to.
-      schema = JSON.parse(serialized) as Record<string, unknown>;
+      const copy = copySchema(inputSchema);
+      if (!copy) return null;
+      schema = copy;
+    }
+    const tool: PageToolDescriptor = { name, description, inputSchema: schema };
+    if (title !== undefined) {
+      if (!isToolTitleWithinLimit(title)) return null;
+      if (title !== '') tool.title = title;
+    }
+    if (outputSchema !== undefined) {
+      const copy = copySchema(outputSchema);
+      if (!copy) return null;
+      // MCP's Tool allows only an object-typed outputSchema, and an MCP SDK
+      // client rejects a whole tools/list with any other, losing every tool.
+      // Leave it out, as before Harbor passed outputSchema on.
+      if (copy.type === 'object') tool.outputSchema = copy;
+    }
+    if (annotations !== undefined) {
+      if (!isPlainObject(annotations)) return null;
+      const picked = pickAnnotations(annotations);
+      if (picked) tool.annotations = picked;
     }
     seen.add(name);
-    tools.push({ name, description, inputSchema: schema });
+    tools.push(tool);
   }
   return tools;
 }
@@ -192,6 +260,7 @@ export function forgetPageToolsInTab(tabId: number): void {
 }
 
 export interface PageToolCall {
+  labelFlow?: LabelFlow;
   tabId: number;
   origin: string;
   /** The generation the caller listed the tools under. */
@@ -238,7 +307,7 @@ export function callPageTool(call: PageToolCall): Promise<unknown> {
       clearTimeout(timer);
       call.signal?.removeEventListener('abort', onAbort);
     };
-    entry.pending.set(callId, { resolve, reject, timer, cleanup });
+    entry.pending.set(callId, { resolve, reject, timer, cleanup, labelFlow: call.labelFlow });
     call.signal?.addEventListener('abort', onAbort, { once: true });
     try {
       entry.port.postMessage({ type: 'page_tools.call', callId, name: call.name, input: call.input });
@@ -262,6 +331,8 @@ export function resolvePageToolResult(tabId: number, connection: number, message
   if (!call) return false;
   entry.pending.delete(message.callId);
   call.cleanup();
+  // Both a result and an error message can carry content from this page.
+  call.labelFlow?.addPageOutput(entry.origin);
   if (message.ok === true) {
     let size: number;
     try {

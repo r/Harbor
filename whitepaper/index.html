@@ -97,7 +97,7 @@
       You find a version you can play, until you get to the chorus.</p>
     <div class="prose measure">
       <p>Imagine you highlight the chorus and choose “Use chords I know.” Your browser asks
-        whether to let the music site use your AI. You choose “This time only.”</p>
+        whether to let the music site use your AI. You allow it for ten minutes.</p>
       <p>The site supplies the arrangement. Your agent remembers the chords you practiced
         last week and uses them to rework the chorus. The new chords appear right above the lyrics.
         You switch back to the original, listen to both, and play along with the one you like.</p>
@@ -141,9 +141,9 @@
     <div style="display:grid; grid-template-columns: 1fr; gap: 24px; margin-top: 36px;">
 
       <div class="codecard">
-        <div class="codecard-head"><span>1 · use the user's model</span><span class="num">window.ai</span></div>
+        <div class="codecard-head"><span>1 · use the user's model</span><span class="num">LanguageModel</span></div>
 <pre><code><span class="tk-c">// The page never sees an API key. The browser does the routing.</span>
-<span class="tk-k">const</span> <span class="tk-n">session</span> = <span class="tk-k">await</span> <span class="tk-n">window</span>.<span class="tk-p">ai</span>.<span class="tk-f">createTextSession</span>();
+<span class="tk-k">const</span> <span class="tk-n">session</span> = <span class="tk-k">await</span> <span class="tk-n">LanguageModel</span>.<span class="tk-f">create</span>();
 <span class="tk-k">const</span> <span class="tk-n">reply</span>   = <span class="tk-k">await</span> <span class="tk-n">session</span>.<span class="tk-f">prompt</span>(<span class="tk-s">`Summarize this article: ${document.querySelector("article").innerText}`</span>);</code></pre>
       </div>
 
@@ -156,12 +156,12 @@
       </div>
 
       <div class="codecard">
-        <div class="codecard-head"><span>3 · a page declares its own tool · Harbor API</span><span class="num">navigator.modelContext</span></div>
-<pre><code><span class="tk-n">navigator</span>.<span class="tk-p">modelContext</span>.<span class="tk-f">addTool</span>({
+        <div class="codecard-head"><span>3 · a page declares its own tool · Harbor API</span><span class="num">document.modelContext</span></div>
+<pre><code><span class="tk-n">document</span>.<span class="tk-p">modelContext</span>.<span class="tk-f">registerTool</span>({
   <span class="tk-p">name</span>:        <span class="tk-s">"get_chords"</span>,
   <span class="tk-p">description</span>: <span class="tk-s">"Get the chords for a section of this song"</span>,
   <span class="tk-p">inputSchema</span>: { <span class="tk-p">type</span>: <span class="tk-s">"object"</span>, <span class="tk-p">properties</span>: { <span class="tk-p">section</span>: { <span class="tk-p">type</span>: <span class="tk-s">"string"</span> } } },
-  <span class="tk-p">handler</span>:     ({ <span class="tk-n">section</span> }) =&gt; <span class="tk-f">getChords</span>(<span class="tk-n">section</span>),
+  <span class="tk-p">execute</span>:     ({ <span class="tk-n">section</span> }) =&gt; <span class="tk-f">getChords</span>(<span class="tk-n">section</span>),
 });</code></pre>
       </div>
     </div>
@@ -211,7 +211,7 @@
 
             <!-- arrow + label down -->
             <line x1="310" y1="82" x2="310" y2="138" marker-end="url(#arrow)"/>
-            <text x="320" y="113" font-family="Menlo, monospace" font-size="10.5" fill="var(--ink-mute)">window.ai · window.agent</text>
+            <text x="320" y="113" font-family="Menlo, monospace" font-size="10.5" fill="var(--ink-mute)">LanguageModel · window.agent</text>
 
             <!-- browser -->
             <rect x="80" y="148" width="460" height="84" rx="2"/>
@@ -260,9 +260,9 @@
         <p class="ex-num">01</p>
         <div>
           <h4>A docs site that reads itself for you.</h4>
-          <p>The docs site sends the article text to the reader’s chosen model through <code>window.ai</code>. The site never needs the reader’s API key.</p>
+          <p>The docs site sends the article text to the reader’s chosen model through <code>LanguageModel</code>. The site never needs the reader’s API key.</p>
         </div>
-        <pre class="ex-code">await window.ai.createTextSession().then(s => s.prompt(article))</pre>
+        <pre class="ex-code">await LanguageModel.create().then(s => s.prompt(article))</pre>
       </div>
 
       <div class="example">
@@ -280,7 +280,7 @@
           <h4>Open a chapter by name.</h4>
           <p>The agent calls the reading site’s <code>open_chapter</code> tool.</p>
         </div>
-        <pre class="ex-code">addTool({ name: "open_chapter", inputSchema: { … } })</pre>
+        <pre class="ex-code">registerTool({ name: "open_chapter", description: "…", inputSchema: { … }, execute })</pre>
       </div>
 
       <div class="example">
@@ -289,7 +289,7 @@
           <h4>Revise a draft in your own voice.</h4>
           <p>When you ask for help revising a draft, a writing extension could send the text and your style profile to your chosen model.</p>
         </div>
-        <pre class="ex-code">window.ai.createTextSession({ systemPrompt: userStyleProfile })</pre>
+        <pre class="ex-code">LanguageModel.create({ initialPrompts: [{ role: "system", content: userStyleProfile }] })</pre>
       </div>
     </div>
   </div>

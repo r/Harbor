@@ -43,7 +43,6 @@
     {
       "resources": [
         "dist/page-chat.js",
-        "dist/page-api/injected.js",
         "dist/design-tokens.css",
         "dist/js-runtime/builtin-echo-worker.js",
         "dist/wasmer_wasi_js_bg.wasm",

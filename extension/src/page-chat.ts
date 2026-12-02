@@ -154,7 +154,7 @@ function initPageChat() {
     // `tabs.onUpdated`'s `url` field, which Firefox and Chrome also report
     // for a same-document hash or pushState change (clicking a `href="#"`
     // link shouldn't end the chat), closing the port this way is accurate
-    // either way, the same way a window.ai session's own port already
+    // either way, the same way a LanguageModel session's own port already
     // disconnects on navigation (page-api/background.ts). The close
     // button's own `page_chat_closed` message, above, still handles the
     // chat closing while the document stays put.

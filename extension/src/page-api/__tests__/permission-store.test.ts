@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ harborRequest: vi.fn() }));
 vi.mock('../harbor-core', () => ({
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null), harborRequest: mocks.harborRequest }));
@@ -19,7 +21,6 @@ vi.stubGlobal('chrome', {
 });
 
 import { hasPermission, handleRequestPermissions, handlePermissionsList } from '../handlers/permission-handlers';
-import { handleToolsCall, handleToolsList } from '../handlers/tool-handlers';
 
 const ORIGIN = 'https://page.example';
 const ctx = (type: string, payload: unknown) =>
@@ -59,9 +60,8 @@ describe("checks use Harbor's store", () => {
 
 describe('checks carry the calling tab', () => {
   it("so a once-grant for one tab doesn't cover another", async () => {
-    mocks.harborRequest.mockImplementation(async (type: string) =>
-      type === 'permissions.check' ? { origin: ORIGIN, scopes: {}, allowedTools: [] } : { tools: [] });
-    await handleToolsList(ctx('agent.tools.list', {}));
+    mocks.harborRequest.mockResolvedValue({ origin: ORIGIN, scopes: {}, allowedTools: [] });
+    await handlePermissionsList(ctx('agent.permissions.list', {}));
     expect(mocks.harborRequest).toHaveBeenCalledWith('permissions.check', { origin: ORIGIN, tabId: 4 });
   });
 });
@@ -125,18 +125,5 @@ describe('a request asks only for the scopes the page named', () => {
     mocks.harborRequest.mockResolvedValue({ granted: true, scopes: {}, allowedTools: [] });
     await handleRequestPermissions(ctx('agent.requestPermissions', { scopes: ['model:prompt', 'web:fetch', 'model:prompt'] }));
     expect(forwardedScopes()).toEqual(['model:prompt', 'web:fetch']);
-  });
-});
-
-describe('a missing tool allowlist denies every tool', () => {
-  it('tools.call is refused when Harbor reports no allowed tools', async () => {
-    mocks.harborRequest.mockImplementation(async (type: string) =>
-      type === 'permissions.check'
-        ? { origin: ORIGIN, scopes: { 'mcp:tools.call': 'granted-always' } }
-        : { result: 'noon' });
-    const res = await handleToolsCall(ctx('agent.tools.call', { tool: 'clock/now', args: {} })) as { ok: boolean; error?: { code: string } };
-    expect(res.ok).toBe(false);
-    expect(res.error?.code).toBe('ERR_TOOL_NOT_ALLOWED');
-    expect(mocks.harborRequest.mock.calls.some(([type]) => type === 'mcp.callTool')).toBe(false);
   });
 });

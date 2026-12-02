@@ -4,11 +4,13 @@ Status: built. This doc records the design and the decisions behind it.
 
 ## Problem
 
-A page registers tools with `document.modelContext.registerTool()` (or the
-older `navigator.modelContext.addTool()`). Their handlers are JavaScript
-functions in the page. Today only that page's own `window.agent.tools.list`
-and `tools.call` can reach them. Harbor's background never hears about them,
-so neither Harbor's built-in agent nor the person's own ACP agent can call
+A page registers tools with `document.modelContext.registerTool()`. Their
+handlers are JavaScript functions in the page. At the time this was written,
+only that page's own `window.agent.tools.list` and `tools.call` could reach
+them (those have since been removed with no replacement; a page's own tools
+are read back with `document.modelContext.getTools()`/`executeTool()`
+instead). Harbor's background never heard about them,
+so neither Harbor's built-in agent nor the person's own ACP agent could call
 them.
 
 Site-hosted MCP servers (`agent.mcp.register()`) already reach the agent: the
@@ -19,7 +21,9 @@ URL. Their handlers can only run in the page.
 ## Decisions already made
 
 - **Surface.** The calling page's tools go to the agent work that page starts:
-  `agent.run()` and `agent.chat.open()`. `window.ai` text sessions stay
+  `agent.run()` on either backend, and `agent.chat.open()` on the person's ACP
+  agent. Page chat on Harbor's built-in model has no tools at all, so page tools
+  don't reach it. `LanguageModel` sessions stay
   tool-less. This is a deliberate v1 cut. Harbor has no chat the person
   starts: the sidebar's Agent panel only picks and configures the agent.
   Building one is its own subsystem (UI, session lifetime, consent copy) and
@@ -51,14 +55,16 @@ handler(input,{signal}) ◀──call──── relay ◀──── call to 
         └──result──────────────────────────────▶ result (untrusted) ──────▶  MCP result ─────────────▶
 ```
 
-For Harbor's built-in agent, the same registry and gate feed the background's
-tool loop directly. No bridge endpoint is involved.
+For Harbor's built-in agent's `agent.run()`, the same registry and gate feed
+the background's tool loop directly. No bridge endpoint is involved.
 
 ## 1. Page to background: the registry
 
-**Sync.** On each `registerTool`, `addTool`, `removeTool` or signal abort,
-`injected.ts` sends `page_tools.sync` with the full current list:
-`[{ name, description, inputSchema }]`. Sends are debounced to one per
+**Sync.** On each `registerTool` or signal abort, `injected.ts` sends
+`page_tools.sync` with the full current list:
+`[{ name, title?, description, inputSchema, outputSchema?, annotations? }]`.
+The optional fields are sent only when they have the right type (a string
+title, plain-object `outputSchema` and `annotations`). Sends are debounced to one per
 microtask, so a page that registers ten tools at load sends one message.
 Handlers never leave the page. A page with no tools sends nothing, so its
 behavior is unchanged.
@@ -71,7 +77,60 @@ behavior is unchanged.
 - at most 64 tools;
 - names match the registerTool pattern (`[A-Za-z0-9_.-]{1,128}`);
 - a description is at most 4 KB, and an `inputSchema` at most 64 KB
-  serialized and must be a plain object.
+  serialized and must be a plain object;
+- a `title`, if present, is a string of at most 1 KB, and an `outputSchema`
+  follows the `inputSchema` rules. An `outputSchema` whose `type` isn't
+  `"object"` is left out (the tool stays), because MCP allows no other and an
+  MCP SDK client rejects a whole tool list that has one. For the same
+  reason, the ACP endpoint gives a tool whose `inputSchema` `type` isn't
+  `"object"` the empty object schema instead (WebMCP allows any object);
+- `annotations`, if present, must be a plain object. Harbor keeps only the
+  spec's four hints, each a boolean (`readOnlyHint`, `untrustedContentHint`,
+  `consequentialHint`, `debugging`), and drops anything else, including MCP's
+  `destructiveHint`, `idempotentHint` and `openWorldHint`.
+
+**Annotations are the page's claims.** `title`, `outputSchema` and
+`annotations` reach the agent as MCP's `Tool` fields, in `list_page_tools`
+and the ACP endpoint's `tools/list`, so the agent can tell a read-only tool
+from one that publishes. An MCP client may keep only MCP's hints when it
+parses the endpoint's `tools/list`: an agent on the official MCP TypeScript
+SDK (`@modelcontextprotocol/sdk`) gets `readOnlyHint`, which MCP shares, and
+drops `consequentialHint`, `untrustedContentHint` and `debugging` from
+`annotations`. So the ACP endpoint also writes those three into the tool's
+description, in the same words the built-in model gets (below), and such an
+agent still sees them. `readOnlyHint` isn't repeated there, since it arrives
+as a field (`endpoint-listing-mcp-sdk.test.ts`). No Harbor gate reads them:
+a tool marked `readOnlyHint: true` is policy-checked and audited like any other
+(`page-tools-gate.test.ts`). The person's agent may still act on them, for
+example by asking less before a tool marked read-only; that's its call, and
+Harbor's own checks run either way. A `title` is the page's too: unlike the
+description, it isn't prefixed with the site's host, so `_meta`'s
+`harbor/provenance` is what says where the tool came from. A page that
+declares an `outputSchema` should return an object that matches it: an MCP
+client may reject a call whose result has no `structuredContent`.
+
+Harbor's built-in agent's `agent.run()` sends its model a name, description
+and input schema, because the model's tool format has no place for the rest.
+The annotation hints the page set are written into the description instead,
+as the site's claims, after the `From <host>:` prefix: for example "The site
+says this tool only reads, changing nothing." (`readOnlyHint`), "...has
+consequences the person should confirm, such as purchases or sending
+messages" (`consequentialHint`), "...returns content from outside the site
+that may be untrusted" (`untrustedContentHint`), or "...is for debugging"
+(`debugging`). A hint that isn't set is left unsaid (`page-api/tool-hints.ts`).
+No Harbor gate reads them here either; `debugging` in particular grants
+nothing. The title and `outputSchema` don't reach the built-in model.
+
+**A site's registered MCP server tools** pass on their `title`,
+`outputSchema` and `annotations` the same way, under the same title and
+schema checks. A server speaks MCP, so its hints are MCP's four
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`),
+kept as sent and not translated into WebMCP's. The built-in model gets them
+written into the description, following MCP's meaning: for example "...only
+reads, changing nothing", "...may delete or overwrite things" or "...stays
+within the site" (`withMcpToolHints`). Unlike a page tool's sync, a field
+that fails a check is left out and the tool is still offered
+(`mcp/site-servers.ts`).
 
 A sync that fails validation is dropped as a whole, with a log line that
 names no page-supplied content (`no-payload-logs.test.ts`).
@@ -127,10 +186,13 @@ the site may use, and page tools aren't the person's.
 
 - On the built-in agent, a page tool is named `page:<host>/<tool>`, beside the
   existing `site:<host>:<name>/<tool>`.
-- On ACP, the MCP server is named `page:<host>`, and its tools keep their bare
+- On ACP, the endpoint is one MCP server named by the site's host, also carrying
+  the site's registered MCP servers' tools as `<server>__<tool>`. Page tools keep their bare
   names. Each agent shows server and tool together in its own way.
 
 `<host>` includes a non-default port, as site server names do.
+
+Every description the agent sees starts with "From <host>:", and every tool and result carries `_meta: {"harbor/provenance": {"source": "page-tool" | "site-server", "origin": "<origin>", "server": "<id>"}}`. Both come from the browser's own record of the page, never from the site (see "Tool spoofing" in PERMISSIONS.md). If two of a page's own servers yield the same `<server>__<tool>` name, the later one gets a numbered suffix, so every name calls exactly one tool.
 
 ## 3. Calling into the tab
 
@@ -154,7 +216,7 @@ A call fails with `ERR_TOOL_FAILED` and is never retried when:
 - no reply arrives within 60 seconds. The call then aborts the page's signal.
 
 The page doesn't see that the agent called a tool, except through its own
-handler running. That matches how `tools.call` works today.
+handler running.
 
 ## 4. Untrusted output
 
@@ -256,8 +318,8 @@ already act as the agent. Other local users can't guess the token.
 5. ACP wiring: open the endpoint before `session/new` in `agent.run` and page
    chat, and close it on every end path. Unit tests, then a check with Claude
    Code in Firefox.
-6. Demo and docs: a `demo/` page that registers with both `registerTool` and
-   `addTool`; `WEB_AGENTS_API.md`, `LLMS.txt`, `BUILDING_ON_WEB_AGENTS_API.md`
-   and `PERMISSIONS.md`.
+6. Demo and docs: a `demo/` page that registers with `registerTool`;
+   `WEB_AGENTS_API.md`, `LLMS.txt`, `BUILDING_ON_WEB_AGENTS_API.md` and
+   `PERMISSIONS.md`.
 
 The estimate is 1,500–2,500 changed lines, about half of them tests.

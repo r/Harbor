@@ -27,7 +27,7 @@ This guide covers:
 | **Node.js 18+** | [nodejs.org](https://nodejs.org) | Build the extensions |
 | **Rust** | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | Build the native bridge |
 | **Ollama** | [ollama.com](https://ollama.com) or `brew install ollama` | Optional local LLM provider |
-| **Browser** | Firefox 109+ (recommended) or Chrome 120+ | Run the extensions |
+| **Browser** | Firefox 128+ (recommended) or Chrome 120+ | Run the extensions |
 
 ---
 
@@ -49,7 +49,7 @@ Harbor uses git submodules for shared libraries (like `bridge-rs/any-llm-rust`).
 
 ### 2. Build the Extension
 
-Harbor provides the models, tools and native bridge connection, and exposes `window.ai` and `window.agent` to pages.
+Harbor provides the models, tools and native bridge connection, and exposes `LanguageModel` and `window.agent` to pages.
 
 ```bash
 npm install --prefix extension
@@ -199,7 +199,7 @@ Open http://localhost:8000 in your browser.
 Harbor exposes two JavaScript APIs to web pages:
 
 ```javascript
-window.ai      // Text generation (Chrome Prompt API compatible)
+LanguageModel  // Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/)
 window.agent   // Tools, permissions, browser access, sessions
 ```
 
@@ -230,24 +230,19 @@ Create an HTML file and open it in your browser:
         return;
       }
       
-      // Request permission
-      const { granted } = await window.agent.requestPermissions({
-        scopes: ['model:prompt'],
-        reason: 'To answer your question'
-      });
-      
-      if (!granted) {
-        output.textContent = 'Permission denied';
-        return;
-      }
-      
-      // Create session and prompt
+      // Create session and prompt. create() asks you for the model:prompt
+      // grant itself, if this page doesn't already have it, and rejects
+      // with NotAllowedError if you deny.
       output.textContent = 'Thinking...';
-      const session = await window.ai.createTextSession();
-      const response = await session.prompt(input);
-      output.textContent = response;
-      
-      session.destroy();
+      try {
+        const session = await LanguageModel.create();
+        const response = await session.prompt(input);
+        output.textContent = response;
+
+        session.destroy();
+      } catch (err) {
+        output.textContent = err.name === 'NotAllowedError' ? 'Permission denied' : err.message;
+      }
     };
   </script>
 </body>
@@ -258,31 +253,26 @@ Create an HTML file and open it in your browser:
 
 **Simple Chat:**
 ```javascript
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are a helpful assistant.',
-  temperature: 0.7
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],
 });
 const response = await session.prompt('What is JavaScript?');
 session.destroy();
 ```
 
-**List and Call Tools:**
+**Use Your Installed Tools (through your agent):**
+
+A page never calls an installed tool directly. Ask the agent to, inside
+`agent.run()`:
+
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['mcp:tools.list', 'mcp:tools.call']
+  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call']
 });
 
-const tools = await window.agent.tools.list();
-const result = await window.agent.tools.call({
-  tool: 'time-wasm/time.now',
-  args: { timezone: 'America/New_York' }
-});
-```
-
-**Autonomous Agent:**
-```javascript
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
+  tools: ['time-wasm/time.now'],
   maxToolCalls: 5
 })) {
   if (event.type === 'final') {
@@ -339,11 +329,15 @@ async function handleToolCall(toolName, args) {
 
 ### 4. Use Your Tool
 
+Ask your agent to use it, inside `agent.run()`:
+
 ```javascript
-const result = await window.agent.tools.call({
-  tool: 'my-tool/my_tool',
-  args: { input: 'hello world' }
-});
+for await (const event of window.agent.run({
+  task: 'Process this: hello world',
+  tools: ['my-tool/my_tool'],
+})) {
+  if (event.type === 'final') console.log(event.output);
+}
 ```
 
 → **[MCP Authoring Guide](mcp-servers/AUTHORING_GUIDE.md)**

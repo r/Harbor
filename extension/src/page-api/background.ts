@@ -1,7 +1,7 @@
 /**
  * Harbor Page API - Background wiring
  *
- * Serves window.ai / window.agent / navigator.modelContext requests from the
+ * Serves LanguageModel / window.agent / document.modelContext requests from the
  * page-api content script, in-process: llm.*, mcp.*, session.*,
  * permissions.* and system.* calls go through harbor-core.ts to Harbor's own
  * extension-api router, so gatePageCall/requireAction run exactly as they do
@@ -15,6 +15,7 @@ import {
   harborRequest,
   harborStreamRequest,
   forgetAgentsInTab,
+  forgetAgentsOffOriginInTab,
   onHarborSessionEnded,
   forgetSiteServersInTab,
   forgetSiteServersOnNavigation,
@@ -23,6 +24,8 @@ import {
   forgetPageToolsForConnection,
   forgetPageToolsInTab,
   pageToolsForAgent,
+  siteToolsForAgent,
+  describedBySite,
 } from './harbor-core';
 import { policyRefusalCode } from './policy-refusal';
 import { featureRefusal, getFeatureFlags } from './policy/feature-flags';
@@ -35,6 +38,7 @@ import {
   isAcpTextSession,
   promptStreamingAcpTextSession,
   cleanupAcpTextSessionsForTab,
+  destroyAcpTextSession,
   destroyAllAcpTextSessions,
 } from './acp-text-session';
 import type { TransportStreamEvent } from './types';
@@ -51,15 +55,29 @@ import {
   forgetTextSession,
   endModelSessionsForBackendSwitch,
   endExplicitTextSession,
+  // LanguageModel utilities
+  preparePrompt,
+  recordTurn,
+  failsJsonCheck,
+  fullContentFor,
+  forgetLanguageModelSession,
+  endLanguageModelSessionsForBackendSwitch,
+  SAMPLING_MODE_TEMPERATURE,
+  messagesToAcpInput,
   // Tab utilities
   restoreSpawnedTabs,
   handleTabRemoved,
   getAllSpawnedTabs,
   // Agent utilities
   cleanupAgentsForTab,
+  failInvocationsForTab,
+  forgetAgentsLeavingTab,
+  forgetPageAgentsInTab,
   resolveInvocationResponse,
 } from './handlers';
 import { browserAPI } from '../browser-compat';
+import { forgetLatestPage, latestPage, notePageConnected } from './tab-pages';
+import { withMcpToolHints, withToolHints } from './tool-hints';
 
 const PORT_NAME = 'harbor-page-api';
 
@@ -140,7 +158,7 @@ async function handleSessionPromptStreaming(
       messages,
       model: session.options.model,
       temperature: session.options.temperature,
-    }, ctx.id, signal);
+    }, ctx.id, signal, session.labelFlow);
 
     let fullContent = '';
 
@@ -160,6 +178,91 @@ async function handleSessionPromptStreaming(
             type: 'error',
             error: { code: policyRefusalCode(event.error) ?? 'ERR_MODEL_FAILED', message: event.error?.message || 'Stream error' },
           },
+          done: true,
+        });
+        break;
+      }
+    }
+  } catch (e) {
+    sendEvent({
+      id: ctx.id,
+      event: { type: 'error', error: { code: policyRefusalCode(e) ?? 'ERR_MODEL_FAILED', message: e instanceof Error ? e.message : 'Streaming failed' } },
+      done: true,
+    });
+  }
+}
+
+/**
+ * `LanguageModel`'s `promptStreaming()` — kept here, not
+ * language-model-handlers.ts, for the same reason `handleSessionPromptStreaming`
+ * is: it needs the page's port to deliver tokens. `preparePrompt` does the
+ * shared lookup, permission re-check and `responseConstraint` folding that
+ * `handleLanguageModelPrompt` also uses.
+ */
+async function handleLanguageModelPromptStreaming(
+  ctx: RequestContext,
+  sendEvent: (event: TransportStreamEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  // Bypasses routeMessage (it's streaming), so — unlike languageModel.create/
+  // prompt/append/clone/destroy, which routeMessage gates generically by
+  // prefix (policy/feature-flag-set.ts) — this checks Text Generation itself,
+  // the same way handleAgentRun checks toolCalling for agent.run.
+  const refusal = featureRefusal(ctx.type, await getFeatureFlags());
+  if (refusal) {
+    sendEvent({ id: ctx.id, event: { type: 'error', error: refusal }, done: true });
+    return;
+  }
+
+  const prepared = await preparePrompt(ctx);
+  if (!('session' in prepared)) {
+    sendEvent({ id: ctx.id, event: { type: 'error', error: { code: prepared.code, message: prepared.message } }, done: true });
+    return;
+  }
+  const { sessionId, input, generationMessages, acpInput, checkJson, session } = prepared;
+
+  if (isAcpTextSession(sessionId)) {
+    try {
+      const result = await promptStreamingAcpTextSession(sessionId, messagesToAcpInput(acpInput), (chunk) => {
+        sendEvent({ id: ctx.id, event: { type: 'token', token: chunk } });
+      }, signal);
+      if (result.ok) {
+        if (!checkJson || !failsJsonCheck(fullContentFor(input, result.text))) recordTurn(session, input, result.text);
+        sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
+      } else {
+        sendEvent({ id: ctx.id, event: result.error, done: true });
+      }
+    } catch (e) {
+      sendEvent({
+        id: ctx.id,
+        event: { type: 'error', error: { code: 'ERR_AGENT_FAILED', message: e instanceof Error ? e.message : 'Agent run failed' } },
+        done: true,
+      });
+    }
+    return;
+  }
+
+  try {
+    const { stream } = harborStreamRequest('llm.chatStream', {
+      origin: ctx.origin,
+      tabId: ctx.tabId,
+      messages: generationMessages,
+      temperature: SAMPLING_MODE_TEMPERATURE[session.samplingMode],
+    }, ctx.id, signal, session.labelFlow);
+
+    let fullContent = '';
+    for await (const event of stream) {
+      if (event.type === 'token' && event.token) {
+        fullContent += event.token;
+        sendEvent({ id: ctx.id, event: { type: 'token', token: event.token } });
+      } else if (event.type === 'done') {
+        if (!checkJson || !failsJsonCheck(fullContentFor(input, fullContent))) recordTurn(session, input, fullContent);
+        sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
+        break;
+      } else if (event.type === 'error') {
+        sendEvent({
+          id: ctx.id,
+          event: { type: 'error', error: { code: policyRefusalCode(event.error) ?? 'ERR_MODEL_FAILED', message: event.error?.message || 'Stream error' } },
           done: true,
         });
         break;
@@ -229,7 +332,9 @@ async function handleAgentRun(
         origin: ctx.origin,
         tabId: ctx.tabId,
       }, { signal });
-      tools = toolsResult.tools || [];
+      // The site's own servers are offered separately below, under the
+      // same gate as its page tools, so they're left out here.
+      tools = (toolsResult.tools || []).filter(t => !t.serverId.startsWith('site:'));
 
       // Offer only the tools the site was granted. No allowlist means no tools.
       const permissions = await getPermissions(ctx.origin, ctx.tabId);
@@ -244,10 +349,19 @@ async function handleAgentRun(
     // pageToolsForAgent policy-checks and audits the listing. The person's
     // own ACP agent gets them through the bridge instead.
     if (!(backend instanceof AcpAgentBackend)) {
+      // The site's own registered MCP server tools, under the same gate as
+      // its page tools: no grant or allowlist, a policy check per server.
+      // The model's tool format has no field for the server's MCP hints, so
+      // they're stated in the description, as the site's claims.
+      for (const t of await siteToolsForAgent(ctx.origin, ctx.tabId)) {
+        tools.push({ serverId: t.serverId, name: t.name, description: withMcpToolHints(describedBySite(ctx.origin, t.description), t.annotations), inputSchema: t.inputSchema });
+      }
       const pageTools = await pageToolsForAgent(ctx.origin, ctx.tabId);
       if (pageTools) {
         for (const t of pageTools.tools) {
-          tools.push({ serverId: pageTools.serverId, name: t.name, description: t.description, inputSchema: t.inputSchema, generation: pageTools.generation });
+          // The model's tool format has no field for the page's annotation
+          // hints, so they're stated in the description, as the site's claims.
+          tools.push({ serverId: pageTools.serverId, name: t.name, description: withToolHints(describedBySite(ctx.origin, t.description), t.annotations), inputSchema: t.inputSchema, generation: pageTools.generation });
         }
       }
     }
@@ -301,7 +415,7 @@ export function initializePageApi(): void {
 
   // Switching `harbor_agent_backend` ends work still running on the old
   // agent, not just changes what the *next* call uses: every live
-  // window.ai text session and agent.sessions session is ended, whether it
+  // LanguageModel session and agent.sessions session is ended, whether it
   // ran on an agent or on Harbor's built-in model (a later prompt on one
   // gets the same "session not found" a destroy always produces), and
   // every in-flight ACP agent.run is cancelled with ERR_AGENT_FAILED /
@@ -319,7 +433,8 @@ export function initializePageApi(): void {
       if (area !== 'local' || !(AGENT_BACKEND_STORAGE_KEY in changes)) return;
       invalidateAcpBackendGeneration();
       endModelSessionsForBackendSwitch();
-      void destroyAllAcpTextSessions(forgetTextSession);
+      endLanguageModelSessionsForBackendSwitch();
+      void destroyAllAcpTextSessions(forgetBothTextSessions);
     });
   }
 
@@ -329,6 +444,45 @@ export function initializePageApi(): void {
   onHarborSessionEnded((sessionId, origin) => {
     void endExplicitTextSession(sessionId, origin);
   });
+
+  // A page that went into the back/forward cache keeps its sessions on the
+  // person's own agent, so they work again if it comes back. Each cached
+  // page is held on its own, under a token only its content script knows:
+  // its sessions end 30 minutes after it left (Firefox keeps a cached page
+  // that long at most), when its tab closes, or sooner if its site needs
+  // the agent slot for a new session. Back, the page takes them up again.
+  const CACHED_PAGE_SESSION_MS = 30 * 60_000;
+  // The page calls that can open a session on the person's own agent.
+  const OPENS_AGENT_SESSION = new Set(['languageModel.create', 'agent.sessions.create']);
+  const cachedPages = new Map<string, {
+    tabId: number;
+    origin: string;
+    sessions: Set<string>;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
+  // ACP-backed sessions share one id space across agent.sessions
+  // (ai-handlers.ts) and LanguageModel (language-model-handlers.ts); a
+  // cleanup path that only knows the id must forget it from both maps, not
+  // just the one that happens to own it.
+  const forgetBothTextSessions = (sessionId: string) => {
+    forgetTextSession(sessionId);
+    forgetLanguageModelSession(sessionId);
+  };
+  const endSessions = async (sessionIds: Iterable<string>) => {
+    await Promise.all([...sessionIds].map(async (sessionId) => {
+      forgetBothTextSessions(sessionId);
+      await destroyAcpTextSession(sessionId).catch(() => { /* best-effort */ });
+    }));
+  };
+  const endCachedPage = async (token: string) => {
+    const page = cachedPages.get(token);
+    if (!page) return;
+    cachedPages.delete(token);
+    clearTimeout(page.timer);
+    await endSessions(page.sessions);
+  };
+  /** The site's oldest cached page, whose sessions go first when the site needs a slot. */
+  const oldestCachedPageOf = (origin: string) => [...cachedPages.entries()].find(([, page]) => page.origin === origin)?.[0];
 
   // Clean up spawned tabs when they are closed.
   browserAPI.tabs.onRemoved.addListener(async (tabId: number) => {
@@ -348,10 +502,16 @@ export function initializePageApi(): void {
 
     handleTabRemoved(tabId);
     cleanupAgentsForTab(tabId);
+    // Its cached pages go with it (their sessions end with the tab's, below).
+    for (const [token, page] of [...cachedPages]) {
+      if (page.tabId !== tabId) continue;
+      clearTimeout(page.timer);
+      cachedPages.delete(token);
+    }
     // Cancels any turn in progress and kills the agent process for every
-    // ACP-backed window.ai text session this tab opened — a no-op when it
-    // opened none.
-    await cleanupAcpTextSessionsForTab(tabId, forgetTextSession);
+    // ACP-backed LanguageModel (or agent.sessions) session this tab opened
+    // — a no-op when it opened none.
+    await cleanupAcpTextSessionsForTab(tabId, forgetBothTextSessions);
     // Disconnects and forgets every MCP server this tab's page registered
     // (window.agent.mcp.register) — a no-op when it registered none.
     forgetSiteServersInTab(tabId);
@@ -363,14 +523,23 @@ export function initializePageApi(): void {
   // dropped too — tabs.onRemoved above is the backstop for the tab closing
   // outright.
   browserAPI.tabs.onUpdated?.addListener((tabId: number, changeInfo: { url?: string }) => {
-    if (changeInfo.url) forgetSiteServersOnNavigation(tabId, changeInfo.url);
+    if (!changeInfo.url) return;
+    forgetSiteServersOnNavigation(tabId, changeInfo.url);
+    // The same for agents: once the tab is on another site, its old site's
+    // agents go, and invocations waiting on them fail now.
+    forgetAgentsLeavingTab(tabId, changeInfo.url);
+    try {
+      forgetAgentsOffOriginInTab(tabId, new URL(changeInfo.url).origin);
+    } catch {
+      // Not a URL with an origin: nothing to compare.
+    }
   });
 
   // Port connection handler: the page-facing transport.
-  // Each page connection, numbered, and the latest one in each tab with when
-  // it connected: a reloaded page's old connection can close after the new one opens.
+  // Each page connection is numbered; tab-pages.ts keeps the latest one in
+  // each tab, since a reloaded page's old connection can close after the new
+  // one opens.
   let pageConnections = 0;
-  const latestTabConnection = new Map<number, { connection: number; at: number }>();
 
   browserAPI.runtime.onConnect.addListener((port: chrome.runtime.Port) => {
     if (port.name !== PORT_NAME) return;
@@ -379,20 +548,26 @@ export function initializePageApi(): void {
     const tabId = port.sender?.tab?.id;
     // Which page connection this is, in its tab (see the disconnect below).
     const connection = ++pageConnections;
-    if (tabId !== undefined) latestTabConnection.set(tabId, { connection, at: Date.now() });
+    if (tabId !== undefined) notePageConnected(tabId, connection);
     const cookieStoreId = (port.sender?.tab as (chrome.tabs.Tab & { cookieStoreId?: string }) | undefined)?.cookieStoreId;
 
     // One AbortController per in-flight request on this port, keyed by
     // request id — not just agent.run/session.promptStreaming: a page's own
     // client-side request timeout (injected.ts) now also posts
-    // {type:'abort', id} for ai.createTextSession and session.prompt, on
-    // the ACP backend, so the agent starting or a turn running doesn't
+    // {type:'abort', id} for languageModel.create/languageModel.prompt and
+    // session.prompt, on the ACP backend, so the agent starting or a turn running doesn't
     // outlive a page that's already given up waiting. The content script
     // also posts {type:'abort', id} when the page breaks a streaming
     // for-await loop (injected.ts's createStreamIterable.return()); the
     // port disconnecting (tab closed or navigated) aborts every request
     // still in flight on it.
     const runControllers = new Map<string, AbortController>();
+    // The content script says the page is going into the back/forward cache
+    // just before it closes this port, with the token that names the page.
+    let cacheToken: string | undefined;
+    // The sessions on the person's own agent this page has open: they end
+    // when it leaves, or wait for it while it's cached.
+    const ownSessions = new Set<string>();
 
     port.onMessage.addListener(async (message: { id: string; type: string; payload: unknown }) => {
       // The page's own tools (document.modelContext): its descriptor list,
@@ -413,6 +588,23 @@ export function initializePageApi(): void {
             ? { id: message.id, ok: true, result: { accepted } }
             : { id: message.id, ok: false, error: { code: 'ERR_INVALID_REQUEST', message: 'Invalid page tool list' } });
         } catch { /* Port disconnected */ }
+        return;
+      }
+
+      if (message?.type === 'page_hidden') {
+        const token = (message as { token?: unknown }).token;
+        if (typeof token === 'string' && token) cacheToken = token;
+        return;
+      }
+      if (message?.type === 'page_shown') {
+        // Back from the cache: this page takes up its own sessions again.
+        const token = (message as { token?: unknown }).token;
+        const page = typeof token === 'string' ? cachedPages.get(token) : undefined;
+        if (page && page.tabId === tabId && page.origin === origin) {
+          cachedPages.delete(token as string);
+          clearTimeout(page.timer);
+          for (const sessionId of page.sessions) ownSessions.add(sessionId);
+        }
         return;
       }
 
@@ -449,6 +641,14 @@ export function initializePageApi(): void {
           return;
         }
 
+        if (ctx.type === 'languageModel.promptStreaming') {
+          const sendEvent = (event: TransportStreamEvent) => {
+            try { port.postMessage(event); } catch { /* Port disconnected */ }
+          };
+          await handleLanguageModelPromptStreaming(ctx, sendEvent, controller.signal);
+          return;
+        }
+
         if (ctx.type === 'agent.run') {
           const sendEvent = (event: TransportStreamEvent) => {
             try { port.postMessage(event); } catch { /* Port disconnected */ }
@@ -457,7 +657,19 @@ export function initializePageApi(): void {
           return;
         }
 
-        const response = await routeMessage(ctx);
+        let response = await routeMessage(ctx);
+        if (OPENS_AGENT_SESSION.has(ctx.type)) {
+          // A cached page of this site gives up its agent slot first.
+          const busy = (r: typeof response) => !r.ok && (r as { error?: { code?: string } }).error?.code === 'ERR_AGENT_BUSY';
+          for (let token = oldestCachedPageOf(origin); busy(response) && token; token = oldestCachedPageOf(origin)) {
+            await endCachedPage(token);
+            response = await routeMessage(ctx);
+          }
+          // languageModel.create and agent.sessions.create both answer with { sessionId }.
+          const result = response.ok ? (response as { result?: unknown }).result : undefined;
+          const sessionId = typeof result === 'string' ? result : (result as { sessionId?: unknown } | undefined)?.sessionId;
+          if (typeof sessionId === 'string' && isAcpTextSession(sessionId)) ownSessions.add(sessionId);
+        }
         try {
           port.postMessage(response);
         } catch {
@@ -478,18 +690,37 @@ export function initializePageApi(): void {
       // page) or the tab closed outright — either way, every ACP-backed
       // text session this port's page opened must end, not just the ones
       // tabs.onRemoved also catches: a same-tab navigation disconnects this
-      // port without ever firing tabs.onRemoved.
-      if (tabId !== undefined) void cleanupAcpTextSessionsForTab(tabId, forgetTextSession);
+      // port without ever firing tabs.onRemoved. A page that went into the
+      // back/forward cache keeps them for a while instead, in case it's
+      // restored.
+      // Only this page's own sessions: another page's in the tab, cached or
+      // newer, aren't this disconnect's to end. One still opening is
+      // cancelled by its request's own signal, aborted above.
+      const live = [...ownSessions].filter((sessionId) => isAcpTextSession(sessionId));
+      if (tabId !== undefined && cacheToken && live.length > 0) {
+        const token = cacheToken;
+        void endCachedPage(token);
+        cachedPages.set(token, {
+          tabId,
+          origin,
+          sessions: new Set(live),
+          timer: setTimeout(() => { void endCachedPage(token); }, CACHED_PAGE_SESSION_MS),
+        });
+      } else {
+        void endSessions(live);
+      }
       // The page's agents go with it, so nothing more is delivered to this
       // tab for them once it shows another page. Only the top frame runs the
       // page API.
       if (tabId !== undefined && (port.sender?.frameId ?? 0) === 0) {
         // If a newer page in this tab has connected already, spare the
         // agents it registered: only this page's agents go.
-        const latest = latestTabConnection.get(tabId);
+        const latest = latestPage(tabId);
         const newerPageSince = latest && latest.connection !== connection ? latest.at : undefined;
-        if (newerPageSince === undefined) latestTabConnection.delete(tabId);
+        if (newerPageSince === undefined) forgetLatestPage(tabId);
         forgetAgentsInTab(tabId, newerPageSince);
+        forgetPageAgentsInTab(tabId, newerPageSince);
+        failInvocationsForTab(tabId, newerPageSince);
       }
     });
   });

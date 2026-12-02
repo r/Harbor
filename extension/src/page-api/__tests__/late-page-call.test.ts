@@ -16,7 +16,8 @@ const host = vi.hoisted(() => ({ callTool: vi.fn() }));
 
 vi.mock('../../llm/chat', () => ({ bridgeChat: vi.fn() }));
 vi.mock('../../llm/bridge-client', () => ({
-  bridgeRequest: vi.fn(),
+  bridgeRequest: vi.fn(async (method: string) =>
+    method === 'llm.list_configured_models' ? { models: [{ name: 'test', model_id: 'ollama:test' }] } : {}),
   bridgeStreamRequest: vi.fn(),
   getBridgeConnectionState: vi.fn(() => ({ connected: false, bridgeReady: false, error: undefined })),
   checkBridgeHealth: vi.fn(async () => false),
@@ -48,6 +49,7 @@ let showPermissionPrompt: ReturnType<typeof vi.fn>;
 let bridgeChat: ReturnType<typeof vi.fn>;
 let bridgeRequest: ReturnType<typeof vi.fn>;
 let bridgeStreamRequest: ReturnType<typeof vi.fn>;
+let isNativeBridgeReady: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -75,8 +77,12 @@ beforeEach(async () => {
   const bridge = await import('../../llm/bridge-client');
   bridgeRequest = vi.mocked(bridge.bridgeRequest);
   bridgeStreamRequest = vi.mocked(bridge.bridgeStreamRequest);
-  bridgeRequest.mockImplementation(async (method: string, params?: unknown) =>
-    method === 'llm.model_locality' ? { is_local: (params as { model?: string } | undefined)?.model?.startsWith('ollama:') === true } : { default_model: 'ollama:test' });
+  bridgeRequest.mockImplementation(async (method: string, params?: unknown) => {
+    if (method === 'llm.model_locality') return { is_local: (params as { model?: string } | undefined)?.model?.startsWith('ollama:') === true };
+    if (method === 'llm.list_configured_models') return { models: [{ name: 'test', model_id: 'ollama:test' }] };
+    return { default_model: 'ollama:test' };
+  });
+  isNativeBridgeReady = vi.mocked((await import('../../llm/native-bridge')).isNativeBridgeReady);
   bridgeChat.mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }], model: 'ollama:test' });
   initializePageApi();
 });
@@ -129,41 +135,24 @@ function allowAfter(giveUp: () => void) {
 const chatCalls = () => bridgeChat.mock.calls.length;
 
 describe('a page call the page gave up on is not performed after a late Allow', () => {
-  it('agent.tools.call', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
+  it("a LanguageModel session's prompt()", async () => {
     const page = connectPort(`${ORIGIN}/page`);
-    let id = '';
-    allowAfter(() => page.abort(id));
-    id = page.send('agent.tools.call', { tool: TOOL, args: {} });
-    const reply = await page.reply(id);
-    expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
-    expect(reply.ok).toBe(false);
-    expect(host.callTool).not.toHaveBeenCalled();
-  });
-
-  it("a window.ai session's prompt()", async () => {
-    const page = connectPort(`${ORIGIN}/page`);
-    const created = await page.request('ai.createTextSession', { model: 'ollama:test' });
+    // languageModel.create checks availability itself;
+    // this file's bridge mock otherwise reports not-ready, which isn't
+    // this test's concern.
+    isNativeBridgeReady.mockReturnValueOnce(true);
+    const created = await page.request('languageModel.create', {});
     expect(created.ok, created.error?.message).toBe(true);
-    const sessionId = created.result as string;
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
     await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'model.prompt.local' }]);
     let id = '';
     allowAfter(() => page.abort(id));
-    id = page.send('session.prompt', { sessionId, input: 'hi' });
+    id = page.send('languageModel.prompt', { sessionId, input: 'hi' });
     const reply = await page.reply(id);
     expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
     expect(reply.ok).toBe(false);
     expect(chatCalls()).toBe(0);
-  });
-
-  it('an Allow in time still runs the tool', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
-    showPermissionPrompt.mockResolvedValueOnce({ granted: true, grantType: 'granted-once' });
-    const page = connectPort(`${ORIGIN}/page`);
-    const reply = await page.request('agent.tools.call', { tool: TOOL, args: {} });
-    expect(reply.ok, reply.error?.message).toBe(true);
-    expect(host.callTool).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -206,11 +195,11 @@ describe('a streaming prompt the page cancelled while Harbor asked', () => {
 
 describe('creating a session the page gave up on', () => {
   it('creates no session after a late Allow', async () => {
-    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'tool.call' }]);
+    await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'browser.read.activeTab' }]);
     const page = connectPort(`${ORIGIN}/page`);
     let id = '';
     allowAfter(() => page.abort(id));
-    id = page.send('agent.sessions.create', { capabilities: { tools: [TOOL] } });
+    id = page.send('agent.sessions.create', { capabilities: { browser: ['read'] } });
     const reply = await page.reply(id);
     expect(showPermissionPrompt).toHaveBeenCalledTimes(1);
     expect(reply.ok).toBe(false);
@@ -262,10 +251,11 @@ describe('a streaming prompt the page stops reading mid-response', () => {
       released();
     });
     const page = connectPort(`${ORIGIN}/page`);
-    const created = await page.request('ai.createTextSession', { model: 'ollama:test' });
-    const sessionId = created.result as string;
+    isNativeBridgeReady.mockReturnValueOnce(true);
+    const created = await page.request('languageModel.create', {});
+    const sessionId = (created.result as { sessionId: string }).sessionId;
 
-    const id = page.send('session.promptStreaming', { sessionId, input: 'hi' });
+    const id = page.send('languageModel.promptStreaming', { sessionId, input: 'hi' });
     await vi.waitFor(() => expect(modelSignal).toBeDefined());
     page.abort(id);
 

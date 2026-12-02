@@ -1,10 +1,11 @@
+import { LabelFlow } from '../../policy/label-flow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agent as buildAgentApp, AGENT_METHODS, type AgentApp, type StopReason } from '@agentclientprotocol/sdk';
 
 // A maintainer decision: a site may have at most
 // PER_SITE_AGENT_LIMIT (2) live ACP agents at once, counting a
-// `window.agent.run` while it's running and a `window.ai` text session for
-// its whole life together. A createTextSession or agent.run over the cap
+// `window.agent.run` while it's running and a `LanguageModel` session for
+// its whole life together. A languageModel.create or agent.run over the cap
 // fails with ERR_AGENT_BUSY before acp.open is ever called. The bridge's
 // own global 8-agent cap (bridge-rs/src/acp/mod.rs's MAX_LIVE_AGENTS, coded
 // "agent_cap" on its fatal error) maps to the same ERR_AGENT_BUSY, worded
@@ -12,7 +13,7 @@ import { agent as buildAgentApp, AGENT_METHODS, type AgentApp, type StopReason }
 // docs/ACP_BACKEND_DESIGN.md sections 2 and 3.
 //
 // These drive AcpAgentBackend.run() directly (as acp-backend.test.ts does)
-// and ai.handleAiCreateTextSession/handleSessionDestroy directly (as
+// and lm.handleLanguageModelCreate/handleLanguageModelDestroy directly (as
 // acp-text-session.test.ts does), against a fake bridge whose "agent" side
 // is a real ACP SDK AgentApp, so the two backends' shared accounting is
 // exercised through genuine ACP JSON-RPC on both sides.
@@ -27,8 +28,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../handlers', () => ({ hasPermission: mocks.hasPermission }));
 vi.mock('../handlers/permission-handlers', async (importOriginal) => ({
   ...(await importOriginal<object>()), hasPermission: mocks.hasPermission,
+  // The real ensureConsent's own internal hasPermission call is bound to
+  // permission-handlers.ts's own module-scope function, not this mock's
+  // override, so languageModel.create needs its own stand-in here too.
+  ensureConsent: async (ctx: { origin: string; tabId?: number }, scope: string) =>
+    (await mocks.hasPermission(ctx.origin, scope, ctx.tabId))
+      ? null : { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` },
 }));
 vi.mock('../harbor-core', () => ({
+  createLabelFlow: () => new LabelFlow(),
+  checkAgentPromptAction: async () => null,
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null),
@@ -40,8 +51,6 @@ vi.mock('../harbor-core', () => ({
   isModelPromptGrantedForAgent: async () => true,
   // This file is about the per-site agent cap, not site-registered MCP
   // servers — no origin here registered any.
-  listSiteServersForAcp: () => [],
-  policyAllowsSiteToolsForAcp: async () => true,
 }));
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../policy/feature-flags')>()),
@@ -64,6 +73,7 @@ import type { AgentRunRequest } from '../agent-backend';
 import type { StreamToken } from '../types';
 import type { AcpBridgeEvent } from '../harbor-core';
 import * as ai from '../handlers/ai-handlers';
+import * as lm from '../handlers/language-model-handlers';
 import type { RequestContext } from '../handlers/types';
 
 const AGENT_ID = 'test-agent';
@@ -163,15 +173,15 @@ describe('the per-site agent cap', () => {
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(1);
 
     // One text session fits under the cap (this run + this session = 2).
-    const created1 = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
+    const created1 = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
     expect(created1.ok).toBe(true);
-    const sessionId1 = (created1 as { result: string }).result;
+    const sessionId1 = (created1 as { result: { sessionId: string } }).result.sessionId;
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(2);
 
     // A second text session — which would be a 3rd agent — is refused
     // before acp.open.
     const openCallsBefore = bridge.openCalls.length;
-    const created2 = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
+    const created2 = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
     expect(created2).toMatchObject({
       ok: false,
       error: { code: 'ERR_AGENT_BUSY', message: `This site already has ${PER_SITE_AGENT_LIMIT} agents running` },
@@ -183,19 +193,19 @@ describe('the per-site agent cap', () => {
     await runPromise;
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(1);
 
-    const created3 = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
+    const created3 = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
     expect(created3.ok).toBe(true);
-    const sessionId3 = (created3 as { result: string }).result;
+    const sessionId3 = (created3 as { result: { sessionId: string } }).result.sessionId;
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(2);
 
-    await ai.handleSessionDestroy(ctx('session.destroy', { sessionId: sessionId1 }));
-    await ai.handleSessionDestroy(ctx('session.destroy', { sessionId: sessionId3 }));
+    await lm.handleLanguageModelDestroy(ctx('languageModel.destroy', { sessionId: sessionId1 }));
+    await lm.handleLanguageModelDestroy(ctx('languageModel.destroy', { sessionId: sessionId3 }));
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(0);
   });
 
   it('frees a text session\'s slot when the tab (or port) that opened it goes away, not only on an explicit destroy', async () => {
     registerSimpleAgent(mocks.bridge.current!);
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}, { tabId: 42 }));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}, { tabId: 42 }));
     expect(created.ok).toBe(true);
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(1);
 
@@ -212,7 +222,7 @@ describe('the per-site agent cap', () => {
       .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: 's' }));
     bridge.registerAgent(AGENT_ID, app, {});
 
-    const created = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}));
+    const created = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}));
     expect(created).toMatchObject({ ok: false, error: { code: 'ERR_AGENT_FAILED' } });
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(0);
   });
@@ -224,13 +234,13 @@ describe('the per-site agent cap', () => {
     const runs = controllers.map((c) => collect(backend, baseRunRequest(), c.signal));
     expect(liveAgentCountForOrigin(ORIGIN)).toBe(PER_SITE_AGENT_LIMIT);
 
-    const other = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', {}, { origin: 'https://other.test' }));
+    const other = await lm.handleLanguageModelCreate(ctx('languageModel.create', {}, { origin: 'https://other.test' }));
     expect(other.ok).toBe(true);
     expect(liveAgentCountForOrigin('https://other.test')).toBe(1);
 
     controllers.forEach((c) => c.abort());
     await Promise.all(runs);
-    await ai.handleSessionDestroy(ctx('session.destroy', { sessionId: (other as { result: string }).result }, { origin: 'https://other.test' }));
+    await lm.handleLanguageModelDestroy(ctx('languageModel.destroy', { sessionId: (other as { result: { sessionId: string } }).result.sessionId }, { origin: 'https://other.test' }));
   });
 });
 

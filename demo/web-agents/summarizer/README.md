@@ -13,25 +13,26 @@ This demo showcases the minimal Web Agent API usage needed to:
 ## API Usage
 
 ```javascript
-// Request permissions
+// Request the one permission LanguageModel.create() doesn't ask for itself
 await window.agent.requestPermissions({
-  scopes: ['model:prompt', 'browser:activeTab.read'],
+  scopes: ['browser:activeTab.read'],
   reason: 'Summarize the current page'
 });
 
 // Get page content using Readability
 const tab = await window.agent.browser.activeTab.readability();
 
-// Create a session with a summarization prompt
-const session = await window.ai.createTextSession({
-  systemPrompt: 'Summarize clearly and concisely.'
+// Create a session with a summarization prompt; this shows its own
+// permission prompt for model:prompt
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'Summarize clearly and concisely.' }]
 });
 
 // Generate the summary
 const summary = await session.prompt(tab.text);
 
 // Clean up
-await session.destroy();
+session.destroy();
 ```
 
 ## Running the Demo
@@ -51,7 +52,7 @@ await session.destroy();
 
 | Scope | Description |
 |-------|-------------|
-| `model:prompt` | Basic text generation using the configured LLM |
+| `model:prompt` | Basic text generation using the configured LLM; `LanguageModel.create()` requests this itself |
 | `browser:activeTab.read` | Read the content of the currently active tab |
 
 ## Files

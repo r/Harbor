@@ -13,7 +13,7 @@ describe('Web Agent API mock', () => {
   beforeEach(() => {
     mock = installWebAgentsMock(globalThis);
     mock.permissions.grantAll();
-    mock.ai.textSessionResponse = 'Hello from mock';
+    mock.languageModel.textSessionResponse = 'Hello from mock';
     mock.agent.runOutput = 'Task completed.';
   });
 
@@ -30,19 +30,19 @@ describe('Web Agent API mock', () => {
     expect(result.scopes['model:prompt']).toBe('granted-always');
   });
 
-  it('createTextSession().prompt() returns configured response', async () => {
-    const session = await globalThis.ai.createTextSession();
+  it('LanguageModel.create().prompt() returns configured response', async () => {
+    const session = await globalThis.LanguageModel.create();
     try {
       const reply = await session.prompt('Hi');
       expect(reply).toBe('Hello from mock');
     } finally {
-      await session.destroy();
+      session.destroy();
     }
   });
 
-  it('promptStreaming() yields text chunks in order and ends', async () => {
-    mock.ai.textSessionStreamTokens = ['Hello', '', ' world'];
-    const session = await globalThis.ai.createTextSession();
+  it('promptStreaming() yields text deltas in order and ends', async () => {
+    mock.languageModel.textSessionStreamTokens = ['Hello', '', ' world'];
+    const session = await globalThis.LanguageModel.create();
     const chunks = [];
     for await (const chunk of session.promptStreaming('Hi')) {
       chunks.push(chunk);
@@ -50,12 +50,18 @@ describe('Web Agent API mock', () => {
     expect(chunks).toEqual(['Hello', ' world']);
   });
 
-  it('promptStreaming() rejects a failed read with the configured error', async () => {
-    const failure = { code: 'ERR_MODEL_FAILED', message: 'Model unavailable' };
-    mock.ai.nextError = failure;
-    const session = await globalThis.ai.createTextSession();
+  it('promptStreaming() errors a failed read with the configured error', async () => {
+    mock.languageModel.nextError = { message: 'Model unavailable' };
+    const session = await globalThis.LanguageModel.create();
     const reader = session.promptStreaming('Hi')[Symbol.asyncIterator]();
-    await expect(reader.next()).rejects.toMatchObject(failure);
+    await expect(reader.next()).rejects.toMatchObject({ name: 'OperationError', message: 'Model unavailable' });
+  });
+
+  it('LanguageModel.availability() reflects the configured state', async () => {
+    expect(await globalThis.LanguageModel.availability()).toBe('available');
+    mock.languageModel.availability = 'unavailable';
+    expect(await globalThis.LanguageModel.availability()).toBe('unavailable');
+    await expect(globalThis.LanguageModel.create()).rejects.toMatchObject({ name: 'NotSupportedError' });
   });
 
   it('agent.run() yields final event with configured output', async () => {
@@ -68,17 +74,7 @@ describe('Web Agent API mock', () => {
     expect(final.output).toBe('Task completed.');
   });
 
-  it('tools.list() returns configured tools', async () => {
-    const tools = await globalThis.agent.tools.list();
-    expect(tools.length).toBeGreaterThan(0);
-    expect(tools[0].name).toBe('mock-server/echo');
-  });
-
-  it('tools.call() returns configured result', async () => {
-    const result = await globalThis.agent.tools.call({
-      tool: 'mock-server/echo',
-      args: { message: 'hi' },
-    });
-    expect(result).toEqual({ result: 'mock result' });
+  it('window.agent.tools is gone, with no alias', async () => {
+    expect(globalThis.agent.tools).toBeUndefined();
   });
 });

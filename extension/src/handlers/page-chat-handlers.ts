@@ -127,9 +127,9 @@ export function registerPageChatHandlers(): void {
           // and `session.prompt()` below creates a second one of its own
           // (AcpTextSession's own per-turn `requireAgentPromptAction` —
           // page-api/acp-text-session.ts). That's intentional, not an
-          // oversight: it's the same shape a `window.ai` text session
+          // oversight: it's the same shape a `LanguageModel` session
           // already has, just with its first half audited too. A
-          // `window.ai` prompt's own first check (`resolveTextSession`'s
+          // `LanguageModel` prompt's own first check (`resolveTextSession`'s
           // `hasPermission`) is a raw grant read with no audit trail of
           // its own, so its *one* audited record comes entirely from the
           // per-turn check; page chat's own gate, unlike that one, can
@@ -138,7 +138,7 @@ export function registerPageChatHandlers(): void {
           // instead), so it has to go through `requireAction` — and so be
           // audited — to do that. Making the per-turn check skip its own
           // audit for *this* caller only would need threading a flag
-          // through the shared `AcpTextSession` that `window.ai` and
+          // through the shared `AcpTextSession` that `LanguageModel` and
           // `agent.run` don't have a use for, and risks quietly weakening
           // the "every turn is audited" guarantee that's the whole point
           // of `model.prompt.agent` (ACP_BACKEND_DESIGN.md decision 6) for
@@ -272,7 +272,7 @@ export function registerPageChatHandlers(): void {
   // chat exists, and keeps it open for as long as that document does; the
   // port disconnects exactly when the document really goes away (a
   // reload, a real navigation, or the tab closing), the same signal a
-  // `window.ai` session's own port already relies on
+  // `LanguageModel` session's own port already relies on
   // (page-api/background.ts). `tabs.onRemoved` stays as a backstop for
   // the tab-closing case, in case a port's disconnect event is ever slow
   // to arrive relative to the tab actually going away.
@@ -312,7 +312,7 @@ export function registerPageChatHandlers(): void {
 
   // Switching `harbor_agent_backend` ends work already running on the
   // backend being left, not just changes what the next message uses — the
-  // same kind of teardown page-api/background.ts does for window.ai text
+  // same kind of teardown page-api/background.ts does for LanguageModel
   // sessions, but over this module's own sessions.
   if (browserAPI.storage?.onChanged) {
     browserAPI.storage.onChanged.addListener(async (changes: Record<string, unknown>, area: string) => {

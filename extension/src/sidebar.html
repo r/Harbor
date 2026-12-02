@@ -877,8 +877,6 @@
       }
       .session-item.explicit {
       }
-      .session-item.implicit {
-      }
       .session-item.terminated {
         opacity: 0.6;
       }
@@ -1061,6 +1059,11 @@
           </div>
         </div>
         <div class="panel-body collapsed" id="activity-body">
+          <div style="font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); margin-bottom: var(--space-1);">Your agent</div>
+          <div id="agent-turns-list" style="margin-bottom: var(--space-3);">
+            <div class="empty-state">Loading…</div>
+          </div>
+          <div style="font-size: var(--text-xs); font-weight: 600; color: var(--color-text-secondary); margin-bottom: var(--space-1);">Harbor's decisions</div>
           <div id="activity-summary" style="font-size: var(--text-xs); color: var(--color-text-secondary); margin-bottom: var(--space-2);">Loading…</div>
           <div id="activity-list">
             <div class="empty-state">No activity yet.</div>
@@ -1095,7 +1098,7 @@
             <div class="feature-flag-info">
               <div class="feature-flag-name">Text generation</div>
               <div class="feature-flag-desc">Sites can send prompts to an AI and get responses back. This is the basic building block for any AI-powered feature.</div>
-              <div class="feature-flag-api"><code>window.ai.prompt()</code></div>
+              <div class="feature-flag-api"><code>LanguageModel.prompt()</code></div>
             </div>
             <label class="toggle-switch">
               <input type="checkbox" id="flag-textGeneration" checked />
@@ -1105,8 +1108,8 @@
           <div class="feature-flag-item">
             <div class="feature-flag-info">
               <div class="feature-flag-name">Tool access</div>
-              <div class="feature-flag-desc">The site's code can call specific tools directly—e.g., "call the Gmail tool to fetch inbox." The developer decides exactly which tools run and when.</div>
-              <div class="feature-flag-api"><code>agent.tools.list()</code> <code>agent.tools.call()</code></div>
+              <div class="feature-flag-desc">The site's code can register its own tool server, giving your agent tools scoped to that site. The developer decides what the server offers; your agent's own tools stay under your settings.</div>
+              <div class="feature-flag-api"><code>agent.mcp.register()</code></div>
             </div>
             <label class="toggle-switch">
               <input type="checkbox" id="flag-toolAccess" checked />

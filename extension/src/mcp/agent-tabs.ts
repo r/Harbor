@@ -28,7 +28,7 @@ export const AGENT_TABS_LIMITS = Object.freeze({
 });
 
 const SETTING_OFF_MESSAGE =
-  "Turn on 'Agents outside the browser' in Harbor's Agent panel to let your agent open and use pages.";
+  "Harbor hasn't allowed this yet. Ask the person to turn on 'Let your agent open and use pages' in Harbor's sidebar, under Settings > Your agent outside the browser.";
 
 export interface AgentTabsRequest {
   agentId: unknown;
@@ -39,11 +39,18 @@ export interface AgentTabsRequest {
 
 interface PageToolListing {
   generation: number;
-  tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
+  tools: Array<{
+    name: string;
+    title?: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    outputSchema?: Record<string, unknown>;
+    annotations?: Record<string, unknown>;
+  }>;
 }
 
 export interface AgentTabsDeps {
-  /** Whether "Agents outside the browser" is on. */
+  /** Whether "Let your agent open and use pages" is on. */
   isEnabled(): Promise<boolean>;
   /** Open `url` in a new, focused tab; resolves to its tab id. */
   createTab(url: string): Promise<number>;
@@ -65,7 +72,7 @@ interface AgentTab {
   owner: string | { shared: true };
 }
 
-type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: true; structuredContent?: Record<string, unknown> };
+type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: true; structuredContent?: Record<string, unknown>; _meta?: Record<string, unknown> };
 
 function errorResult(message: string): ToolResult {
   return { content: [{ type: 'text', text: message }], isError: true };
@@ -87,6 +94,17 @@ function originOf(url: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** Where a page's tool came from, from the browser's own record of the page (never the site's own text). */
+function provenance(origin: string) {
+  return { 'harbor/provenance': { source: 'page-tool', origin } };
+}
+
+function describedBy(origin: string, description: string): string {
+  const host = new URL(origin).host;
+  const text = description.trim();
+  return text ? `From ${host}: ${text}` : `From ${host}.`;
 }
 
 function randomHandle(): string {
@@ -213,7 +231,17 @@ export function createAgentTabs(deps: AgentTabsDeps) {
       return errorResult("Harbor's policy doesn't allow this page's tools.");
     }
     const listing = deps.listPageTools(entry.tabId, origin);
-    const tools = listing?.tools ?? [];
+    // title, outputSchema and annotations are the page's own, passed on as
+    // MCP's Tool fields so the agent can weigh them; Harbor's gates don't.
+    const tools = (listing?.tools ?? []).map((t) => ({
+      name: t.name,
+      ...(t.title !== undefined ? { title: t.title } : {}),
+      description: describedBy(origin, t.description),
+      inputSchema: t.inputSchema,
+      ...(t.outputSchema !== undefined ? { outputSchema: t.outputSchema } : {}),
+      ...(t.annotations !== undefined ? { annotations: t.annotations } : {}),
+      _meta: provenance(origin),
+    }));
     const text = tools.length === 0
       ? 'This page offers no tools (yet). If it is still loading, try again shortly.'
       : JSON.stringify(tools);
@@ -232,9 +260,9 @@ export function createAgentTabs(deps: AgentTabsDeps) {
     const input = isRecord(params.input) ? params.input : {};
     try {
       const result = await deps.callPageTool({ origin, tabId: entry.tabId, generation: listing.generation, name, input });
-      return toolCallResult(result);
+      return { ...toolCallResult(result), _meta: provenance(origin) };
     } catch (e) {
-      return errorResult(e instanceof Error && e.message ? e.message : 'Page tool failed');
+      return { ...errorResult(e instanceof Error && e.message ? e.message : 'Page tool failed'), _meta: provenance(origin) };
     }
   }
 

@@ -1,6 +1,6 @@
 /**
  * Playwright fixtures that load the Harbor extension so every page has
- * window.ai and window.agent. Use with playwright.harbor.config.example.ts.
+ * LanguageModel and window.agent. Use with playwright.harbor.config.example.ts.
  *
  * Set HARBOR_EXTENSION_PATH (path to the unpacked extension directory). If
  * unset, context launches without the extension.
@@ -9,7 +9,7 @@
  *   import { test, expect } from './harbor-test/fixtures/harbor.js';
  *   test('page has the Web Agent API', async ({ page }) => {
  *     await page.goto('http://localhost:3000/my-app');
- *     const has = await page.evaluate(() => typeof (window as any).ai !== 'undefined');
+ *     const has = await page.evaluate(() => typeof (window as any).agent !== 'undefined');
  *     expect(has).toBe(true);
  *   });
  */
@@ -20,7 +20,7 @@ import fs from 'fs';
 import os from 'os';
 
 if (process.env.WEB_AGENTS_EXTENSION_PATH) {
-  console.log('[harbor-test] WEB_AGENTS_EXTENSION_PATH is no longer needed: Harbor serves window.ai and window.agent itself. Ignoring it.');
+  console.log('[harbor-test] WEB_AGENTS_EXTENSION_PATH is no longer needed: Harbor serves LanguageModel and window.agent itself. Ignoring it.');
 }
 
 const harborPath = process.env.HARBOR_EXTENSION_PATH || '';

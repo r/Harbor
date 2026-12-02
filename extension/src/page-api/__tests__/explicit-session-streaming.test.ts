@@ -6,13 +6,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 const mocks = vi.hoisted(() => ({
   harborRequest: vi.fn(), harborStreamRequest: vi.fn(), hasPermission: vi.fn(), getPermissions: vi.fn(),
 }));
-vi.mock('../harbor-core', () => ({
+vi.mock('../harbor-core', async () => {
+  const { LabelFlow } = await import('../../policy/label-flow');
+  return ({
+  createLabelFlow: () => new LabelFlow(),
+  getSessionLabelFlow: vi.fn(() => new LabelFlow()),
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null),
   onHarborSessionEnded: vi.fn(() => () => {}),
   harborRequest: mocks.harborRequest, harborStreamRequest: mocks.harborStreamRequest,
-}));
+  });
+});
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getFeatureFlags: async () => ({
@@ -30,7 +37,7 @@ vi.mock('../handlers', async () => {
     recordExplicitPrompt: ai.recordExplicitPrompt,
     restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(),
     isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-    cleanupAgentsForTab: vi.fn(), agentInvocationTabs: new Map(),
+    cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
   };
 });
 
@@ -77,7 +84,7 @@ beforeEach(() => {
       const s = harbor.get(p.sessionId);
       if (!s || s.terminated) throw new Error('Session not found');
       if (s.origin !== p.origin) throw new Error('Session belongs to different origin');
-      return { session: { capabilities: { hasLLM: s.hasLLM, toolCount: 0, hasBrowserAccess: false } } };
+      return { session: { capabilities: { hasLLM: s.hasLLM, hasBrowserAccess: false } } };
     }
     if (method === 'session.recordUsage') return {};
     if (method === 'session.terminate') { const s = harbor.get(p.sessionId); if (s) s.terminated = true; return { terminated: !!s }; }
@@ -123,7 +130,7 @@ describe('promptStreaming on explicit sessions', () => {
     const evs = await stream(id);
     expect(evs.map((e: any) => e.event.type)).toEqual(['token', 'token', 'done']);
     expect(mocks.harborStreamRequest).toHaveBeenCalledWith('llm.chatStream', expect.objectContaining({
-      messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'Hi' }], model: 'm' }), 'st', expect.any(AbortSignal));
+      messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'Hi' }], model: 'm' }), 'st', expect.any(AbortSignal), expect.anything());
   });
   it('refuses another origin without reaching the model', async () => {
     const id = await create();
@@ -143,18 +150,9 @@ describe('promptStreaming on explicit sessions', () => {
     expect(mocks.harborStreamRequest).not.toHaveBeenCalled();
   });
   it('refuses a session without llm', async () => {
-    const id = await create({ tools: ['a/b'] });
+    const id = await create({});
     expect(errCode(await stream(id))).toBe('ERR_PERMISSION_DENIED');
     expect(mocks.harborStreamRequest).not.toHaveBeenCalled();
-  });
-  it('implicit sessions still stream without a Harbor session lookup', async () => {
-    const r = await ai.handleAiCreateTextSession(ctx('ai.createTextSession', { systemPrompt: 'X' })) as any;
-    const evs = await stream(r.result);
-    expect(evs.at(-1).event.type).toBe('done');
-    expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.get');
-    // other origin still refused for implicit
-    postMessage.mockClear();
-    expect(errCode(await stream(r.result, 'https://evil.test'))).toBe('ERR_PERMISSION_DENIED');
   });
   it('ignores session.destroy from another origin', async () => {
     const id = await create();

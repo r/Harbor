@@ -150,7 +150,6 @@ describe('lookupOriginGrant', () => {
   describe('typed-to-legacy mapping', () => {
     it('exposes the mapping for diagnostic use', () => {
       const map = __testing.TYPED_TO_LEGACY;
-      expect(map['model.list']).toEqual(['model:list']);
       expect(map['browser.read.activeTab']).toEqual(['browser:activeTab.read']);
       expect(map['network.egress.cross_origin']).toEqual(['web:fetch']);
       expect(map['model.prompt.agent']).toEqual(['model:prompt']);

@@ -97,9 +97,9 @@
     <h2 id="prompt-api">3. Prompt API + WebMCP, alone</h2>
     <p>
       The standards-track answer is two complementary drafts. Chrome's Prompt API
-      gives the page a <code>window.ai</code>-shaped object backed by a browser-bundled
+      gives the page a <code>window.LanguageModel</code>-shaped object backed by a browser-bundled
       model. W3C's WebMCP draft lets the page declare tools an agent can call:
-      <code>navigator.modelContext.addTool</code>.
+      <code>document.modelContext.registerTool</code>.
     </p>
     <p>
       Each is good. Each is partial.
@@ -118,7 +118,7 @@
     <p>
       The fourth shape is the one we're proposing. The browser as the broker. The
       page asks; the browser decides. The user picks the model — local, hosted,
-      self-run — and the browser routes <code>window.ai</code> to it. The page
+      self-run — and the browser routes <code>LanguageModel</code> to it. The page
       declares its tools, or the user attaches their own MCP servers, and the
       browser brokers what each agent run is allowed to see and do.
     </p>

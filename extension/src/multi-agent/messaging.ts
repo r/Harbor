@@ -16,6 +16,8 @@ import type {
   AgentInvocationRequest,
   AgentInvocationResponse,
   AgentEvent,
+  AgentProvenance,
+  RegisteredAgent,
 } from './types';
 import {
   getAgent,
@@ -27,20 +29,39 @@ import {
 
 // Message handlers registered by agents
 type MessageHandler = (message: AgentMessage) => void;
-type InvocationHandler = (request: AgentInvocationRequest, fromAgentId: AgentId, traceId?: string) => Promise<AgentInvocationResponse>;
+/**
+ * `signal` aborts when the invocation is over for the caller: it timed out,
+ * or the caller stopped waiting. The handler should stop work then; any
+ * answer it gives later is dropped.
+ */
+type InvocationHandler = (
+  request: AgentInvocationRequest,
+  fromAgentId: AgentId,
+  traceId?: string,
+  signal?: AbortSignal,
+) => Promise<AgentInvocationResponse>;
 type EventHandler = (event: AgentEvent) => void;
 
 const messageHandlers = new Map<AgentId, MessageHandler>();
 const invocationHandlers = new Map<AgentId, InvocationHandler>();
 const eventSubscriptions = new Map<string, Set<AgentId>>(); // eventType -> agentIds
 
-// Pending invocations waiting for response
-interface PendingInvocation {
-  resolve: (response: AgentInvocationResponse) => void;
-  reject: (error: Error) => void;
-  timeout: ReturnType<typeof setTimeout>;
+/** An invocation's wait when the caller doesn't say. */
+export const DEFAULT_INVOCATION_TIMEOUT_MS = 30_000;
+/** The longest an invocation may wait, whatever the caller asks for. */
+export const MAX_INVOCATION_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * How long an invocation waits for its handler: the caller's timeout, capped
+ * at MAX_INVOCATION_TIMEOUT_MS, or the default when it gives none (or
+ * something that isn't a positive number).
+ */
+export function invocationTimeoutMs(requested?: unknown): number {
+  if (typeof requested !== 'number' || Number.isNaN(requested) || requested <= 0) {
+    return DEFAULT_INVOCATION_TIMEOUT_MS;
+  }
+  return Math.min(requested, MAX_INVOCATION_TIMEOUT_MS);
 }
-const pendingInvocations = new Map<string, PendingInvocation>();
 
 // Message ID counter
 let messageIdCounter = 0;
@@ -112,6 +133,15 @@ export function unsubscribeFromAllEvents(agentId: AgentId): void {
 // =============================================================================
 
 /**
+ * Which site's agent sent an answer, from Harbor's registry. Always set by
+ * Harbor, after anything the agent returned, so an agent can't claim another
+ * site's provenance.
+ */
+function provenanceOf(agent: RegisteredAgent): AgentProvenance {
+  return { source: 'agent', origin: agent.origin, agentId: agent.id };
+}
+
+/**
  * Send a message from one agent to another. No permission check here: the
  * caller (`handleAgentsSend`) checks a cross-origin recipient's site first.
  */
@@ -143,6 +173,7 @@ export async function sendMessage(
     type: 'event',
     payload,
     timestamp: Date.now(),
+    provenance: provenanceOf(fromAgent),
   };
 
   const handler = messageHandlers.get(toAgentId);
@@ -171,6 +202,7 @@ export async function invokeAgent(
   request: AgentInvocationRequest,
   fromAgentId: AgentId,
   traceId?: string,
+  callerSignal?: AbortSignal,
 ): Promise<AgentInvocationResponse> {
   const trace = traceId || 'no-trace';
   const startTime = Date.now();
@@ -199,7 +231,7 @@ export async function invokeAgent(
   if (!toAgent.acceptsInvocations) {
     return {
       success: false,
-      error: { code: 'ERR_NOT_ACCEPTED', message: 'Target agent does not accept invocations' },
+      error: { code: 'ERR_AGENT_NOT_ACCEPTING', message: 'Target agent does not accept invocations' },
       executionTime: Date.now() - startTime,
     };
   }
@@ -209,7 +241,7 @@ export async function invokeAgent(
     console.log(`[TRACE ${trace}] ERROR - no handler for ${request.agentId}`);
     return {
       success: false,
-      error: { code: 'ERR_NO_HANDLER', message: 'Target agent has no invocation handler' },
+      error: { code: 'ERR_AGENT_NOT_ACCEPTING', message: 'Target agent has no invocation handler' },
       executionTime: Date.now() - startTime,
     };
   }
@@ -218,32 +250,67 @@ export async function invokeAgent(
   recordInvocationMade(fromAgentId);
   recordInvocationReceived(request.agentId);
 
-  // Execute with timeout
-  const timeout = request.timeout || 30000;
-  
+  const timeout = invocationTimeoutMs(request.timeout);
+  // Aborts when the invocation is over for the caller: its timeout ran
+  // out, or the caller stopped waiting. The handler hears it through
+  // `signal`, so the target's page can stop work.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onCallerAbort: (() => void) | undefined;
+  const over = new Promise<AgentInvocationResponse['error']>((resolve) => {
+    timer = setTimeout(() => {
+      resolve({ code: 'ERR_TIMEOUT', message: 'Invocation timed out' });
+    }, timeout);
+    onCallerAbort = () => resolve({ code: 'ERR_ABORTED', message: 'The caller stopped waiting' });
+    if (callerSignal?.aborted) onCallerAbort();
+    else callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  });
+
   try {
-    const result = await Promise.race([
-      handler(request, fromAgentId, trace),
-      new Promise<AgentInvocationResponse>((_, reject) => {
-        setTimeout(() => reject(new Error('Invocation timeout')), timeout);
-      }),
+    const outcome = await Promise.race([
+      handler({ ...request, timeout }, fromAgentId, trace, controller.signal).then((result) => ({ result })),
+      over.then((error) => ({ error })),
     ]);
+    if ('error' in outcome) {
+      controller.abort();
+      return { success: false, error: outcome.error, executionTime: Date.now() - startTime };
+    }
+    const result = outcome.result;
     console.log(`[TRACE ${trace}] Handler returned, success: ${result.success}`);
 
+    // Whatever provenance the answer claims is replaced. Only an answer the
+    // agent gave says whose it is; when Harbor answered instead (the
+    // agent's page was gone, or the call couldn't be delivered), there's no
+    // agent to name.
+    const { provenance: _claimed, ...answer } = result;
     return {
-      ...result,
+      ...answer,
       executionTime: Date.now() - startTime,
+      ...(agentAnswered(result) ? { provenance: provenanceOf(toAgent) } : {}),
     };
   } catch (error) {
+    controller.abort();
     return {
       success: false,
       error: {
-        code: 'ERR_INVOCATION_FAILED',
+        code: 'ERR_INTERNAL',
         message: error instanceof Error ? error.message : 'Invocation failed',
       },
       executionTime: Date.now() - startTime,
     };
+  } finally {
+    clearTimeout(timer);
+    if (onCallerAbort) callerSignal?.removeEventListener('abort', onCallerAbort);
   }
+}
+
+/**
+ * Whether the agent itself gave this answer: a result, or its own handler
+ * failing. Every other failure is Harbor answering for an agent that
+ * couldn't.
+ */
+function agentAnswered(response: AgentInvocationResponse): boolean {
+  return response.success || response.error?.code === 'ERR_HANDLER_FAILED';
 }
 
 // =============================================================================
@@ -266,11 +333,13 @@ export function broadcastEvent(
     return { delivered: 0, failed: 0 };
   }
 
+  const sourceAgent = getAgent(sourceAgentId);
   const event: AgentEvent = {
     type: eventType,
     data,
     source: sourceAgentId,
     timestamp: Date.now(),
+    ...(sourceAgent ? { provenance: provenanceOf(sourceAgent) } : {}),
   };
 
   let delivered = 0;
@@ -289,7 +358,7 @@ export function broadcastEvent(
         from: sourceAgentId,
         to: subscriberId,
         type: 'broadcast',
-        payload: { type: event.type, data: event.data, source: event.source },
+        payload: { type: event.type, data: event.data, source: event.source, provenance: event.provenance },
         timestamp: Date.now(),
       });
       delivered++;
@@ -299,6 +368,17 @@ export function broadcastEvent(
   }
 
   return { delivered, failed };
+}
+
+/**
+ * Whether Harbor still holds any handler or subscription for an agent.
+ */
+export function hasAgentHandlers(agentId: AgentId): boolean {
+  if (messageHandlers.has(agentId) || invocationHandlers.has(agentId)) return true;
+  for (const subscribers of eventSubscriptions.values()) {
+    if (subscribers.has(agentId)) return true;
+  }
+  return false;
 }
 
 /**

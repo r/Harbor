@@ -71,7 +71,7 @@ Unix sockets cover macOS and Linux. Windows (a named pipe) is left for later.
 | --- | --- |
 | `open_page(url)` | Opens `url` in a new tab, brought to the front so the person can see it and press play. Returns a `page` handle. |
 | `list_pages()` | The pages this agent may use, with handle, URL, title and whether they offer tools. |
-| `list_page_tools(page)` | The page's tools: name, description and input schema. |
+| `list_page_tools(page)` | The page's tools: name, description and input schema, plus title, output schema and annotations when the page sets them. |
 | `call_page_tool(page, tool, input)` | Runs the tool in the page and returns its result as untrusted output. |
 
 Why general tools, rather than each page tool as its own MCP tool:
@@ -109,8 +109,9 @@ they've connected. That's too broad as a default.
 
 - **Connecting is the consent to use the browser at all.** Adding `harbor-mcp`
   to an agent's config is the person's act, and the sidebar shows connected
-  agents. A setting, "Let agents outside the browser open pages", is off until
-  the person turns it on in the Agent panel. Until then every call gets a clear
+  agents. A setting, "Let your agent open and use pages", is off until
+  the person turns it on in Harbor's sidebar (Settings, under "Your agent
+  outside the browser"). Until then every call gets a clear
   error saying where to turn it on.
 - **Per tab:** opened by the agent, or shared by the person (§3).
 - **Per site:** the page offered its tools. They get the same gate as page
@@ -176,8 +177,10 @@ they've connected. That's too broad as a default.
 
 - It answers `agent_tabs.request` only from the bridge's own context.
 - Every answer is a CallToolResult, never a thrown error.
-- When the setting is off, every op returns `isError` with the message: "Turn
-  on 'Agents outside the browser' in Harbor's Agent panel."
+- When the setting is off, every op returns `isError` with the message: "Harbor
+  hasn't allowed this yet. Ask the person to turn on 'Let your agent open and
+  use pages' in Harbor's sidebar, under Settings > Your agent outside the
+  browser."
 
 ## 6. Build units
 

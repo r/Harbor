@@ -1,12 +1,12 @@
 # Instructions: Add Harbor Testing to This Project (Option 2 — Submodule)
 
-**Use this in the project that depends on the Web Agent API** (`window.ai` / `window.agent`). Feed this file to Cursor (or follow it yourself) so it: (1) adds Harbor as a submodule, (2) generates the test harness, (3) wires this project’s tests to the harness, and (4) updates this project’s docs.
+**Use this in the project that depends on the Web Agent API** (`LanguageModel` / `window.agent`). Feed this file to Cursor (or follow it yourself) so it: (1) adds Harbor as a submodule, (2) generates the test harness, (3) wires this project’s tests to the harness, and (4) updates this project’s docs.
 
 ---
 
 ## Context
 
-- **This project** = the repo you’re in now (the app that uses `window.ai` / `window.agent`).
+- **This project** = the repo you’re in now (the app that uses `LanguageModel` / `window.agent`).
 - **Harbor** = the repo that provides the test harness (mocks + Playwright E2E). You will add it as a git submodule and run its generator to get a `harbor-test/` folder here.
 
 ---
@@ -34,7 +34,7 @@ node harbor/scripts/generate-test-harness.mjs .
 
 This creates **`harbor-test/`** with:
 
-- `mock.js` — mock for `window.ai` / `window.agent` (unit tests)
+- `mock.js` — mock for `LanguageModel` / `window.agent` (unit tests)
 - `playwright.harbor.config.example.ts` — Playwright config for E2E with the Harbor extension
 - `fixtures/harbor.ts` — Playwright fixture that loads the Harbor extension
 - `example.test.mjs` — example unit test (Vitest)
@@ -49,11 +49,11 @@ Commit **`harbor-test/`** (and the submodule if not already committed).
 
 ### Unit tests (mock)
 
-- **If this project already has tests** that call `window.ai` or `window.agent`: in the test setup (e.g. `beforeEach` or top of file), add:
+- **If this project already has tests** that call `LanguageModel` or `window.agent`: in the test setup (e.g. `beforeEach` or top of file), add:
   - `import { installWebAgentsMock } from './harbor-test/mock.js';` (adjust path to `harbor-test/` from the test file)
   - `const mock = installWebAgentsMock(globalThis);` (or `window` if in a browser env)
   - `mock.permissions.grantAll();` (or `denyAll()` / `grantScopes([...])` as needed)
-  - Set any stubs you need, e.g. `mock.ai.textSessionResponse = '…';`, `mock.agent.runOutput = '…';`
+  - Set any stubs you need, e.g. `mock.languageModel.textSessionResponse = '…';`, `mock.agent.runOutput = '…';`
   - In teardown: `mock.uninstall();`
 - **If this project has no tests yet:** add a test script that runs the example: e.g. `npx vitest run harbor-test/example.test.mjs`. Ensure Vitest is a devDependency; copy or merge `harbor-test/vitest.config.example.ts` into this project’s Vitest config if needed, and include `harbor-test/**/*.test.mjs` (or equivalent).
 
@@ -71,7 +71,7 @@ Commit **`harbor-test/`** (and the submodule if not already committed).
 
 ### TypeScript
 
-- If this project uses TypeScript, add the harness types so `window.ai` and `window.agent` are typed. In `tsconfig.json`: `"types": ["./harbor-test/web-agents-api.d.ts"]` (or a path that resolves to that file). Alternatively add `/// <reference path="./harbor-test/web-agents-api.d.ts" />` in a `.d.ts` file.
+- If this project uses TypeScript, add the harness types so `LanguageModel` and `window.agent` are typed. In `tsconfig.json`: `"types": ["./harbor-test/web-agents-api.d.ts"]` (or a path that resolves to that file). Alternatively add `/// <reference path="./harbor-test/web-agents-api.d.ts" />` in a `.d.ts` file.
 
 ---
 
@@ -89,7 +89,7 @@ Commit **`harbor-test/`** (and the submodule if not already committed).
 ## Step 5: Verify
 
 - Run unit tests: e.g. `npm test` or `npx vitest run harbor-test/example.test.mjs`. They should pass.
-- Run E2E (optional): `npx playwright test`. Without the env vars, the fixture still runs but extensions won’t be loaded; with env vars and Harbor built, `window.ai` / `window.agent` should be present in the browser.
+- Run E2E (optional): `npx playwright test`. Without the env vars, the fixture still runs but extensions won’t be loaded; with env vars and Harbor built, `LanguageModel` / `window.agent` should be present in the browser.
 
 ---
 

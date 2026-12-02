@@ -6,7 +6,7 @@
  * 1. List providers through native bridge
  * 2. List available/configured models
  * 3. Launch Firefox with Harbor extension
- * 4. Test model selection and chat via the extension's window.ai API
+ * 4. Test model selection and chat via the extension's LanguageModel API
  * 
  * Requirements:
  *   - harbor-bridge built and installed
@@ -261,80 +261,66 @@ function createTestServer(models) {
       }).catch(() => {});
     }
     
-    // Check for Harbor's page API (window.agent/window.ai), which Harbor
-    // injects itself now — there is no separate discovery object to poll for.
+    // Check for Harbor's page API (window.agent/LanguageModel). Both run as
+    // main-world content scripts at document_start, so they're
+    // already defined by the time this script — the page's own — runs at
+    // all; no load-timing poll is needed any more.
     async function checkHarbor() {
       log('Checking for Harbor\'s page API...');
 
-      if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
-        log('Harbor detected via window.agent/window.ai');
+      if (typeof window.agent !== 'undefined' && typeof LanguageModel !== 'undefined') {
+        log('Harbor detected via window.agent/LanguageModel');
         return true;
       }
 
-      // Poll briefly in case the content script hasn't injected yet.
-      return new Promise((resolve) => {
-        const poll = setInterval(() => {
-          if (typeof window.agent !== 'undefined' && typeof window.ai !== 'undefined') {
-            clearInterval(poll);
-            resolve(true);
-          }
-        }, 200);
-        setTimeout(() => {
-          clearInterval(poll);
-          log('Harbor detection timeout');
-          resolve(false);
-        }, 5000);
-      });
+      log('Harbor not detected');
+      return false;
     }
 
-    // Check if window.ai API is available (injected by Harbor itself)
+    // Check if LanguageModel is available (injected by Harbor itself)
     async function checkAIAPI() {
-      log('Checking for AI API...');
+      log('Checking for LanguageModel...');
 
-      if (typeof window.ai !== 'undefined') {
-        log('window.ai API available');
-        return { type: 'window.ai', api: window.ai };
+      if (typeof LanguageModel !== 'undefined') {
+        log('LanguageModel available');
+        return { type: 'LanguageModel', api: LanguageModel };
       }
 
-      log('window.ai not available');
+      log('LanguageModel not available');
       return null;
     }
-    
+
     // Test a model by creating a session and sending a prompt
     async function testModel(modelId) {
       log('Testing model: ' + modelId);
       setStatus('test-status', 'Creating session...', 'waiting');
       document.getElementById('response-preview').textContent = 'Creating session...';
-      
+
       try {
         // Create a session (the model selection happens in the extension's config)
         // For now, we test with the default configured model
-        log('Creating text session...');
-        const session = await window.ai.createTextSession();
-        log('Session created: ' + (session.sessionId || 'ok'));
-        
+        log('Creating LanguageModel session...');
+        const session = await LanguageModel.create();
+        log('Session created');
+
         setStatus('test-status', 'Sending prompt...', 'waiting');
         document.getElementById('response-preview').textContent = 'Sending: "' + TEST_PROMPT + '"';
-        
+
         // Send a simple prompt
         log('Sending prompt: ' + TEST_PROMPT);
         const startTime = Date.now();
-        
+
         let response = '';
-        for await (const event of session.promptStreaming(TEST_PROMPT)) {
-          if (event.type === 'token' && event.token) {
-            response += event.token;
-            document.getElementById('response-preview').textContent = response;
-          } else if (event.type === 'error') {
-            throw new Error(event.error?.message || 'Stream error');
-          }
+        for await (const delta of session.promptStreaming(TEST_PROMPT)) {
+          response += delta;
+          document.getElementById('response-preview').textContent = response;
         }
-        
+
         const elapsed = Date.now() - startTime;
         log('Response received in ' + elapsed + 'ms: ' + response.slice(0, 100));
-        
+
         // Cleanup
-        await session.destroy();
+        session.destroy();
         log('Session destroyed');
         
         // Validate response
@@ -376,8 +362,8 @@ function createTestServer(models) {
       // Step 2: Check AI API
       const aiApi = await checkAIAPI();
       if (!aiApi) {
-        setStatus('harbor-status', 'Harbor detected but window.ai not available', 'fail');
-        reportResult(false, 'window.ai API not available');
+        setStatus('harbor-status', 'Harbor detected but LanguageModel not available', 'fail');
+        reportResult(false, 'LanguageModel API not available');
         return;
       }
       

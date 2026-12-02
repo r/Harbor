@@ -5,7 +5,7 @@ This document describes the architecture of Harbor, a single browser extension.
 Harbor brings AI and MCP (Model Context Protocol) capabilities to web applications:
 
 - **Infrastructure** — LLM connections, MCP server hosting, and the native bridge
-- **Page API** (`extension/src/page-api/`) — Implements the **[Web Agent API](spec/)** specification, exposing `window.ai`, `window.agent` and `navigator.modelContext` to web pages
+- **Page API** (`extension/src/page-api/`) — Implements the **[Web Agent API](spec/)** specification, exposing `window.agent`, `document.modelContext`, and the Prompt API's `LanguageModel` (https://webmachinelearning.github.io/prompt-api/) to web pages
 
 > **Related Documentation:**
 > - [Web Agent API Spec](spec/) — The API specification Harbor's page API implements
@@ -22,7 +22,7 @@ Harbor provides:
 
 | Capability | Provided By | Description |
 |------------|-------------|-------------|
-| **Web Agent API** | Page API | `window.ai`, `window.agent` and `navigator.modelContext` for web pages |
+| **Web Agent API** | Page API | `LanguageModel` (the Prompt API), `window.agent` and `document.modelContext` for web pages |
 | **Permission System** | Harbor | Per-origin capability grants with user consent; Harbor's page API checks them before every page call |
 | **MCP Server Management** | Harbor | Install, run, and connect to MCP servers |
 | **In-Browser MCP Execution** | Harbor | Run MCP servers as WASM or JavaScript directly in the browser |
@@ -46,9 +46,10 @@ The system exposes AI capabilities to web pages through a layered architecture i
 When a web page loads, Harbor's content script injects a script that exposes two global JavaScript objects:
 
 ```javascript
-// window.ai — Text generation (Chrome Prompt API compatible)
-const session = await window.ai.createTextSession({
-  systemPrompt: 'You are helpful.'
+// LanguageModel — Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/).
+// create() asks the person for the model:prompt grant itself if the site doesn't have it.
+const session = await LanguageModel.create({
+  initialPrompts: [{ role: 'system', content: 'You are helpful.' }]
 });
 const response = await session.prompt('Hello!');
 
@@ -58,7 +59,6 @@ await window.agent.requestPermissions({
   reason: 'Enable AI features'
 });
 
-const tools = await window.agent.tools.list();
 for await (const event of window.agent.run({ task: 'Search for news' })) {
   console.log(event);
 }
@@ -71,7 +71,7 @@ These APIs are **permission-gated** — web pages must request explicit user con
 ```
 Web Page                              Harbor Extension           Bridge
    │                                       │                        │
-   │ window.ai.prompt()                    │                        │
+   │ session.prompt()                      │                        │
    ├──────────────────────────────────────►│                        │
    │    postMessage to page-api/           │                        │
    │    content-script.ts, which forwards  │ Native Messaging       │
@@ -114,10 +114,9 @@ For LLM inference and native MCP servers, Harbor uses a Rust native messaging br
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              WEB PAGE                                        │
 │                                                                              │
-│  window.ai                           window.agent                            │
-│  ├── createTextSession()             ├── requestPermissions()                │
-│  ├── languageModel.create()          ├── capabilities()                      │
-│  └── providers.list()                ├── tools.list() / tools.call()        │
+│  LanguageModel                       window.agent                            │
+│  ├── availability()                  ├── requestPermissions()                │
+│  └── create()                        ├── capabilities()                      │
 │                                      ├── browser.activeTab.*                 │
 │                                      ├── run({ task })                       │
 │                                      ├── sessions.create()                   │
@@ -207,7 +206,7 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                              WEB PAGE                                        │
-│                        window.ai / window.agent                              │
+│                      LanguageModel / window.agent                            │
 └───────────────────────────────────────┬─────────────────────────────────────┘
                                         │ postMessage
                                         ▼
@@ -219,9 +218,9 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 │  │  (injected.ts)    │  │   (background.ts) │  │                       │   │
 │  │                   │  │                   │  │                       │   │
 │  │  • Inject APIs    │  │  • Feature flags  │  │  • In-process call    │   │
-│  │  • Route messages │  │  • Origin from    │  │    into Harbor's      │   │
-│  │  • Feature gates  │  │    port.sender     │  │    extension-api and │   │
-│  │                   │  │                   │  │    agent router       │   │
+│  │  • Route messages │  │    (the real gate)│  │    into Harbor's      │   │
+│  │                   │  │  • Origin from    │  │    extension-api and │   │
+│  │                   │  │    port.sender     │  │    agent router       │   │
 │  └───────────────────┘  └─────────┬─────────┘  └───────────┬───────────┘   │
 │                                   │                        │                │
 │                                   └────────────────────────┘                │
@@ -238,16 +237,16 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 
 ### Feature Flags
 
-Harbor's page API uses feature flags to control which capabilities are exposed to pages. They're managed from the sidebar's "Browser Agent Capabilities" panel:
+Every page-facing member exists and calls through regardless of these flags; a turned-off one makes the background refuse the call (`ERR_FEATURE_DISABLED`), not disappear from the page. They're managed from the sidebar's "Browser Agent Capabilities" panel:
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `textGeneration` | Enable `window.ai` for text generation | `true` |
-| `toolCalling` | Enable `agent.run()` for autonomous tasks | `true` |
-| `toolAccess` | Enable `agent.tools.list()` and `call()` | `true` |
-| `browserInteraction` | Enable click/fill/scroll on pages | `false` |
-| `browserControl` | Enable navigation and tab management | `false` |
-| `multiAgent` | Enable multi-agent orchestration | `false` |
+| `textGeneration` | Gates `LanguageModel` (prompts and prompt streaming; `availability()` reports `"unavailable"` instead of refusing) | `true` |
+| `toolCalling` | Gates `agent.run()` for autonomous tasks | `true` |
+| `toolAccess` | Gates `agent.mcp.register()`, a site registering its own MCP server (`discover()` and `unregister()` aren't gated) | `true` |
+| `browserInteraction` | Gates click/fill/scroll on pages | `false` |
+| `browserControl` | Gates navigation and tab management | `false` |
+| `multiAgent` | Gates multi-agent orchestration | `false` |
 
 ---
 
@@ -355,12 +354,12 @@ Web Page                    Extension                    Bridge                 
    │ "Hello! How can I help?"  │                           │                        │
 ```
 
-### 2. Tool Call Flow
+### 2. Tool Call Flow (inside an agent.run())
 
 ```
 Web Page                    Extension                    Bridge                 MCP Server
    │                           │                           │                        │
-   │ agent.tools.call(...)     │                           │                        │
+   │ agent.run({ task, tools })│                           │                        │
    ├──────────────────────────►│                           │                        │
    │                           │ ① Check permission        │                        │
    │                           │ ② host_call_tool          │                        │
@@ -400,12 +399,12 @@ User: "Find my recent GitHub PRs and summarize them"
 "You have 3 open PRs: #123 fixes auth bug, #124 adds dark mode..."
 ```
 
-### 4. In-Browser Tool Call (WASM/JS)
+### 4. In-Browser Tool Call (WASM/JS, inside an agent.run())
 
 ```
 Web Page                    Extension                   WASM/JS Runtime
    │                           │                              │
-   │ tools.call('time/now')    │                              │
+   │ agent.run({ task: '…', tools: ['time/now'] })             │
    ├──────────────────────────►│                              │
    │                           │ ① Check permission           │
    │                           │ ② Route to runtime           │
@@ -423,31 +422,42 @@ Note: In-browser tools execute entirely within the extension — no native bridg
 
 ## Injected API Architecture
 
-The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of the Web Agent API. It's injected into every web page and creates the `window.ai` and `window.agent` objects.
+The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of the Web Agent API. It's injected into every web page and creates the `LanguageModel` class and the `window.agent` object.
 
 ### How Injection Works
 
+`injected.js` is declared as its own content script, in the page's main
+world (`"world": "MAIN"` in the Firefox and Chrome manifests; registered
+at runtime with `scripting.registerContentScripts` on Safari), at
+`document_start` — the same point the isolated-world content script
+(`content-script.ts`) runs at. Running in the main world, not injected via
+a `<script>` element the isolated-world script creates, is what makes
+`LanguageModel`/`window.agent`/`document.modelContext` visible to a page's
+own parse-time scripts: a dynamically inserted `<script>` only runs once
+the page's own parser has already finished.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         CONTENT SCRIPT                           │
+│                  ISOLATED-WORLD CONTENT SCRIPT                  │
 │                                                                  │
-│  1. Create <script> element with injected.ts code               │
-│  2. Inject feature flags via <script id="harbor-page-api-flags">│
-│  3. Insert script at document_start (before page scripts)       │
-│  4. Set up postMessage listener for bidirectional communication │
+│  1. Runs at document_start, same as the main-world script below │
+│     (their relative order across worlds isn't guaranteed)       │
+│  2. Fetches feature flags from the background (chrome.storage)  │
+│  3. Posts them to the page as a message, once known and again   │
+│     on change — the one thing injected.ts can't read itself     │
+│  4. Relays postMessage traffic to/from the background           │
 └───────────────────────────────────────────────────────────────────┘
          │                                           ▲
-         │ Injects script                            │ postMessage
+         │ postMessage (flags, responses)            │ postMessage (requests)
          ▼                                           │
 ┌─────────────────────────────────────────────────────────────────┐
 │                         WEB PAGE CONTEXT                         │
 │                                                                  │
-│  window.ai = {                                                   │
-│    canCreateTextSession(),                                       │
-│    createTextSession(options),                                   │
-│    languageModel: { capabilities(), create() },                  │
-│    providers: { list(), getActive() },                           │
-│    runtime: { harbor, firefox, chrome, getBest() }               │
+│  class LanguageModel extends EventTarget {                       │
+│    static availability(options),                                 │
+│    static create(options),  // asks for model:prompt itself      │
+│    prompt(), promptStreaming(), append(), measureContextUsage(), │
+│    clone(), destroy()                                            │
 │  }                                                               │
 │                                                                  │
 │  window.agent = {                                                │
@@ -475,8 +485,8 @@ window.postMessage({
   channel: 'harbor_page_api',
   request: {
     id: 'uuid-here',
-    type: 'ai.createTextSession',
-    payload: { systemPrompt: 'Be helpful', temperature: 0.7 }
+    type: 'languageModel.create',
+    payload: { initialPrompts: [{ role: 'system', content: 'Be helpful' }] }
   }
 }, '*');
 
@@ -486,7 +496,7 @@ window.postMessage({
   response: {
     id: 'uuid-here',
     ok: true,
-    result: 'session-id-here'
+    result: { sessionId: 'session-id-here', samplingMode: 'balanced' }
   }
 }, '*');
 
@@ -554,12 +564,12 @@ function createStreamIterable(type, payload) {
 
 | Directory/File | Purpose |
 |----------------|---------|
-| **`page-api/`** | **The Web Agent API: injects and serves `window.ai`, `window.agent` and `navigator.modelContext`** |
-| `page-api/injected.ts` | `window.ai` / `window.agent` / `navigator.modelContext` creation, in the page |
+| **`page-api/`** | **The Web Agent API: injects and serves `LanguageModel`, `window.agent` and `document.modelContext`** |
+| `page-api/injected.ts` | `LanguageModel` / `window.agent` / `document.modelContext` creation, in the page |
 | `page-api/content-script.ts` | Content script bridge between the injected script and `background.ts` |
 | `page-api/background.ts` | Port listener; derives the page's origin from `port.sender`, wires streaming (`session.promptStreaming`, `agent.run`) |
 | `page-api/harbor-core.ts` | The seam: in-process call into `extension-api.ts` and `agents/background-router.ts` — the only file under `page-api/` allowed to import from outside it |
-| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `ai.*`, `agent.*`, `session.*` and tab/browser handlers |
+| `page-api/handlers/` | Map-based handler registry (`index.ts`'s `routeMessage()`) for `languageModel.*`, `agent.*`, `session.*` and tab/browser handlers |
 | `page-api/policy/feature-flags.ts` | The feature flags shown in the sidebar's "Browser Agent Capabilities" panel |
 | **`handlers/`** | **Modular message handler architecture for Harbor's own background** |
 | `handlers/index.ts` | Handler registry initialization |
@@ -788,10 +798,10 @@ Permissions are scoped per-origin with capability-based grants. Harbor holds the
 
 | Scope | Description | Grants Access To |
 |-------|-------------|------------------|
-| `model:prompt` | Basic text generation | `ai.createTextSession()` |
+| `model:prompt` | Basic text generation | `LanguageModel.create()` (asked for by `create()` itself if missing) |
 | `model:tools` | AI with tool calling | `agent.run()` |
-| `mcp:tools.list` | List available tools | `agent.tools.list()` |
-| `mcp:tools.call` | Execute tools | `agent.tools.call()` |
+| `mcp:tools.list` | Let your agent see your installed tools | `agent.run()` |
+| `mcp:tools.call` | Let your agent use your installed tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read active tab | `agent.browser.activeTab.readability()` |
 | `chat:open` | Open browser chat UI | `agent.chat.open()` |
@@ -826,7 +836,7 @@ Request arrives with origin "https://example.com"
 └───────────────────────────┘
         │
         ▼
-Return ERR_SCOPE_REQUIRED
+Return ERR_PERMISSION_DENIED
 ```
 
 ---
@@ -863,31 +873,6 @@ MCP Server connects
         │
         ▼
 Tools available for invocation
-```
-
----
-
-## Rate Limiting
-
-| Limit | Default | Purpose |
-|-------|---------|---------|
-| `maxCallsPerRun` | 5 | Prevent runaway agent loops |
-| `maxConcurrentPerOrigin` | 2 | Fair resource sharing |
-| `defaultTimeoutMs` | 30,000 | Prevent hanging calls |
-
-### Budget Tracking
-
-```typescript
-// Create a run with budget
-const run = rateLimiter.createRun(origin, 5);
-
-// Each tool call decrements budget
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → Budget: 5 → 4
-
-// Exceeding budget returns error
-await rateLimiter.acquireCallSlot(origin, run.runId);
-// → ERR_BUDGET_EXCEEDED
 ```
 
 ---
@@ -940,50 +925,22 @@ All persistent data is stored in `~/.harbor/`:
 
 ## Error Codes
 
-Error codes are standardized in `shared/protocol.ts` and used across all layers:
+A sample of the codes these layers return:
 
-### Connection & Discovery
 | Code | Description |
 |------|-------------|
 | `ERR_HARBOR_NOT_FOUND` | Harbor extension not found or not connected |
-| `ERR_BRIDGE_NOT_CONNECTED` | Native bridge not connected |
-| `ERR_NOT_INSTALLED` | Extension not installed |
-
-### Request Errors
-| Code | Description |
-|------|-------------|
 | `ERR_TIMEOUT` | Request timed out |
 | `ERR_INVALID_REQUEST` | Invalid request format |
-| `ERR_NOT_SUPPORTED` | Method not supported (e.g., Safari limitations) |
-
-### Permission Errors
-| Code | Description |
-|------|-------------|
 | `ERR_PERMISSION_DENIED` | Permission denied by user or policy |
-| `ERR_SCOPE_REQUIRED` | Required scope not granted |
-| `ERR_TOOL_NOT_ALLOWED` | Tool not in allowlist |
-| `ERR_ORIGIN_DENIED` | Origin not allowed |
-
-### Resource Errors
-| Code | Description |
-|------|-------------|
-| `ERR_NOT_FOUND` | Resource not found |
 | `ERR_SESSION_NOT_FOUND` | Session not found |
 | `ERR_AGENT_NOT_FOUND` | Agent not found |
-| `ERR_SERVER_NOT_FOUND` | Server not found |
-
-### Operation Errors
-| Code | Description |
-|------|-------------|
 | `ERR_TOOL_FAILED` | Tool execution failed |
 | `ERR_MODEL_FAILED` | Model/LLM execution failed |
 | `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting requests |
-| `ERR_BUDGET_EXCEEDED` | Budget exceeded (tool calls, tokens, etc.) |
-
-### Internal Errors
-| Code | Description |
-|------|-------------|
 | `ERR_INTERNAL` | Internal error |
+
+See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handling) for the full list.
 
 ---
 

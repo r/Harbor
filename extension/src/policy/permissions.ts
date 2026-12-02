@@ -138,7 +138,6 @@ export async function getPermissionStatus(origin: string, tabId?: number): Promi
     // Extension 1: Core AI & MCP
     'model:prompt': 'not-granted',
     'model:tools': 'not-granted',
-    'model:list': 'not-granted',
     'mcp:tools.list': 'not-granted',
     'mcp:tools.call': 'not-granted',
     'mcp:servers.register': 'not-granted',
@@ -456,7 +455,6 @@ export async function listAllPermissions(): Promise<PermissionStatus[]> {
       // Extension 1: Core AI & MCP
       'model:prompt': 'not-granted',
       'model:tools': 'not-granted',
-      'model:list': 'not-granted',
       'mcp:tools.list': 'not-granted',
       'mcp:tools.call': 'not-granted',
       'mcp:servers.register': 'not-granted',
@@ -652,7 +650,7 @@ function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): v
  */
 export interface SessionPromptContext {
   name?: string;
-  type?: 'implicit' | 'explicit';
+  type?: 'explicit';
   requestedLLM?: boolean;
   requestedToolsCount?: number;
   requestedBrowser?: ('read' | 'interact' | 'screenshot')[];
@@ -1040,24 +1038,19 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
     description: 'Run autonomous agent tasks where AI can decide to call tools.',
     risk: 'medium',
   },
-  'model:list': {
-    title: 'List AI providers',
-    description: 'See which AI providers and models are available.',
-    risk: 'low',
-  },
   'mcp:tools.list': {
     title: 'List available tools',
-    description: 'See the list of tools from connected MCP servers.',
+    description: 'Let your agent see which of your installed tools are available while it works on this site.',
     risk: 'low',
   },
   'mcp:tools.call': {
-    title: 'Execute tools',
-    description: 'Call specific MCP tools like search, file access, or APIs.',
+    title: 'Use your tools',
+    description: 'Let your agent use your installed tools—like search, files, or online services—on this site\'s behalf.',
     risk: 'high',
   },
   'mcp:servers.register': {
-    title: 'Register MCP servers',
-    description: 'Allow the website to register its own MCP server.',
+    title: 'Register tool servers',
+    description: 'Let this site register its own tool server.',
     risk: 'medium',
   },
   // Extension 1: Browser (same-tab)
@@ -1095,7 +1088,7 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
   // Extension 2: Web Fetch
   'web:fetch': {
     title: 'Make web requests',
-    description: 'Proxy HTTP requests through the extension (bypasses CORS for allowed domains).',
+    description: 'Use Harbor to make web requests to allowed domains, even when the browser would normally prevent this site from reading the response.',
     risk: 'high',
   },
   // Other
@@ -1132,7 +1125,7 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
   },
   'agents:remote': {
     title: 'Connect to remote agents',
-    description: 'Connect to agents running on remote servers via A2A protocol.',
+    description: 'Connect to agents running on remote servers.',
     risk: 'high',
   },
 };
@@ -1155,7 +1148,7 @@ import type {
  */
 export async function checkSessionCapability(
   session: AgentSession,
-  capability: 'llm' | 'tools' | 'browser.read' | 'browser.interact' | 'browser.screenshot',
+  capability: 'llm' | 'browser.read' | 'browser.interact' | 'browser.screenshot',
   tabId?: number,
 ): Promise<{ allowed: boolean; reason?: string }> {
   const origin = session.origin;
@@ -1163,7 +1156,6 @@ export async function checkSessionCapability(
   // Map capability to required origin scope
   const scopeMap: Record<string, PermissionScope> = {
     'llm': 'model:prompt',
-    'tools': 'mcp:tools.call',
     'browser.read': 'browser:activeTab.read',
     'browser.interact': 'browser:activeTab.interact',
     'browser.screenshot': 'browser:activeTab.screenshot',
@@ -1179,9 +1171,6 @@ export async function checkSessionCapability(
   switch (capability) {
     case 'llm':
       sessionHasCapability = session.capabilities.llm.allowed;
-      break;
-    case 'tools':
-      sessionHasCapability = session.capabilities.tools.allowed;
       break;
     case 'browser.read':
       sessionHasCapability = session.capabilities.browser.readActiveTab;
@@ -1225,14 +1214,6 @@ export async function validateSessionCapabilities(
     const result = await checkSessionCapability(session, 'llm', tabId);
     if (!result.allowed) {
       invalid.push('llm');
-    }
-  }
-
-  // Check tools
-  if (session.capabilities.tools.allowed) {
-    const check = await checkPermissions(session.origin, ['mcp:tools.call'], tabId);
-    if (!check.granted) {
-      invalid.push('tools');
     }
   }
 

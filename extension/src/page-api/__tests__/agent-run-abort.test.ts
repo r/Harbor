@@ -1,3 +1,4 @@
+import { LabelFlow } from '../../policy/label-flow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The content script posts {type:'abort', id} on the port when the page
@@ -12,11 +13,14 @@ const mocks = vi.hoisted(() => ({
   harborStreamRequest: vi.fn(), resolveTextSession: vi.fn(),
 }));
 vi.mock('../harbor-core', () => ({
+  createLabelFlow: () => new LabelFlow(),
+  describedBySite: (_origin: string, d?: string) => d,
+  siteToolsForAgent: vi.fn(async () => []),
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   pageToolsForAgent: vi.fn(async () => null),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   onHarborSessionEnded: vi.fn(() => () => {}),
-  forgetAgentsInTab: vi.fn(),
+  forgetAgentsInTab: vi.fn(), forgetAgentsOffOriginInTab: vi.fn(),
   harborRequest: mocks.harborRequest, harborStreamRequest: mocks.harborStreamRequest,
 }));
 vi.mock('../policy/feature-flags', async (importOriginal) => ({
@@ -29,7 +33,7 @@ vi.mock('../handlers', () => ({
   resolveTextSession: mocks.resolveTextSession, recordExplicitPrompt: vi.fn(), forgetTextSession: vi.fn(),
   restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(),
   isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-  cleanupAgentsForTab: vi.fn(), agentInvocationTabs: new Map(),
+  cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
 }));
 
 let receive: (message: unknown) => Promise<void>;
@@ -233,6 +237,6 @@ describe('agent.run cancellation at the background port boundary', () => {
 
     const chats = mocks.harborRequest.mock.calls.filter(([method]) => method === 'llm.chat');
     expect(chats.length).toBeGreaterThan(1); // the loop's call(s) plus the final one
-    for (const [, , options] of chats) expect(options).toEqual({ signal: expect.any(AbortSignal) });
+    for (const [, , options] of chats) expect(options).toEqual({ signal: expect.any(AbortSignal), labelFlow: expect.any(LabelFlow) });
   });
 });

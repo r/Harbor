@@ -1,12 +1,12 @@
 # Web Agent API Demos
 
-Example code showing how web pages can use the **Web Agent API** (`window.ai` and `window.agent`) to interact with AI models and MCP tools.
+Example code showing how web pages can use the **Web Agent API** (`LanguageModel` and `window.agent`) to interact with AI models and MCP tools.
 
 These demos require **Harbor**, an implementation of the Web Agent API.
 
 ## Live Demo
 
-These demos are published via GitHub Pages at: **https://[your-org].github.io/harbor/demo/**
+Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos follow your system’s light or dark appearance. Shared colors, typography and controls live in `shared/styles.css`.
 
 ## Available Demos
 
@@ -18,7 +18,7 @@ These demos are published via GitHub Pages at: **https://[your-org].github.io/ha
 | **Page Summarizer** | Simple one-click page summarization | `/demo/web-agents/summarizer/` |
 | **Time Agent** | Simple MCP time tool demo | `/demo/web-agents/time-agent/` |
 | **Bring Your Own Chatbot** | A shop page that opens Harbor's chat with one `agent.chat.open()` call, no chat UI of its own | `/demo/web-agents/bring-your-chatbot/` |
-| **Page Tools** | A page offers its own functions with `document.modelContext.registerTool()`, and your agent (built-in or your own ACP agent) calls them | `/demo/web-agents/page-tools/` |
+| **Page Tools** | A page offers its own functions with `document.modelContext.registerTool()`, and your own agent calls them through Harbor. There's no Ask button: you ask your agent | `/demo/web-agents/page-tools/` |
 | **Basic Actions** | Practice click, fill, and select | `/demo/web-agent-control/basic-actions/` |
 | **Multi-step Form** | Form validation and step navigation | `/demo/web-agent-control/multi-step-form/` |
 | **Research Agent** | Multi-tab search and synthesis | `/demo/web-agent-control/research-agent/` |
@@ -51,11 +51,25 @@ These demos are published via GitHub Pages at: **https://[your-org].github.io/ha
 ## Features Demonstrated
 
 - **Permission Request Flow**: Shows how to request and handle permissions
-- **Text Generation**: Basic prompt → response using `window.ai`
+- **Text Generation**: Basic prompt → response using `LanguageModel`
 - **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()`
 - **Tool Listing**: View available MCP tools
-- **Streaming Responses**: Token-by-token output (Research Pipeline)
+- **Streaming Responses**: Both research demos use the configured model through `promptStreaming()`, accumulating its text chunks. Their shared `shared/research.js` helper limits context to three 1,500-character source excerpts, allows two minutes for the stream, and closes the session on success, error or timeout. A failed model request shows an error, never a simulated article.
 - **Chat Without Building One**: A page hands the conversation to your agent's chat with `window.agent.chat.open()`
+
+## Demo verification
+
+```bash
+npm ci --prefix tests/e2e
+cd tests/e2e
+npx playwright install firefox
+npx playwright test specs/demos/demo-layout.spec.ts specs/demos/demo-behavior.spec.ts
+npm run test:browser
+```
+
+The layout suite checks all 13 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
+
+For real interactions, use a temporary Firefox profile and enable **Browser Interaction** for Basic Actions and Multi-step Form, **Browser Control** for Research Agent, and **Browser Control** plus **Multi-Agent** for Research Pipeline. Reload after changing flags. Getting Started and Time Agent ask for the specific built-in time tool as well as its scope; listing a tool does not grant permission to call it. The wizard waits for its own DOM transitions locally—there is no `agent.browser.activeTab.waitForSelector()` API.
 
 ## Bring Your Own Chatbot Demo
 
@@ -75,7 +89,7 @@ See [`web-agents/bring-your-chatbot/README.md`](web-agents/bring-your-chatbot/RE
 ### Basic Text Session
 
 ```javascript
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 const response = await session.prompt('Hello!');
 console.log(response);
 ```
@@ -98,10 +112,10 @@ for await (const event of window.agent.run({
 
 ### Streaming Text
 
-`session.promptStreaming()` yields **plain string chunks** (Chrome Prompt API compatible):
+`session.promptStreaming()` returns a `ReadableStream` of plain string deltas (Prompt API compatible):
 
 ```javascript
-const session = await window.ai.createTextSession();
+const session = await LanguageModel.create();
 for await (const chunk of session.promptStreaming('Tell me a story')) {
   process.stdout.write(chunk);
 }

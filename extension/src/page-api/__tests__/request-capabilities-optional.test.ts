@@ -46,16 +46,29 @@ function loadPage(answer: Answer) {
   const sandbox = {
     window: win,
     document: {
-      getElementById: (id: string) => (id === 'harbor-page-api-flags' ? { textContent: '{}' } : null),
+      readyState: 'complete',
+      getElementById: () => null,
       querySelector: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     navigator: {},
     crypto: { randomUUID: () => `req-${++n}` },
     CustomEvent: class { constructor(public type: string, public detail?: unknown) {} },
     setTimeout, clearTimeout, queueMicrotask, console,
+    // `LanguageModel extends EventTarget` and `ToolCancelEvent extends
+    // Event`, evaluated when the class declaration runs — needed even
+    // though this test never touches them.
+    EventTarget,
+    Event,
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox, { filename: INJECTED_PATH });
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it.
+  for (const listener of listeners) {
+    listener({ source: win, data: { channel: CHANNEL, contentScriptReady: true } });
+  }
   return { agent: win.agent as { requestCapabilities(opts: unknown): Promise<{ sessionId: string }> }, requests };
 }
 
@@ -74,7 +87,7 @@ function harborHolding(scopes: Record<string, string>): Answer {
 
 const created = (requests: Request[]) =>
   requests.find((r) => r.type === 'agent.sessions.create')?.payload.capabilities as {
-    llm?: unknown; tools: string[]; browser: string[];
+    llm?: unknown; browser: string[];
   };
 
 describe('agent.requestCapabilities with optional capabilities', () => {
@@ -82,29 +95,22 @@ describe('agent.requestCapabilities with optional capabilities', () => {
     const { agent, requests } = loadPage(harborHolding({ 'model:prompt': 'granted-always' }));
     const session = await agent.requestCapabilities({
       require: [{ action: 'model.prompt.local' }],
-      optional: [
-        { action: 'browser.write.interact' },
-        { action: 'tool.call', server: 'github', toolNames: ['create_issue'] },
-      ],
+      optional: [{ action: 'browser.write.interact' }],
     });
     expect(session.sessionId).toBe('s1');
-    expect(created(requests)).toEqual({ llm: {}, tools: [], browser: [] });
+    expect(created(requests)).toEqual({ llm: {}, browser: [] });
   });
 
   it('keeps optional capabilities the site holds, including a one-time grant', async () => {
     const { agent, requests } = loadPage(harborHolding({
       'model:prompt': 'granted-always',
       'browser:activeTab.interact': 'granted-once',
-      'mcp:tools.call': 'granted-always',
     }));
     await agent.requestCapabilities({
       require: [{ action: 'model.prompt.local' }],
-      optional: [
-        { action: 'browser.write.interact' },
-        { action: 'tool.call', server: 'github', toolNames: ['create_issue'] },
-      ],
+      optional: [{ action: 'browser.write.interact' }],
     });
-    expect(created(requests)).toEqual({ llm: {}, tools: ['github/create_issue'], browser: ['interact'] });
+    expect(created(requests)).toEqual({ llm: {}, browser: ['interact'] });
   });
 
   it('treats a denied or expired scope as not granted', async () => {
@@ -125,18 +131,29 @@ describe('agent.requestCapabilities with optional capabilities', () => {
       if (request.type === 'agent.permissions.list') {
         return { ok: true, result: { origin: 'https://example.com', scopes: {}, allowedTools: [] } };
       }
-      return { ok: true, result: { success: false, error: { code: 'ERR_PERMISSION_DENIED', message: 'Permission mcp:tools.call required' } } };
+      return { ok: true, result: { success: false, error: { code: 'ERR_PERMISSION_DENIED', message: 'Permission browser:activeTab.interact required' } } };
     });
     await expect(agent.requestCapabilities({
-      require: [{ action: 'tool.call', server: 'github' }],
+      require: [{ action: 'browser.write.interact' }],
       optional: [{ action: 'model.prompt.local' }],
     })).rejects.toMatchObject({ code: 'ERR_PERMISSION_DENIED' });
-    expect(created(requests)).toEqual({ tools: ['github/*'], browser: [] });
+    expect(created(requests)).toEqual({ browser: ['interact'] });
   });
 
   it("doesn't look up grants when nothing is optional", async () => {
     const { agent, requests } = loadPage(harborHolding({}));
     await agent.requestCapabilities({ require: [{ action: 'model.prompt.local' }] });
     expect(requests.map((r) => r.type)).toEqual(['agent.sessions.create']);
+  });
+
+  it('accepts a tool.call action but grants no tool access from it', async () => {
+    const { agent, requests } = loadPage(harborHolding({ 'model:prompt': 'granted-always', 'mcp:tools.call': 'granted-always' }));
+    await agent.requestCapabilities({
+      require: [{ action: 'model.prompt.local' }],
+      optional: [{ action: 'tool.call' }],
+    });
+    // No `tools` field at all: a session has no tool-call capability of its
+    // own (maintainer decision, 2026-12-01).
+    expect(created(requests)).not.toHaveProperty('tools');
   });
 });

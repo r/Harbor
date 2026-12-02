@@ -306,23 +306,23 @@ describe('the agent behind an agent.sessions session', () => {
 
   it("doesn't start for a session without model access", async () => {
     await setAgent(AGENT_ID);
-    await grant(['mcp:tools.call']);
     const port = connectPort();
-    const created = await port.request('agent.sessions.create', { capabilities: { tools: ['time/now'] } });
+    const created = await port.request('agent.sessions.create', { capabilities: {} });
     expect(created.ok, created.error?.message).toBe(true);
     expect(mocks.bridge.current!.openCalls).toEqual([]);
   });
 });
 
 describe('sessions made on the built-in model before an agent was picked', () => {
-  it('a window.ai text session no longer reaches the built-in model', async () => {
+  it('a LanguageModel session no longer reaches the built-in model', async () => {
     await grant(['model:prompt']);
     const port = connectPort();
-    const created = await port.request('ai.createTextSession', {});
+    const created = await port.request('languageModel.create', {});
     expect(created.ok, created.error?.message).toBe(true);
+    const sessionId = (created.result as { sessionId: string }).sessionId;
     await setAgent(AGENT_ID);
     await grant(['model:prompt']);
-    const reply = await port.request('session.prompt', { sessionId: created.result, input: 'Hi' });
+    const reply = await port.request('languageModel.prompt', { sessionId, input: 'Hi' });
     expect(reply.error?.code).toBe('ERR_SESSION_NOT_FOUND');
   });
 
@@ -352,10 +352,9 @@ describe('sessions made on the built-in model before an agent was picked', () =>
     });
   });
 
-  it('a tools-only agent.sessions session is left alone', async () => {
-    await grant(['mcp:tools.call']);
+  it('an agent.sessions session without model access is left alone', async () => {
     const port = connectPort();
-    const created = await port.request('agent.sessions.create', { capabilities: { tools: ['time/now'] } });
+    const created = await port.request('agent.sessions.create', { capabilities: {} });
     expect(created.ok, created.error?.message).toBe(true);
     const sessionId = (created.result as { sessionId: string }).sessionId;
     await setAgent(AGENT_ID);
@@ -379,7 +378,7 @@ describe('a session created while the person switches agents', () => {
     const original = local.get.bind(local);
     let done = false;
     vi.spyOn(local, 'get').mockImplementation(async (keys?: unknown) => {
-      const fromCreate = /handleAiCreateTextSession|handleSessionsCreate/.test(new Error().stack ?? '');
+      const fromCreate = /handleLanguageModelCreate|handleSessionsCreate/.test(new Error().stack ?? '');
       const value = await original(keys as never);
       if (!done && fromCreate && keys === 'harbor_agent_backend') {
         done = true;
@@ -390,7 +389,7 @@ describe('a session created while the person switches agents', () => {
   }
 
   it.each([
-    ['ai.createTextSession', {}],
+    ['languageModel.create', {}],
     ['agent.sessions.create', { capabilities: { llm: {} } }],
   ])("%s doesn't outlive the switch", async (type, payload) => {
     await grant(['model:prompt']);
@@ -400,36 +399,6 @@ describe('a session created while the person switches agents', () => {
     expect(created.ok).toBe(false);
     expect(created.error?.message).toMatch(/agent was changed/i);
   });
-});
-
-describe('with an agent selected, provider info reports the agent', () => {
-  beforeEach(async () => {
-    await setAgent(AGENT_ID);
-    await grant(['model:list']);
-  });
-
-  it('providers.list() lists the agent alone', async () => {
-    const reply = await connectPort().request('ai.providers.list');
-    expect(reply.ok, reply.error?.message).toBe(true);
-    expect(reply.result).toEqual([
-      { id: AGENT_ID, type: 'agent', name: 'Test Agent', available: true, isDefault: true },
-    ]);
-  });
-
-  it('providers.getActive() names the agent and no model', async () => {
-    const reply = await connectPort().request('ai.providers.getActive');
-    expect(reply.ok, reply.error?.message).toBe(true);
-    expect(reply.result).toEqual({ provider: AGENT_ID, model: null });
-  });
-
-  it.each(['ai.providers.listConfiguredModels', 'ai.providers.getConfiguredModelsMetadata'])(
-    '%s is empty: the agent picks its own model',
-    async (type) => {
-      const reply = await connectPort().request(type);
-      expect(reply.ok, reply.error?.message).toBe(true);
-      expect(reply.result).toEqual([]);
-    },
-  );
 });
 
 describe("Harbor's extension API with an agent selected", () => {
@@ -516,7 +485,7 @@ describe('an agent switch landing mid-call', () => {
   });
 
   it.each([
-    ['ai.createTextSession', {}],
+    ['languageModel.create', {}],
     ['agent.sessions.create', { capabilities: { llm: {} } }],
   ])('%s says the agent was changed when it lands while the agent is starting', async (type, payload) => {
     let releaseInit!: () => void;

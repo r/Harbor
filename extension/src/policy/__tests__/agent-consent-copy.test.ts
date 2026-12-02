@@ -1,7 +1,7 @@
 /**
  * The consent prompt's wording switch: when an ACP agent is selected, the
  * model:prompt / model:tools scopes it covers say which calls actually go
- * to that agent — window.ai text sessions and agent.run — and which don't
+ * to that agent — LanguageModel sessions and agent.run — and which don't
  * (agent.sessions and a direct llm.chat still run on Harbor's built-in
  * model; see docs/ACP_BACKEND_DESIGN.md section 2's mapping table). With
  * no agent selected, the built-in wording (SCOPE_DESCRIPTIONS) is
@@ -16,6 +16,12 @@ import { SCOPE_DESCRIPTIONS } from '../permissions';
 import { consentScopeDescription, consentScopeRows } from '../agent-consent-copy';
 
 describe('consentScopeDescription', () => {
+  it('describes every built-in permission without protocol or implementation acronyms', () => {
+    for (const { title, description } of Object.values(SCOPE_DESCRIPTIONS)) {
+      expect(title + ' ' + description).not.toMatch(/\b(?:ACP|MCP|A2A|HTTP|CORS)\b/i);
+    }
+  });
+
   it('returns the built-in wording unchanged when no agent is selected', () => {
     expect(consentScopeDescription('model:prompt', null)).toEqual(SCOPE_DESCRIPTIONS['model:prompt']);
     expect(consentScopeDescription('model:tools', null)).toEqual(SCOPE_DESCRIPTIONS['model:tools']);

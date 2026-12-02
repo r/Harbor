@@ -30,9 +30,9 @@ describe('checkPermissions', () => {
   it('passes scopes the origin was granted, once or always', async () => {
     const { grantPermissions } = await import('../permissions');
     await grantPermissions('https://site.example', ['model:prompt'], 'granted-always');
-    await grantPermissions('https://site.example', ['model:list'], 'granted-once', 7);
+    await grantPermissions('https://site.example', ['mcp:tools.list'], 'granted-once', 7);
 
-    const result = await checkPermissions('https://site.example', ['model:prompt', 'model:list'], 7);
+    const result = await checkPermissions('https://site.example', ['model:prompt', 'mcp:tools.list'], 7);
 
     expect(result).toEqual({ granted: true, missingScopes: [], deniedScopes: [] });
   });
