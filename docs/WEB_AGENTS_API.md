@@ -151,6 +151,15 @@ window.addEventListener('agent-ready', (event) => {
 
 Harbor implements the [Prompt API](https://webmachinelearning.github.io/prompt-api/)'s `LanguageModel` for text generation, rather than a Harbor-specific API. The Prompt API spec is the reference for its shape (the Web IDL, `availability()`, `create()`, `prompt()`, `promptStreaming()`, `append()`, `measureContextUsage()`, `clone()`, `destroy()`); see [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api) for the full details and where Harbor differs from the spec (no image/audio, no `tools`, best-effort `responseConstraint`, `contextWindow` may be `Infinity`).
 
+### In Chrome
+
+Chrome has its own `LanguageModel`, which runs Chrome's on-device model. Harbor is a polyfill, so it leaves Chrome's alone unless the person picked something else in Harbor:
+
+- **Chrome's model chosen, or nothing chosen:** pages get Chrome's own `LanguageModel`. Chrome answers, and Harbor isn't involved: no Harbor consent prompt, no Harbor record of the prompt.
+- **Another backend chosen** (the person's own agent, or a model Harbor reaches through the bridge): Harbor's `LanguageModel` replaces Chrome's on every page, runs on that choice, and asks before each site uses it.
+
+A change applies to tabs when they next load. The sidebar's **Run sites on** setting says which case applies. Chrome's model is also a backend Harbor itself can use: once it's the default, `window.agent` and the sidebar run on it, on the device, with no bridge needed. It's text only, so `agent.run()` on it doesn't call tools.
+
 ### LanguageModel.availability(options?)
 
 Reports whether Harbor can answer. Needs no grant and never shows a prompt.

@@ -286,7 +286,8 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 Chrome is building AI capabilities directly into the browser. The Web Agent API:
 - Implements the Prompt API's `LanguageModel` directly for text generation
 - Extends it with tools and agent capabilities via `window.agent`
-- Works as a polyfill until native support exists everywhere
+- Works as a polyfill until native support exists everywhere. Where the browser has its own `LanguageModel` (Chrome), Harbor leaves it alone unless the person chose a different backend in Harbor
+- Can use Chrome's on-device model as one of the person's backends
 
 ### Model Context Protocol (MCP)
 

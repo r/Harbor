@@ -427,14 +427,21 @@ The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of 
 ### How Injection Works
 
 `injected.js` is declared as its own content script, in the page's main
-world (`"world": "MAIN"` in the Firefox and Chrome manifests; registered
-at runtime with `scripting.registerContentScripts` on Safari), at
+world (`"world": "MAIN"` in the Firefox manifest; registered at runtime
+with `scripting.registerContentScripts` on Chrome and Safari), at
 `document_start` — the same point the isolated-world content script
 (`content-script.ts`) runs at. Running in the main world, not injected via
 a `<script>` element the isolated-world script creates, is what makes
 `LanguageModel`/`window.agent`/`document.modelContext` visible to a page's
 own parse-time scripts: a dynamically inserted `<script>` only runs once
 the page's own parser has already finished.
+
+Chrome registers it at runtime so the background can decide, per page
+load, whether Harbor's `LanguageModel` replaces Chrome's native one: only
+when the person chose a backend other than Chrome's model
+(`page-api/chrome-injection.ts`, `llm/sites-backend.ts`). Then a tiny
+marker script runs first in the same registration, and `injected.ts`
+reads and deletes the marker before any page script runs.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐

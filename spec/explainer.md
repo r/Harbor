@@ -1394,8 +1394,9 @@ dictionary ActiveTabReadability {
 // =============================================================================
 
 // LanguageModel is the Prompt API's own global (https://webmachinelearning.github.io/prompt-api/).
-// Harbor defines window.LanguageModel only when the textGeneration flag is on
-// and no native LanguageModel already exists:
+// Harbor defines window.LanguageModel unless the browser has its own. In
+// Chrome, which does, Harbor replaces Chrome's only when the person chose a
+// backend other than Chrome's model:
 [Exposed=Window]
 interface LanguageModel : EventTarget {
   static Promise<Availability> availability(optional LanguageModelCreateCoreOptions options = {});
