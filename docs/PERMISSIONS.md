@@ -322,7 +322,7 @@ normal
 
 The egress count takes only non-page fetches and third-party prompts. Page-owned tool outputs can result in label-flow blocks when the next destination refuses their labels.
 
-The state only tightens: an origin never steps back down on its own. It clears when the extension restarts, since the counts live in memory. A `watchdog.resetOrigin` message exists, but nothing in Harbor sends it, and nothing shows an origin's state. The thresholds are `DEFAULT_THRESHOLDS` in `extension/src/policy/watchdog.ts`.
+The state only tightens: an origin never steps back down on its own. It clears when the extension restarts, since the counts live in memory. Nothing else resets an origin, and nothing shows an origin's state. The thresholds are `DEFAULT_THRESHOLDS` in `extension/src/policy/watchdog.ts`.
 
 ## Audit, activity feed, and the decision simulator
 
@@ -408,7 +408,7 @@ Above Harbor's decisions, the feed lists each turn a site ran on the person's ow
 
 ### Decision simulator
 
-Each audit row in the sidebar has a **"Why?"** affordance. The **"What if?"** simulator runs behind the `policy.simulate` and `policy.replay` messages; the sidebar doesn't expose it yet.
+Each audit row in the sidebar has a **"Why?"** affordance. The **"What if?"** simulator (`extension/src/policy/simulator.ts`) has no caller yet, so neither the sidebar nor anything else can run it.
 
 **Why?** explains the decision: which tier of the ladder fired, which rule matched (with its `id`), what labels were on the input and output, and what the resulting effect was. This is the answer to the legitimate user question "why did Harbor block this?" — and it's the answer to the developer's question "why is my site getting `ERR_BLOCKED_BY_POLICY`?"
 
@@ -418,7 +418,7 @@ Each audit row in the sidebar has a **"Why?"** affordance. The **"What if?"** si
 - A modified policy (what if I added this allow rule?)
 - A modified label set (what if the input wasn't tainted with `credentials`?)
 
-The simulator replays a decision against the engine and returns the simulated decision with its own trace. It swaps the live rules and resolvers while it runs, so a live decision made at the same moment could see the simulated ones; nothing calls it yet (`policy.simulate` and `policy.replay` have no sender).
+The simulator replays a decision against the engine and returns the simulated decision with its own trace. It swaps the live rules and resolvers while it runs, so a live decision made at the same moment could see the simulated ones; nothing calls it yet.
 
 ## Telemetry goals
 
@@ -841,7 +841,7 @@ If a site keeps prompting, it is usually asking poorly: broad scopes with vague 
 | Turn a family of the API off for every site | Sidebar → Browser agent capabilities |
 | Choose who answers sites: the built-in model or your own agent | Sidebar → Settings → Your agent |
 | Set rules for a whole organization | A managed policy (see the FAQ) |
-| Reset a quarantined site | Not in the sidebar yet; the `watchdog.resetOrigin` message clears it |
+| Reset a quarantined site | Not possible yet; reloading Harbor or restarting the browser clears it |
 
 ## Not built yet
 
@@ -863,7 +863,7 @@ The engine in Parts 1–3 supports more than the sidebar shows. These are design
 - **Audit record.** A single decision logged by the PolicyEngine, with full trace including matched rule, source, and labels.
 - **Containment.** A graduated reduction of a session's authority, walked by the Watchdog in response to bad behavior; see [The Watchdog](#the-watchdog).
 - **Data label.** A tag (`credentials`, `payments`, `identity`, `confidential`, `regulated`) attached to data flowing through the agent. Tracked through reads, prompts, and tool calls; checked at egress.
-- **Decision simulator.** A read-only replay of a recorded decision under different rules or labels, reached through the `policy.simulate` and `policy.replay` messages. The sidebar's **Why?** link shows the recorded trace, not a replay.
+- **Decision simulator.** A read-only replay of a recorded decision under different rules or labels, in `extension/src/policy/simulator.ts`, with no caller yet. The sidebar's **Why?** link shows the recorded trace, not a replay.
 - **Effect.** One of `metadata`, `read`, `egress`, `write`, `identity`, `destructive`. Drives default UX.
 - **Locality.** One of `local`, `same-origin`, `cross-origin`, `remote`. Drives egress treatment.
 - **Manifest provenance.** Whether an MCP manifest is trusted (bundled, locally installed, signed, or pinned in policy) — determines whether the engine honors its self-attested sensitivity claims.

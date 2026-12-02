@@ -1,10 +1,11 @@
 /**
- * The sender check every acp_ and agent_backend_ handler uses. The mock
+ * The sender check `registerHandler` (types.ts) applies to every handler
+ * that isn't explicitly reachable from a site's tab. The mock
  * `chrome.runtime` in test-setup.ts has `id: 'harbor-test'` and
  * `getURL(path) => chrome-extension://harbor-test/${path}`.
  */
 import { describe, expect, it } from 'vitest';
-import { isExtensionPageSender, registerExtensionPageHandler } from '../extension-page-sender';
+import { isExtensionPageSender, registerAsyncHandler, registerContentScriptHandler } from '../types';
 
 type Listener = (
   message: unknown,
@@ -56,10 +57,10 @@ describe('isExtensionPageSender', () => {
   });
 });
 
-describe('registerExtensionPageHandler', () => {
+describe('registerAsyncHandler', () => {
   it('runs the handler for a real extension-page sender', async () => {
     const { listeners } = captureListener();
-    registerExtensionPageHandler('test_type', async () => ({ ok: true, ran: true }));
+    registerAsyncHandler('test_type', async () => ({ ok: true, ran: true }));
 
     const response = await dispatch(listeners, { type: 'test_type' }, {
       id: 'harbor-test', url: 'chrome-extension://harbor-test/sidebar.html',
@@ -71,7 +72,7 @@ describe('registerExtensionPageHandler', () => {
   it('refuses a content-script sender with a tab and an https URL, without running the handler', async () => {
     const { listeners } = captureListener();
     let ran = false;
-    registerExtensionPageHandler('test_type', async () => { ran = true; return { ok: true }; });
+    registerAsyncHandler('test_type', async () => { ran = true; return { ok: true }; });
 
     const response = await dispatch(listeners, { type: 'test_type' }, {
       id: 'harbor-test', url: 'https://example.com/page', tab: { id: 7 },
@@ -84,7 +85,7 @@ describe('registerExtensionPageHandler', () => {
   it('refuses another extension', async () => {
     const { listeners } = captureListener();
     let ran = false;
-    registerExtensionPageHandler('test_type', async () => { ran = true; return { ok: true }; });
+    registerAsyncHandler('test_type', async () => { ran = true; return { ok: true }; });
 
     const response = await dispatch(listeners, { type: 'test_type' }, {
       id: 'some-other-extension', url: 'chrome-extension://some-other-extension/page.html',
@@ -92,5 +93,24 @@ describe('registerExtensionPageHandler', () => {
 
     expect(response).toEqual({ ok: false, error: 'Not available to this sender' });
     expect(ran).toBe(false);
+  });
+});
+
+describe('registerContentScriptHandler', () => {
+  it('lets a site\'s tab reach the handler, which must check the sender itself', async () => {
+    const { listeners } = captureListener();
+    let seenTab: number | undefined;
+    registerContentScriptHandler('test_type', (_message, sender, sendResponse) => {
+      seenTab = sender.tab?.id;
+      sendResponse({ ok: true });
+      return true;
+    });
+
+    const response = await dispatch(listeners, { type: 'test_type' }, {
+      id: 'harbor-test', url: 'https://example.com/page', tab: { id: 7 },
+    } as chrome.runtime.MessageSender);
+
+    expect(response).toEqual({ ok: true });
+    expect(seenTab).toBe(7);
   });
 });

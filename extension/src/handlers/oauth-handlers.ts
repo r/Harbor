@@ -51,53 +51,6 @@ export function registerOAuthHandlers(): void {
     return true;
   });
 
-  // Get OAuth tokens
-  registerHandler('oauth_get_tokens', (message, _sender, sendResponse) => {
-    const { server_id } = message as { server_id?: string };
-    if (!server_id) {
-      sendResponse({ ok: false, error: 'Missing server_id' });
-      return true;
-    }
-    bridgeRequest<{
-      has_tokens: boolean;
-      access_token?: string;
-      expires_at?: number;
-      provider?: string;
-      scopes?: string[];
-    }>('oauth.get_tokens', { server_id })
-      .then((result) => sendResponse({ ok: true, ...result }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // Revoke OAuth tokens
-  registerHandler('oauth_revoke', (message, _sender, sendResponse) => {
-    const { server_id } = message as { server_id?: string };
-    if (!server_id) {
-      sendResponse({ ok: false, error: 'Missing server_id' });
-      return true;
-    }
-    bridgeRequest<{ success: boolean }>('oauth.revoke', { server_id })
-      .then(() => sendResponse({ ok: true }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
-  // List OAuth providers
-  registerHandler('oauth_list_providers', (_message, _sender, sendResponse) => {
-    bridgeRequest<{
-      providers: Array<{
-        id: string;
-        name: string;
-        configured: boolean;
-        scopes?: Record<string, string>;
-      }>;
-    }>('oauth.list_providers')
-      .then((result) => sendResponse({ ok: true, providers: result.providers }))
-      .catch((error) => sendResponse(errorResponse(error)));
-    return true;
-  });
-
   // Get credentials status
   registerHandler('oauth_get_credentials_status', (_message, _sender, sendResponse) => {
     bridgeRequest<{

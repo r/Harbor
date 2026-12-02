@@ -1,8 +1,8 @@
 /**
  * The bridge handlers serve bridge status to Harbor's own pages. None of them
- * forwards an arbitrary method to the native bridge: any extension context can
- * send runtime messages, including the content script on every site, so a
- * generic passthrough would skip every permission check.
+ * forwards an arbitrary method to the native bridge: a generic passthrough
+ * would skip every permission check, for any of Harbor's own pages that a
+ * bug or an injected script could reach.
  */
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -14,7 +14,6 @@ vi.mock('../../llm/bridge-client', () => ({
   bridgeRequest,
 }));
 vi.mock('../../llm/native-bridge', () => ({
-  getConnectionState: () => ({ connected: true }),
   connectNativeBridge: vi.fn(),
 }));
 
@@ -48,13 +47,13 @@ describe('bridge handlers', () => {
     expect(bridgeRequest).not.toHaveBeenCalled();
   });
 
-  it('still answer bridge status requests', () => {
-    const sendResponse = vi.fn();
-    const handled = listeners.map((l) =>
-      l({ type: 'bridge_get_status' }, {} as chrome.runtime.MessageSender, sendResponse),
-    );
+  it('still answer the sidebar\'s bridge health check', async () => {
+    const sidebar = { id: 'harbor-test', url: 'chrome-extension://harbor-test/sidebar.html' } as chrome.runtime.MessageSender;
+    const response = await new Promise((resolve) => {
+      const handled = listeners.map((l) => l({ type: 'bridge_check_health' }, sidebar, resolve));
+      expect(handled.some(Boolean)).toBe(true);
+    });
 
-    expect(handled.some(Boolean)).toBe(true);
-    expect(sendResponse).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    expect(response).toEqual(expect.objectContaining({ ok: true, bridgeReady: true }));
   });
 });

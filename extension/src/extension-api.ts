@@ -19,9 +19,7 @@ import { isNativeBridgeReady } from './llm/native-bridge';
 import { getRuntimeCapabilities } from './llm/provider-registry';
 import { SessionRegistry } from './sessions';
 import type { CreateSessionOptions, SessionSummary } from './sessions';
-import { Audit } from './policy/audit';
 import { simulate, replay } from './policy/simulator';
-import { Watchdog } from './policy/watchdog';
 import type { LabelFlow } from './policy/label-flow';
 import { requireAction } from './agents/handlers/helpers';
 import type { RequestContext, ResponseSender } from './agents/handlers/router-types';
@@ -69,13 +67,8 @@ type MessageType =
   | 'session.terminate'
   | 'session.recordUsage'
   // Policy / audit
-  | 'audit.query'
-  | 'audit.summarize'
-  | 'audit.clear'
   | 'policy.simulate'
   | 'policy.replay'
-  | 'watchdog.snapshot'
-  | 'watchdog.resetOrigin'
   // System
   | 'system.getCapabilities'
   // Permissions (Harbor holds the only store)
@@ -88,10 +81,6 @@ type MessageType =
 
 function log(...args: unknown[]): void {
   console.log('[Harbor ExtAPI]', ...args);
-}
-
-function error(...args: unknown[]): void {
-  console.error('[Harbor ExtAPI]', ...args);
 }
 
 function success(result?: unknown): ExtensionApiResponse {
@@ -780,21 +769,11 @@ export async function routeExtensionApiMessage(
     case 'session.recordUsage':
       return handleSessionRecordUsage(payload);
 
-    // Policy / audit
-    case 'audit.query':
-      return handleAuditQuery(payload);
-    case 'audit.summarize':
-      return handleAuditSummarize(payload);
-    case 'audit.clear':
-      return handleAuditClear();
+    // Policy simulator (no caller yet; see docs/PERMISSIONS.md)
     case 'policy.simulate':
       return handlePolicySimulate(payload);
     case 'policy.replay':
       return handlePolicyReplay(payload);
-    case 'watchdog.snapshot':
-      return handleWatchdogSnapshot(payload);
-    case 'watchdog.resetOrigin':
-      return handleWatchdogResetOrigin(payload);
 
     // Permissions (Harbor holds the only store)
     case 'permissions.check':
@@ -814,51 +793,6 @@ export async function routeExtensionApiMessage(
 // =============================================================================
 // Policy / audit handlers
 // =============================================================================
-
-/**
- * Read recent audit records. Filters mirror Audit.query's signature so a
- * sidebar caller can ask for "everything from this origin in the last
- * minute" or "every label-egress denial."
- */
-async function handleAuditQuery(payload: unknown): Promise<ExtensionApiResponse> {
-  const filters = (payload || {}) as {
-    origin?: string;
-    sinceMs?: number;
-    until?: number;
-    label?: string;
-    limit?: number;
-  };
-  try {
-    const records = Audit.query({
-      origin: filters.origin,
-      sinceMs: filters.sinceMs,
-      until: filters.until,
-      label: filters.label,
-      limit: filters.limit,
-    });
-    return success({ records });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleAuditSummarize(payload: unknown): Promise<ExtensionApiResponse> {
-  const { sinceMs } = (payload || {}) as { sinceMs?: number };
-  try {
-    return success(Audit.summarize({ sinceMs }));
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleAuditClear(): Promise<ExtensionApiResponse> {
-  try {
-    Audit.clear();
-    return success({ cleared: true });
-  } catch (e) {
-    return failure(e);
-  }
-}
 
 /**
  * Run a hypothetical request through the engine without side effects.
@@ -887,38 +821,6 @@ async function handlePolicyReplay(payload: unknown): Promise<ExtensionApiRespons
   try {
     const result = await replay(recordId, modifications);
     return success(result);
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleWatchdogSnapshot(payload: unknown): Promise<ExtensionApiResponse> {
-  const { origin } = (payload || {}) as { origin?: string };
-  try {
-    if (origin) {
-      return success(Watchdog.inspect(origin));
-    }
-    // No origin: fall back to a per-origin tally summary from the audit log.
-    const summary = Audit.summarize();
-    return success({
-      thresholds: Watchdog.getThresholds(),
-      origins: Object.entries(summary.byOrigin).map(([o, count]) => ({
-        origin: o,
-        decisions: count,
-        watchdog: Watchdog.inspect(o),
-      })),
-    });
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-async function handleWatchdogResetOrigin(payload: unknown): Promise<ExtensionApiResponse> {
-  const { origin } = (payload || {}) as { origin?: string };
-  if (!origin) return failure('Missing origin');
-  try {
-    Watchdog.reset(origin);
-    return success({ reset: true });
   } catch (e) {
     return failure(e);
   }

@@ -709,6 +709,8 @@ pub async fn handle(request: RpcRequest) -> RpcResponse {
 | **Harbor Extension** (`handlers/`) | `registerHandler()` utility | `registerAsyncHandler(type, fn)` |
 | **Rust Bridge** | HashMap with lazy init | `handlers.insert(method, fn)` |
 
+A `handlers/` message is for Harbor's own extension pages (the sidebar, the directory, the permission prompt). `registerHandler()` answers any other sender, including Harbor's content script in a site's tab, with "Not available to this sender". The page chat's handlers are the exception: they're registered with `registerContentScriptHandler()` and check the sending tab and origin themselves.
+
 ---
 
 ## Process Isolation Architecture

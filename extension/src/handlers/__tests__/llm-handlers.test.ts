@@ -138,13 +138,6 @@ describe('llm_set_configured_model_default', () => {
   });
 });
 
-describe('llm_builtin_model_status', () => {
-  it("reports Chrome's own availability", async () => {
-    chromeBuiltin.availability.mockResolvedValue('downloading');
-    expect(await dispatch('llm_builtin_model_status')).toEqual({ ok: true, availability: 'downloading' });
-  });
-});
-
 describe('llm_sites_backend', () => {
   it('reports what getSitesBackend resolves', async () => {
     sitesBackend.getSitesBackend.mockResolvedValue('chrome');

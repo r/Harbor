@@ -31,7 +31,7 @@ import {
   closeAllAgentChatSessions,
 } from './page-chat-agent-sessions';
 import { browserAPI } from '../browser-compat';
-import { registerHandler } from './types';
+import { registerContentScriptHandler } from './types';
 
 type ChatReply = (response: Record<string, unknown> & { ok: boolean }) => void;
 
@@ -63,14 +63,19 @@ function sameBackend(a: BackendSetting, b: BackendSetting): boolean {
 }
 
 export function registerPageChatHandlers(): void {
+  // page-chat.ts runs in the site's own tab, so these three are the handlers
+  // a content script may reach (`registerContentScriptHandler`). Each one
+  // that acts on a chat checks `sender.tab` and `sender.url` against the
+  // tab and origin that opened it.
+
   // Ping handler for connectivity check
-  registerHandler('page_chat_ping', (_message, _sender, sendResponse) => {
+  registerContentScriptHandler('page_chat_ping', (_message, _sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   });
 
   // Handle page chat messages
-  registerHandler('page_chat_message', (message, sender, sendResponse) => {
+  registerContentScriptHandler('page_chat_message', (message, sender, sendResponse) => {
     const { chatId, message: userMessage, systemPrompt } = message as {
       chatId?: string;
       message?: string;
@@ -240,7 +245,7 @@ export function registerPageChatHandlers(): void {
   // explicit agent.chat.close() or a tab/navigation event. Validated the
   // same way as page_chat_message: only the tab and origin that opened
   // this chat may close its session.
-  registerHandler('page_chat_closed', (message, sender, sendResponse) => {
+  registerContentScriptHandler('page_chat_closed', (message, sender, sendResponse) => {
     const { chatId } = message as { chatId?: string };
     const chat = typeof chatId === 'string' ? getActiveChat(chatId) : undefined;
     const tabId = sender.tab?.id;
