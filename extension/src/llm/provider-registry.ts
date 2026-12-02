@@ -23,48 +23,22 @@ import type {
 import { detectFirefoxML, clearCapabilitiesCache as clearFirefoxCache } from './firefox-ml-provider';
 import { isNativeBridgeReady } from './native-bridge';
 import { bridgeRequest } from './bridge-client';
+import { availability as chromeBuiltinAvailability } from './chrome-builtin';
 
 // =============================================================================
-// Chrome AI Detection
+// Chrome Built-in Model Detection
 // =============================================================================
-
-/** Chrome AI API types */
-interface ChromeAI {
-  canCreateTextSession?(): Promise<'readily' | 'after-download' | 'no'>;
-  languageModel?: {
-    capabilities?(): Promise<{ available: string }>;
-    create?(options?: unknown): Promise<unknown>;
-  };
-}
 
 /**
- * Detect Chrome AI capabilities
+ * Detect Chrome's on-device model (the Prompt API's global `LanguageModel`).
+ * Returns `null` when the global itself is absent — Firefox has none in an
+ * extension context, so detection returns nothing there and Firefox
+ * behavior is unaffected — and an object naming the reported availability
+ * otherwise, even when that's `'unavailable'`.
  */
-async function detectChromeAI(): Promise<ChromeCapabilities | null> {
-  try {
-    // Check for Chrome's window.ai
-    const windowAi = (globalThis as { ai?: ChromeAI }).ai;
-    
-    if (!windowAi) {
-      return null;
-    }
-
-    // Check if it's actually Chrome AI (not our injected API)
-    // Chrome AI has languageModel.capabilities
-    if (!windowAi.languageModel?.capabilities) {
-      return null;
-    }
-
-    const caps = await windowAi.languageModel.capabilities();
-    const available = caps.available === 'readily' || caps.available === 'after-download';
-
-    return {
-      available,
-      supportsTools: false, // Chrome AI doesn't support tools as of now
-    };
-  } catch {
-    return null;
-  }
+async function detectChromeBuiltin(): Promise<ChromeCapabilities | null> {
+  if (!(globalThis as { LanguageModel?: unknown }).LanguageModel) return null;
+  return { availability: await chromeBuiltinAvailability() };
 }
 
 // =============================================================================
@@ -121,7 +95,7 @@ export class ProviderRegistry {
     this.firefoxCapabilities = await detectFirefoxML();
 
     // Detect Chrome AI
-    this.chromeCapabilities = await detectChromeAI();
+    this.chromeCapabilities = await detectChromeBuiltin();
 
     console.log('[Harbor] Capabilities refreshed:', {
       firefox: this.firefoxCapabilities,
@@ -233,15 +207,16 @@ export class ProviderRegistry {
       });
     }
 
-    // Add Chrome AI provider
-    if (this.chromeCapabilities?.available) {
+    // Add Chrome's on-device model. Only 'available' counts as usable here;
+    // 'downloadable'/'downloading'/'unavailable' aren't listed as a choice.
+    if (this.chromeCapabilities?.availability === 'available') {
       providers.push({
         id: 'chrome',
         type: 'chrome',
         name: 'Chrome Built-in AI',
         available: true,
         isDefault: this.defaultProviderId === 'chrome',
-        supportsTools: this.chromeCapabilities.supportsTools,
+        supportsTools: false,
         supportsStreaming: true,
         isNative: true,
         runtime: 'chrome',
@@ -327,11 +302,10 @@ export class ProviderRegistry {
         }
       }
 
-      // Chrome AI as fallback
-      if (this.chromeCapabilities?.available) {
-        if (!request.requiresTools || this.chromeCapabilities.supportsTools) {
-          return 'chrome';
-        }
+      // Chrome's on-device model as fallback — never for tools, since it
+      // has no tool-calling support.
+      if (!request.requiresTools && this.chromeCapabilities?.availability === 'available') {
+        return 'chrome';
       }
     }
 
@@ -374,8 +348,8 @@ export class ProviderRegistry {
       return 'firefox';
     }
 
-    // Check Chrome AI
-    if (this.chromeCapabilities?.available) {
+    // Check Chrome's on-device model
+    if (this.chromeCapabilities?.availability === 'available') {
       return 'chrome';
     }
 
@@ -418,10 +392,9 @@ export class ProviderRegistry {
     }
 
     if (providerId === 'chrome') {
-      if (request.requiresTools && !this.chromeCapabilities?.supportsTools) {
-        return false;
-      }
-      return this.chromeCapabilities?.available ?? false;
+      // No tool-calling support, whatever the model's own availability.
+      if (request.requiresTools) return false;
+      return this.chromeCapabilities?.availability === 'available';
     }
 
     // Check registered providers

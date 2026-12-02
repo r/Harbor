@@ -103,13 +103,15 @@ export interface FirefoxCapabilities {
   models: string[];
 }
 
-/** Chrome AI capabilities */
+/**
+ * Chrome's on-device model capabilities, as reported by the Prompt API's
+ * `LanguageModel.availability()`. Only `'available'` is usable today; a
+ * `'downloadable'` or `'downloading'` model can't serve a prompt yet, and
+ * the Chrome path has no tool-calling support, so there's no `supportsTools`
+ * field — a chat request's tools are always ignored on this path.
+ */
 export interface ChromeCapabilities {
-  /** Whether Chrome AI is available */
-  available: boolean;
-  
-  /** Whether tool calling is supported */
-  supportsTools: boolean;
+  availability: 'available' | 'downloadable' | 'downloading' | 'unavailable';
 }
 
 /** Harbor bridge capabilities */
