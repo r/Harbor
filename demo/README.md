@@ -66,7 +66,7 @@ npx playwright test specs/demos/demo-layout.spec.ts specs/demos/demo-behavior.sp
 npm run test:browser
 ```
 
-The layout suite checks all 12 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
+The layout suite checks all 11 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
 
 For real interactions, use a temporary Firefox profile and enable **Browser Interaction** for Basic Actions and Multi-step Form, and **Browser Control** for Research Agent. Reload after changing flags. Getting Started and Time Agent ask for the specific built-in time tool as well as its scope; listing a tool does not grant permission to call it. The wizard waits for its own DOM transitions locally—there is no `agent.browser.activeTab.waitForSelector()` API.
 
