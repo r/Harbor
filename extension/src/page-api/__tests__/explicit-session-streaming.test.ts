@@ -24,7 +24,7 @@ vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getFeatureFlags: async () => ({
     textGeneration: true, toolCalling: true, toolAccess: true,
-    browserInteraction: true, browserControl: true, multiAgent: true,
+    browserInteraction: true, browserControl: true,
   }),
 }));
 vi.mock('../handlers/permission-handlers', () => ({ hasPermission: mocks.hasPermission, getPermissions: mocks.getPermissions }));
@@ -36,8 +36,7 @@ vi.mock('../handlers', async () => {
     resolveTextSession: ai.resolveTextSession,
     recordExplicitPrompt: ai.recordExplicitPrompt,
     restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(),
-    isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-    cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
+    isSpawnedTab: vi.fn(),
   };
 });
 

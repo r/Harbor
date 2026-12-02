@@ -21,6 +21,29 @@ import type {
 const PERMISSIONS_STORAGE_KEY = 'harbor_origin_permissions';
 const ONCE_GRANT_DURATION_MS = 10 * 60 * 1000; // 10 minutes
 
+/**
+ * Every scope Harbor still knows. A stored record can hold other keys too
+ * — an earlier version's scope Harbor has since removed (a retired
+ * `agents:*` scope, say) — which are never migrated and never reported
+ * back to a page: every reader here filters the stored record against
+ * this list rather than trusting `Object.keys(stored.scopes)` directly.
+ */
+const KNOWN_SCOPES: readonly PermissionScope[] = [
+  'model:prompt',
+  'model:tools',
+  'mcp:tools.list',
+  'mcp:tools.call',
+  'mcp:servers.register',
+  'browser:activeTab.read',
+  'browser:activeTab.interact',
+  'browser:activeTab.screenshot',
+  'browser:navigate',
+  'browser:tabs.read',
+  'browser:tabs.create',
+  'web:fetch',
+  'chat:open',
+];
+
 // =============================================================================
 // Storage Operations
 // =============================================================================
@@ -63,9 +86,9 @@ function oneWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
 /**
  * `scope` and `currentBackend` are optional so every existing call site
  * that doesn't care about backend-scoping (`isToolAllowed`'s
- * `mcp:tools.call` check, `liveAgentOrigins`) keeps working — but every
- * call site elsewhere in this file now passes both, since
- * `model:prompt`/`model:tools` are reachable from any of them.
+ * `mcp:tools.call` check) keeps working — but every call site elsewhere
+ * in this file now passes both, since `model:prompt`/`model:tools` are
+ * reachable from any of them.
  *
  * Only a backend-scoped scope (`model:prompt`/`model:tools`) actually
  * delegates to `backend-grant.ts`'s `effectiveGrantForBackend`, the one
@@ -74,8 +97,7 @@ function oneWriteAtATime<T>(write: () => Promise<T>): Promise<T> {
  * with no `scope`/`currentBackend` at all — reads the flat stored entry
  * directly, through `onceGrantLive`: each tab that answered a merged
  * "Allow once" (several requests, or several tabs, folded into one
- * prompt — see `withEarlierTabs`) keeps its own clock, the same way
- * `agents:crossOrigin`'s own per-target-site entries do.
+ * prompt — see `withEarlierTabs`) keeps its own clock.
  */
 function getEffectiveGrant(
   stored: StoredPermission | undefined,
@@ -102,27 +124,6 @@ function getEffectiveGrant(
   return 'not-granted';
 }
 
-/**
- * The sites whose agents the origin may reach now, and the strongest of
- * those grants, which is what `agents:crossOrigin` shows as. The scope has no
- * site-wide grant; an old site-wide entry in `scopes` is ignored.
- */
-function liveAgentOrigins(
-  stored: StoredOriginPermissions | null,
-  tabId?: number,
-): { origins: string[]; grant: PermissionGrant } {
-  const origins: string[] = [];
-  let grant: PermissionGrant = 'not-granted';
-  for (const [target, permission] of Object.entries(stored?.agentOrigins ?? {})) {
-    const effective = getEffectiveGrant(permission, tabId);
-    if (effective === 'granted-always' || effective === 'granted-once') {
-      origins.push(target);
-      if (effective === 'granted-always' || grant === 'not-granted') grant = effective;
-    }
-  }
-  return { origins, grant };
-}
-
 // =============================================================================
 // Public API
 // =============================================================================
@@ -134,61 +135,21 @@ export async function getPermissionStatus(origin: string, tabId?: number): Promi
   const stored = await loadOriginPermissions(origin);
   const currentBackend = await currentBackendTag();
 
-  const scopes: Record<PermissionScope, PermissionGrant> = {
-    // Extension 1: Core AI & MCP
-    'model:prompt': 'not-granted',
-    'model:tools': 'not-granted',
-    'mcp:tools.list': 'not-granted',
-    'mcp:tools.call': 'not-granted',
-    'mcp:servers.register': 'not-granted',
-    // Extension 1: Browser (same-tab)
-    'browser:activeTab.read': 'not-granted',
-    'browser:activeTab.interact': 'not-granted',
-    'browser:activeTab.screenshot': 'not-granted',
-    // Extension 2: Navigation and Tabs
-    'browser:navigate': 'not-granted',
-    'browser:tabs.read': 'not-granted',
-    'browser:tabs.create': 'not-granted',
-    // Extension 2: Web Fetch
-    'web:fetch': 'not-granted',
-    // Other
-    'chat:open': 'not-granted',
-    // Extension 3: Multi-Agent (reserved)
-    'agents:register': 'not-granted',
-    'agents:discover': 'not-granted',
-    'agents:invoke': 'not-granted',
-    'agents:message': 'not-granted',
-    'agents:crossOrigin': 'not-granted',
-    'agents:remote': 'not-granted',
-  };
+  const scopes = Object.fromEntries(
+    KNOWN_SCOPES.map((scope) => [scope, 'not-granted' as PermissionGrant]),
+  ) as Record<PermissionScope, PermissionGrant>;
 
   if (stored) {
     for (const scope of Object.keys(scopes) as PermissionScope[]) {
       scopes[scope] = getEffectiveGrant(stored.scopes[scope], tabId, scope, currentBackend);
     }
   }
-  const agentOrigins = liveAgentOrigins(stored, tabId);
-  scopes['agents:crossOrigin'] = agentOrigins.grant;
 
   return {
     origin,
     scopes,
     allowedTools: stored?.allowedTools,
-    agentOrigins: agentOrigins.origins,
   };
-}
-
-/**
- * Whether the origin may reach agents on `targetOrigin` right now. This is
- * the per-site check behind `agents:crossOrigin`.
- */
-export async function isAgentOriginAllowed(
-  origin: string,
-  targetOrigin: string,
-  tabId?: number,
-): Promise<boolean> {
-  const stored = await loadOriginPermissions(origin);
-  return liveAgentOrigins(stored, tabId).origins.includes(targetOrigin);
 }
 
 /**
@@ -260,7 +221,6 @@ async function grantPermissionsNow(
   tabId?: number,
   allowedTools?: string[],
   backendOverride?: BackendTag,
-  agentOrigins?: string[],
 ): Promise<PermissionGrantResult> {
 
   let stored = await loadOriginPermissions(origin);
@@ -277,8 +237,8 @@ async function grantPermissionsNow(
   // For a backend-scoped scope (model:prompt/model:tools), the new allow
   // is added under this backend without disturbing any other backend's own
   // allow (withBackendAllow). Every other scope keeps the old flat shape,
-  // merged across tabs the same way agents:crossOrigin grants are below
-  // (each tab that answered keeps its own clock — withEarlierTabs).
+  // merged across tabs (each tab that answered keeps its own clock —
+  // withEarlierTabs).
   const backend = backendOverride ?? await currentBackendTag();
   const expiresAt = grantType === 'granted-once' ? now + ONCE_GRANT_DURATION_MS : undefined;
   const grantTabId = grantType === 'granted-once' ? tabId : undefined;
@@ -290,18 +250,9 @@ async function grantPermissionsNow(
   });
 
   for (const scope of scopes) {
-    // agents:crossOrigin is granted per target site below, never site-wide.
-    if (scope === 'agents:crossOrigin') continue;
     stored.scopes[scope] = isBackendScopedScope(scope)
       ? withBackendAllow(stored.scopes[scope], scope, backend, grantType, now, { expiresAt, tabId: grantTabId })
       : withEarlierTabs(stored.scopes[scope], grantEntry(), now);
-  }
-
-  if (scopes.includes('agents:crossOrigin') && agentOrigins && agentOrigins.length > 0) {
-    stored.agentOrigins = { ...stored.agentOrigins };
-    for (const target of agentOrigins) {
-      stored.agentOrigins[target] = withEarlierTabs(stored.agentOrigins[target], grantEntry(), now);
-    }
   }
 
   // Merge allowed tools
@@ -318,19 +269,20 @@ async function grantPermissionsNow(
     // Sidebar may not be open
   });
 
-  // Build result
+  // Build result from the scopes Harbor still knows — a stale scope an
+  // earlier version stored (a retired `agents:*` scope, say) is dropped
+  // here rather than reported back to the page (decision: filtered on
+  // read, not migrated).
   const resultScopes: Record<PermissionScope, PermissionGrant> = {} as Record<PermissionScope, PermissionGrant>;
-  for (const scope of Object.keys(stored.scopes) as PermissionScope[]) {
+  for (const scope of KNOWN_SCOPES) {
+    if (!(scope in stored.scopes)) continue;
     resultScopes[scope] = getEffectiveGrant(stored.scopes[scope], tabId, scope, backend);
   }
-  const reachable = liveAgentOrigins(stored, tabId);
-  resultScopes['agents:crossOrigin'] = reachable.grant;
 
   return {
     granted: true,
     scopes: resultScopes,
     allowedTools: stored.allowedTools,
-    agentOrigins: reachable.origins,
   };
 }
 
@@ -340,7 +292,6 @@ async function grantPermissionsNow(
 async function denyPermissionsNow(
   origin: string,
   scopes: PermissionScope[],
-  agentOrigins?: string[],
 ): Promise<PermissionGrantResult> {
   let stored = await loadOriginPermissions(origin);
 
@@ -355,18 +306,10 @@ async function denyPermissionsNow(
   const now = Date.now();
 
   for (const scope of scopes) {
-    // Like grants, an agents:crossOrigin refusal is kept per target site.
-    if (scope === 'agents:crossOrigin') continue;
     // A deny is universal (maintainer decision, 2026-11-19): it applies
     // under every backend, and clears every backend's own allow for this
     // scope — withUniversalDeny never carries a backend or an `allows` map.
     stored.scopes[scope] = withUniversalDeny(now);
-  }
-  if (scopes.includes('agents:crossOrigin') && agentOrigins && agentOrigins.length > 0) {
-    stored.agentOrigins = { ...stored.agentOrigins };
-    for (const target of agentOrigins) {
-      stored.agentOrigins[target] = { grant: 'denied', grantedAt: now };
-    }
   }
 
   await saveOriginPermissions(stored);
@@ -375,9 +318,11 @@ async function denyPermissionsNow(
   // result of *this* deny call, not a general status read, so there's no
   // "current backend" to reconcile against (unlike getEffectiveGrant,
   // which checkPermissions/getPermissionStatus use for that). A universal
-  // deny reports the same either way.
+  // deny reports the same either way. Filtered to known scopes, like
+  // grantPermissionsNow above.
   const resultScopes: Record<PermissionScope, PermissionGrant> = {} as Record<PermissionScope, PermissionGrant>;
-  for (const scope of Object.keys(stored.scopes) as PermissionScope[]) {
+  for (const scope of KNOWN_SCOPES) {
+    if (!(scope in stored.scopes)) continue;
     resultScopes[scope] = stored.scopes[scope]?.grant || 'not-granted';
   }
 
@@ -406,12 +351,6 @@ async function cleanupExpiredGrantsNow(): Promise<void> {
   let changed = false;
 
   for (const stored of Object.values(allPermissions)) {
-    for (const [target, permission] of Object.entries(stored.agentOrigins ?? {})) {
-      if (permission.grant === 'granted-once' && permission.expiresAt && permission.expiresAt < now) {
-        delete stored.agentOrigins![target];
-        changed = true;
-      }
-    }
     for (const [scope, permission] of Object.entries(stored.scopes)) {
       if (permission.grant === 'granted-once' && permission.expiresAt && permission.expiresAt < now) {
         (stored.scopes as Record<string, StoredPermission>)[scope] = {
@@ -451,33 +390,9 @@ export async function listAllPermissions(): Promise<PermissionStatus[]> {
   const now = Date.now();
 
   for (const [origin, stored] of Object.entries(allPermissions)) {
-    const scopes: Record<PermissionScope, PermissionGrant> = {
-      // Extension 1: Core AI & MCP
-      'model:prompt': 'not-granted',
-      'model:tools': 'not-granted',
-      'mcp:tools.list': 'not-granted',
-      'mcp:tools.call': 'not-granted',
-      'mcp:servers.register': 'not-granted',
-      // Extension 1: Browser (same-tab)
-      'browser:activeTab.read': 'not-granted',
-      'browser:activeTab.interact': 'not-granted',
-      'browser:activeTab.screenshot': 'not-granted',
-      // Extension 2: Navigation and Tabs
-      'browser:navigate': 'not-granted',
-      'browser:tabs.read': 'not-granted',
-      'browser:tabs.create': 'not-granted',
-      // Extension 2: Web Fetch
-      'web:fetch': 'not-granted',
-      // Other
-      'chat:open': 'not-granted',
-      // Extension 3: Multi-Agent (reserved)
-      'agents:register': 'not-granted',
-      'agents:discover': 'not-granted',
-      'agents:invoke': 'not-granted',
-      'agents:message': 'not-granted',
-      'agents:crossOrigin': 'not-granted',
-      'agents:remote': 'not-granted',
-    };
+    const scopes = Object.fromEntries(
+      KNOWN_SCOPES.map((scope) => [scope, 'not-granted' as PermissionGrant]),
+    ) as Record<PermissionScope, PermissionGrant>;
 
     let backendAllows: Partial<Record<PermissionScope, Record<string, PermissionGrant>>> | undefined;
 
@@ -517,27 +432,17 @@ export async function listAllPermissions(): Promise<PermissionStatus[]> {
       }
     }
 
-    // Shown across tabs, like the scopes above.
-    const reachable = liveAgentOrigins(stored);
-    scopes['agents:crossOrigin'] = reachable.grant;
-    const deniedAgentOrigins = Object.entries(stored.agentOrigins ?? {})
-      .filter(([, permission]) => permission.grant === 'denied')
-      .map(([site]) => site);
-
     // Only include origins with at least one non-default grant — either
-    // the flat per-scope grant, a backend-scoped allow living only in
-    // `backendAllows`, or a live/denied cross-origin agent grant.
+    // the flat per-scope grant, or a backend-scoped allow living only in
+    // `backendAllows`.
     const hasGrants = Object.values(scopes).some(g => g !== 'not-granted') ||
-      (backendAllows !== undefined && Object.keys(backendAllows).length > 0) ||
-      deniedAgentOrigins.length > 0;
+      (backendAllows !== undefined && Object.keys(backendAllows).length > 0);
     if (hasGrants) {
       result.push({
         origin,
         scopes,
         backendAllows,
         allowedTools: stored.allowedTools,
-        agentOrigins: reachable.origins,
-        deniedAgentOrigins,
       });
     }
   }
@@ -553,8 +458,6 @@ export interface PermissionPromptResult {
   granted: boolean;
   grantType?: 'granted-once' | 'granted-always';
   allowedTools?: string[];
-  /** The target sites granted for `agents:crossOrigin`: only sites the prompt showed. */
-  agentOrigins?: string[];
   explicitDeny?: boolean;
   backendTag?: BackendTag;
 }
@@ -567,8 +470,6 @@ let promptOrigin: string | null = null;
 /** Merged state for the current prompt (updated when same origin requests again). */
 let promptScopes: PermissionScope[] = [];
 let promptTools: string[] = [];
-/** Target sites the current prompt asks about for agents:crossOrigin. */
-let promptAgentOrigins: string[] = [];
 let promptReason: string | undefined;
 let promptSessionContext: SessionPromptContext | undefined;
 let pendingPromptResolvers: PromptResolve[] = [];
@@ -661,7 +562,6 @@ function buildPromptUrl(opts: {
   scopes: PermissionScope[];
   reason?: string;
   tools?: string[];
-  agentOrigins?: string[];
   sessionContext?: SessionPromptContext;
   agentName?: string | null;
   backendTag: BackendTag;
@@ -685,9 +585,6 @@ function buildPromptUrl(opts: {
   if (opts.tools && opts.tools.length > 0) {
     params.set('tools', opts.tools.join(','));
   }
-  if (opts.agentOrigins && opts.agentOrigins.length > 0) {
-    params.set('agentOrigins', opts.agentOrigins.join(','));
-  }
   if (opts.sessionContext) {
     if (opts.sessionContext.name) params.set('sessionName', opts.sessionContext.name);
     if (opts.sessionContext.type) params.set('sessionType', opts.sessionContext.type);
@@ -707,7 +604,6 @@ function clearPromptState(): void {
   promptOrigin = null;
   promptScopes = [];
   promptTools = [];
-  promptAgentOrigins = [];
   promptReason = undefined;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
@@ -721,10 +617,6 @@ function clearPromptState(): void {
 /**
  * Show permission prompt to user. At most one popup per origin; same-site
  * requests reuse/update the existing popup.
- *
- * `agentOrigins` names the target sites an `agents:crossOrigin` request is
- * for. A merged prompt lists every site its requests asked about, and the
- * answer grants only sites the prompt showed.
  */
 export async function showPermissionPrompt(
   origin: string,
@@ -732,7 +624,6 @@ export async function showPermissionPrompt(
   reason?: string,
   requestedTools?: string[],
   sessionContext?: SessionPromptContext,
-  agentOrigins?: string[],
   // Aborts when *this* call's own page has given up — see
   // registerPromptResolver. Optional: callers with nothing of their own to
   // watch (none today) simply never discard early.
@@ -753,7 +644,6 @@ export async function showPermissionPrompt(
   if (promptOrigin === origin) {
     promptScopes = [...new Set([...promptScopes, ...scopes])];
     promptTools = [...new Set([...promptTools, ...(requestedTools || [])])];
-    promptAgentOrigins = [...new Set([...promptAgentOrigins, ...(agentOrigins || [])])];
     if (reason) promptReason = reason;
     if (sessionContext) promptSessionContext = sessionContext;
     // Re-recorded on every merge, same as the URL itself is rebuilt below
@@ -767,7 +657,6 @@ export async function showPermissionPrompt(
       scopes: promptScopes,
       reason: promptReason,
       tools: promptTools,
-      agentOrigins: promptAgentOrigins,
       sessionContext: promptSessionContext,
       agentName,
       backendTag,
@@ -807,7 +696,6 @@ export async function showPermissionPrompt(
   promptOrigin = origin;
   promptScopes = [...scopes];
   promptTools = requestedTools ? [...requestedTools] : [];
-  promptAgentOrigins = agentOrigins ? [...new Set(agentOrigins)] : [];
   promptReason = reason;
   promptSessionContext = sessionContext;
   promptBackendTag = backendTag;
@@ -817,7 +705,6 @@ export async function showPermissionPrompt(
     scopes: promptScopes,
     reason: promptReason,
     tools: promptTools,
-    agentOrigins: promptAgentOrigins,
     sessionContext: promptSessionContext,
     agentName,
     backendTag,
@@ -867,19 +754,11 @@ export async function showPermissionPrompt(
  */
 export function handlePermissionPromptResponse(response: PermissionPromptResult): void {
   console.log('[Permissions] handlePermissionPromptResponse:', response);
-  // Grant only target sites this prompt asked about: the page echoes the
-  // sites it displayed, and a site merged in after it rendered isn't granted.
-  const shown = new Set(promptAgentOrigins);
-  const answer: PermissionPromptResult = {
-    ...response,
-    agentOrigins: (response.agentOrigins ?? []).filter((site) => shown.has(site)),
-  };
-  if (!answer.granted || answer.agentOrigins?.length === 0) delete answer.agentOrigins;
   const resolvers = pendingPromptResolvers;
   const resolvedBackendTag = promptBackendTag;
   pendingPromptResolvers = [];
   for (const r of resolvers) {
-    r({ ...answer, backendTag: resolvedBackendTag });
+    r({ ...response, backendTag: resolvedBackendTag });
   }
   if (promptWindowId !== null) {
     browserAPI.windows.remove(promptWindowId).catch(() => {});
@@ -888,7 +767,6 @@ export function handlePermissionPromptResponse(response: PermissionPromptResult)
   promptOrigin = null;
   promptScopes = [];
   promptTools = [];
-  promptAgentOrigins = [];
   promptReason = undefined;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
@@ -921,36 +799,17 @@ export async function requestPermissions(
 ): Promise<PermissionGrantResult> {
   const { scopes, reason, tools } = options;
 
-  // agents:crossOrigin is granted per target site, so a request for it has
-  // to say which sites. The other scopes are checked as before.
-  const wantsAgentOrigins = scopes.includes('agents:crossOrigin');
-  const agentOrigins = [...new Set(options.agentOrigins ?? [])];
-  if (wantsAgentOrigins && agentOrigins.length === 0) {
-    throw new Error('agents:crossOrigin needs the target sites in agentOrigins');
-  }
-  const otherScopes = scopes.filter((scope) => scope !== 'agents:crossOrigin');
-
   // First check current status
-  const check = await checkPermissions(origin, otherScopes, tabId);
-  const stored = await loadOriginPermissions(origin);
-  const deniedTargets = wantsAgentOrigins
-    ? agentOrigins.filter((site) => stored?.agentOrigins?.[site]?.grant === 'denied')
-    : [];
-  const reachable = liveAgentOrigins(stored, tabId).origins;
-  const missingTargets = wantsAgentOrigins ? agentOrigins.filter((site) => !reachable.includes(site)) : [];
+  const check = await checkPermissions(origin, scopes, tabId);
 
-  // If any scope or site is explicitly denied, return immediately (no re-prompt)
-  if (check.deniedScopes.length > 0 || deniedTargets.length > 0) {
+  // If any scope is explicitly denied, return immediately (no re-prompt)
+  if (check.deniedScopes.length > 0) {
     const status = await getPermissionStatus(origin, tabId);
-    return {
-      granted: false,
-      scopes: status.scopes,
-      agentOrigins: status.agentOrigins,
-    };
+    return { granted: false, scopes: status.scopes };
   }
 
   // If all scopes granted, return success
-  if (check.granted && missingTargets.length === 0) {
+  if (check.granted) {
     const status = await getPermissionStatus(origin, tabId);
 
     // Check tool allowlist if mcp:tools.call is requested
@@ -958,7 +817,7 @@ export async function requestPermissions(
       const missingTools = tools.filter((t) => !status.allowedTools?.includes(t));
       if (missingTools.length > 0) {
         // Need to prompt for additional tools
-        const promptResult = await showPermissionPrompt(origin, ['mcp:tools.call'], reason, missingTools, undefined, undefined, signal);
+        const promptResult = await showPermissionPrompt(origin, ['mcp:tools.call'], reason, missingTools, undefined, signal);
         if (promptResult.granted && promptResult.grantType) {
           return grantPermissions(origin, [], promptResult.grantType, tabId, promptResult.allowedTools, promptResult.backendTag);
         }
@@ -969,56 +828,33 @@ export async function requestPermissions(
       granted: true,
       scopes: status.scopes,
       allowedTools: status.allowedTools,
-      agentOrigins: status.agentOrigins,
     };
   }
 
   // Need to prompt user
-  const askScopes: PermissionScope[] = [
-    ...check.missingScopes,
-    ...(missingTargets.length > 0 ? ['agents:crossOrigin' as const] : []),
-  ];
-  const promptResult = await showPermissionPrompt(
-    origin,
-    askScopes,
-    reason,
-    tools,
-    undefined,
-    missingTargets.length > 0 ? missingTargets : undefined,
-    signal,
-  );
+  const askScopes: PermissionScope[] = check.missingScopes;
+  const promptResult = await showPermissionPrompt(origin, askScopes, reason, tools, undefined, signal);
 
   if (promptResult.granted && promptResult.grantType) {
     // promptResult.backendTag is the backend the prompt itself named (the
     // one selected when it was shown), not whatever is selected right now
     // — a switch while the popup was open must not change which backend
     // the resulting allow lands on (item 3, docs/ACP_BACKEND_DESIGN.md).
-    const result = await grantPermissions(
+    return grantPermissions(
       origin,
       askScopes,
       promptResult.grantType,
       tabId,
       promptResult.allowedTools,
       promptResult.backendTag,
-      // Only sites this request asked about: a merged prompt may have shown
-      // other requests' sites, which those requests grant for their own tabs.
-      (promptResult.agentOrigins ?? []).filter((site) => missingTargets.includes(site)),
     );
-    // Granted only if every site asked for is now reachable.
-    const now = new Set(result.agentOrigins ?? []);
-    const sitesAskedFor = wantsAgentOrigins ? agentOrigins : [];
-    return { ...result, granted: sitesAskedFor.every((site) => now.has(site)) };
   } else if (promptResult.explicitDeny) {
     // Only store denial if user explicitly clicked deny (not just dismissed or window failed)
-    return denyPermissions(origin, askScopes, missingTargets);
+    return denyPermissions(origin, askScopes);
   } else {
     // User dismissed or window failed to open - don't store denial, just return not-granted
     const status = await getPermissionStatus(origin, tabId);
-    return {
-      granted: false,
-      scopes: status.scopes,
-      agentOrigins: status.agentOrigins,
-    };
+    return { granted: false, scopes: status.scopes };
   }
 }
 
@@ -1096,37 +932,6 @@ export const SCOPE_DESCRIPTIONS: Record<PermissionScope, { title: string; descri
     title: 'Open chat UI',
     description: 'Open the browser\'s chat interface.',
     risk: 'low',
-  },
-  // Extension 3: Multi-Agent
-  'agents:register': {
-    title: 'Register as an agent',
-    description: 'Register this page as an agent that can be discovered and invoked by other agents.',
-    risk: 'low',
-  },
-  'agents:discover': {
-    title: 'Discover other agents',
-    description: 'List and find other registered agents.',
-    risk: 'medium',
-  },
-  'agents:invoke': {
-    title: 'Invoke other agents',
-    description: 'Delegate tasks to other registered agents.',
-    risk: 'medium',
-  },
-  'agents:message': {
-    title: 'Message other agents',
-    description: 'Send and receive messages to/from other agents.',
-    risk: 'medium',
-  },
-  'agents:crossOrigin': {
-    title: 'Use agents on other sites',
-    description: 'Call, message and see the agents registered by the sites listed below, and no others. Those agents act with their own site\'s data and tools.',
-    risk: 'high',
-  },
-  'agents:remote': {
-    title: 'Connect to remote agents',
-    description: 'Connect to agents running on remote servers.',
-    risk: 'high',
   },
 };
 
@@ -1248,10 +1053,9 @@ export async function validateSessionCapabilities(
 // =============================================================================
 
 /**
- * Grant permissions for an origin, and for `agents:crossOrigin` the named
- * target sites. `backendOverride`, when given, is the backend to stamp a
- * backend-scoped allow (model:prompt/model:tools) for — see
- * `grantPermissionsNow`.
+ * Grant permissions for an origin. `backendOverride`, when given, is the
+ * backend to stamp a backend-scoped allow (model:prompt/model:tools)
+ * for — see `grantPermissionsNow`.
  */
 export function grantPermissions(
   origin: string,
@@ -1260,18 +1064,16 @@ export function grantPermissions(
   tabId?: number,
   allowedTools?: string[],
   backendOverride?: BackendTag,
-  agentOrigins?: string[],
 ): Promise<PermissionGrantResult> {
-  return oneWriteAtATime(() => grantPermissionsNow(origin, scopes, grantType, tabId, allowedTools, backendOverride, agentOrigins));
+  return oneWriteAtATime(() => grantPermissionsNow(origin, scopes, grantType, tabId, allowedTools, backendOverride));
 }
 
-/** Store a refusal for an origin, and for `agents:crossOrigin` the named target sites. */
+/** Store a refusal for an origin. */
 export function denyPermissions(
   origin: string,
   scopes: PermissionScope[],
-  agentOrigins?: string[],
 ): Promise<PermissionGrantResult> {
-  return oneWriteAtATime(() => denyPermissionsNow(origin, scopes, agentOrigins));
+  return oneWriteAtATime(() => denyPermissionsNow(origin, scopes));
 }
 
 /** Revoke all permissions for an origin. */

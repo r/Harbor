@@ -33,7 +33,6 @@ const SURFACE_MESSAGES: Array<[path: string, message: string]> = [
   ['mcp', 'agent.mcp.discover'],
   ['chat', 'agent.chat.open'],
   ['sessions', 'agent.sessions.create'],
-  ['agents', 'agent.agents.invoke'],
 ];
 
 const FLAG_NAMES = Object.keys(ALL_FLAGS_TRUE) as Array<keyof FeatureFlags>;

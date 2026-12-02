@@ -14,8 +14,6 @@
 import {
   harborRequest,
   harborStreamRequest,
-  forgetAgentsInTab,
-  forgetAgentsOffOriginInTab,
   onHarborSessionEnded,
   forgetSiteServersInTab,
   forgetSiteServersOnNavigation,
@@ -68,15 +66,8 @@ import {
   restoreSpawnedTabs,
   handleTabRemoved,
   getAllSpawnedTabs,
-  // Agent utilities
-  cleanupAgentsForTab,
-  failInvocationsForTab,
-  forgetAgentsLeavingTab,
-  forgetPageAgentsInTab,
-  resolveInvocationResponse,
 } from './handlers';
 import { browserAPI } from '../browser-compat';
-import { forgetLatestPage, latestPage, notePageConnected } from './tab-pages';
 import { withMcpToolHints, withToolHints } from './tool-hints';
 
 const PORT_NAME = 'harbor-page-api';
@@ -501,7 +492,6 @@ export function initializePageApi(): void {
     }
 
     handleTabRemoved(tabId);
-    cleanupAgentsForTab(tabId);
     // Its cached pages go with it (their sessions end with the tab's, below).
     for (const [token, page] of [...cachedPages]) {
       if (page.tabId !== tabId) continue;
@@ -525,20 +515,11 @@ export function initializePageApi(): void {
   browserAPI.tabs.onUpdated?.addListener((tabId: number, changeInfo: { url?: string }) => {
     if (!changeInfo.url) return;
     forgetSiteServersOnNavigation(tabId, changeInfo.url);
-    // The same for agents: once the tab is on another site, its old site's
-    // agents go, and invocations waiting on them fail now.
-    forgetAgentsLeavingTab(tabId, changeInfo.url);
-    try {
-      forgetAgentsOffOriginInTab(tabId, new URL(changeInfo.url).origin);
-    } catch {
-      // Not a URL with an origin: nothing to compare.
-    }
   });
 
   // Port connection handler: the page-facing transport.
-  // Each page connection is numbered; tab-pages.ts keeps the latest one in
-  // each tab, since a reloaded page's old connection can close after the new
-  // one opens.
+  // Each page connection is numbered, since a reloaded page's old
+  // connection can close after the new one opens; page tools key off it.
   let pageConnections = 0;
 
   browserAPI.runtime.onConnect.addListener((port: chrome.runtime.Port) => {
@@ -548,7 +529,6 @@ export function initializePageApi(): void {
     const tabId = port.sender?.tab?.id;
     // Which page connection this is, in its tab (see the disconnect below).
     const connection = ++pageConnections;
-    if (tabId !== undefined) notePageConnected(tabId, connection);
     const cookieStoreId = (port.sender?.tab as (chrome.tabs.Tab & { cookieStoreId?: string }) | undefined)?.cookieStoreId;
 
     // One AbortController per in-flight request on this port, keyed by
@@ -709,19 +689,6 @@ export function initializePageApi(): void {
       } else {
         void endSessions(live);
       }
-      // The page's agents go with it, so nothing more is delivered to this
-      // tab for them once it shows another page. Only the top frame runs the
-      // page API.
-      if (tabId !== undefined && (port.sender?.frameId ?? 0) === 0) {
-        // If a newer page in this tab has connected already, spare the
-        // agents it registered: only this page's agents go.
-        const latest = latestPage(tabId);
-        const newerPageSince = latest && latest.connection !== connection ? latest.at : undefined;
-        if (newerPageSince === undefined) forgetLatestPage(tabId);
-        forgetAgentsInTab(tabId, newerPageSince);
-        forgetPageAgentsInTab(tabId, newerPageSince);
-        failInvocationsForTab(tabId, newerPageSince);
-      }
     });
   });
 
@@ -733,42 +700,6 @@ export function initializePageApi(): void {
     }
     return false;
   });
-
-  // A tab's content script relaying the page's answer to an invocation it
-  // was asked to handle (see content-script.ts's `agentInvocationResponse`
-  // forwarding). Every tab's content script now shares this one extension,
-  // so this is checked carefully before resolving anything:
-  //  - only Harbor's own content script may answer (never a page directly,
-  //    and never another extension);
-  //  - only the tab the invocation was actually sent to may answer, and
-  //    only from that tab's top frame — resolveInvocationResponse() enforces
-  //    the tab match, and content-script.ts only runs in the top frame
-  //    (manifest.json's `all_frames: false`), so frameId is always 0 there.
-  browserAPI.runtime.onMessage.addListener(
-    (
-      message: { type?: string; response?: Parameters<typeof resolveInvocationResponse>[0] },
-      sender: chrome.runtime.MessageSender,
-      _sendResponse: (response?: unknown) => void,
-    ) => {
-      if (message?.type !== 'agentInvocationResponse') return false;
-
-      if (sender.id !== browserAPI.runtime.id || !sender.tab) {
-        log('Ignoring agentInvocationResponse: not from Harbor\'s own content script', sender.id);
-        return false;
-      }
-      if (sender.frameId !== undefined && sender.frameId !== 0) {
-        log('Ignoring agentInvocationResponse: not the top frame', sender.frameId);
-        return false;
-      }
-      if (!message.response) return false;
-
-      const resolved = resolveInvocationResponse(message.response, sender.tab.id!);
-      if (!resolved) {
-        log('agentInvocationResponse did not match a pending invocation for this tab:', message.response.invocationId, sender.tab.id);
-      }
-      return false;
-    },
-  );
 
   log('Initialized.');
 }

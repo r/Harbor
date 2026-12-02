@@ -38,7 +38,7 @@ vi.mock('../policy/feature-flags', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getFeatureFlags: async () => ({
     textGeneration: true, toolCalling: true, toolAccess: true,
-    browserInteraction: true, browserControl: true, multiAgent: true,
+    browserInteraction: true, browserControl: true,
   }),
 }));
 
@@ -132,10 +132,6 @@ describe('message logging at the extension boundaries', () => {
 
   it('the content script does not log an invocation task', () => {
     expect(read('../content-script.ts')).not.toMatch(/console\.\w+\([^;]*message\.task/);
-  });
-
-  it('the multi-agent invoke path does not log the task', () => {
-    expect(read('../../multi-agent/messaging.ts')).not.toMatch(/console\.\w+\([^;]*request\.task/);
   });
 
   it("the permission prompt is not logged with the page's reason or the prompt URL", () => {

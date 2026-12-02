@@ -50,8 +50,6 @@ interface StoredOriginPermissions {
   origin: string;
   scopes: Record<string, StoredPermission>;
   allowedTools: string[];
-  /** `agents:crossOrigin` grants, one per target site. */
-  agentOrigins?: Record<string, StoredPermission>;
 }
 
 // =============================================================================
@@ -92,12 +90,6 @@ const TYPED_TO_LEGACY: Partial<Record<TypedAction, readonly string[]>> = {
   'network.egress.same_origin': ['web:fetch'],
   'network.egress.cross_origin': ['web:fetch'],
 
-  'agent.register': ['agents:register'],
-  'agent.discover': ['agents:discover'],
-  'agent.invoke': ['agents:invoke'],
-  'agent.message': ['agents:message'],
-  'agent.delegate.crossOrigin': ['agents:crossOrigin'],
-  'agent.delegate.remote': ['agents:remote'],
   'agent.run': ['model:tools'],
 
   'chat.open': ['chat:open'],
@@ -119,8 +111,7 @@ async function loadOriginPermissions(origin: string): Promise<StoredOriginPermis
 
 /**
  * Live for a scope `isBackendScopedScope` doesn't cover (every scope
- * except `model:prompt`/`model:tools`, and `agents:crossOrigin`'s own
- * per-target-site entries) — those two go through
+ * except `model:prompt`/`model:tools`) — those two go through
  * `effectiveGrantForBackend` instead, below.
  */
 function isStoredGrantLive(stored: StoredPermission, now: number, tabId?: number): boolean {
@@ -139,8 +130,6 @@ function isStoredGrantLive(stored: StoredPermission, now: number, tabId?: number
  *
  * For `tool.call`, this also requires the specific tool to be in the
  * origin's `allowedTools` list — the legacy semantics carries through.
- * For `agent.delegate.crossOrigin`, only the grant for the target site
- * (`resource.agentOrigin`) counts.
  */
 export async function lookupOriginGrant(
   origin: string,
@@ -155,20 +144,6 @@ export async function lookupOriginGrant(
   if (!stored) return null;
 
   const now = Date.now();
-
-  // Reaching another site's agents is granted per target site
-  // (`resource.agentOrigin`). An old site-wide `agents:crossOrigin` entry in
-  // `scopes` grants nothing, and a request with no target site gets no grant.
-  if (action === 'agent.delegate.crossOrigin') {
-    const target = resource?.agentOrigin;
-    const entry = target ? stored.agentOrigins?.[target] : undefined;
-    if (!entry) return null;
-    if (entry.grant === 'denied') return { effect: 'deny' };
-    if (isStoredGrantLive(entry, now, tabId)) {
-      return { effect: 'allow', persistence: entry.grant === 'granted-always' ? 'always' : 'once' };
-    }
-    return null;
-  }
 
   // Tool-call short-circuit: if the tool isn't in the allowlist, we don't
   // grant regardless of the umbrella `mcp:tools.call` scope.
@@ -212,7 +187,7 @@ export async function lookupOriginGrant(
     }
     // Every other scope is the old flat, backend-agnostic behaviour — each
     // tab that answered a merged "Allow once" keeps its own clock
-    // (isStoredGrantLive/onceGrantLive), same as agents:crossOrigin above.
+    // (isStoredGrantLive/onceGrantLive).
     if (entry.grant === 'denied') {
       sawDeny = true;
       continue;

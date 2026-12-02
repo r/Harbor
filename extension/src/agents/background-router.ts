@@ -9,7 +9,6 @@ import { browserAPI } from '../browser-compat';
 import type { MessageType } from './types';
 import type { RequestContext, ResponseSender } from './handlers/router-types';
 import { handlePermissionPromptResponse } from '../policy/permissions';
-import { initializeAgentRegistry } from '../multi-agent/registry';
 
 // Import all handlers
 import {
@@ -22,30 +21,6 @@ import {
   handleMcpDiscover,
   handleMcpRegister,
   handleMcpUnregister,
-  // Multi-agent handlers
-  handleAgentsRegister,
-  handleAgentsUnregister,
-  handleAgentsGetInfo,
-  handleAgentsDiscover,
-  handleAgentsList,
-  handleAgentsInvoke,
-  handleAgentsSend,
-  handleAgentsSubscribe,
-  handleAgentsBroadcast,
-  handleAgentsUnsubscribe,
-  handleAgentsRegisterMessageHandler,
-  handleAgentsUnregisterMessageHandler,
-  handleAgentsRegisterInvocationHandler,
-  handleAgentsUnregisterInvocationHandler,
-  handleOrchestratePipeline,
-  handleOrchestrateParallel,
-  handleOrchestrateRoute,
-  handleOrchestrateSupervisor,
-  handleRemoteConnect,
-  handleRemoteDisconnect,
-  handleRemoteList,
-  handleRemotePing,
-  handleRemoteDiscover,
 } from './handlers';
 
 // =============================================================================
@@ -63,56 +38,6 @@ async function routeMessage(ctx: RequestContext, sender: ResponseSender): Promis
       return handleChatOpen(ctx, sender);
     case 'agent.chat.close':
       return handleChatClose(ctx, sender);
-
-    // Extension 3: Multi-Agent
-    case 'agents.register':
-      return handleAgentsRegister(ctx, sender);
-    case 'agents.unregister':
-      return handleAgentsUnregister(ctx, sender);
-    case 'agents.getInfo':
-      return handleAgentsGetInfo(ctx, sender);
-    case 'agents.discover':
-      return handleAgentsDiscover(ctx, sender);
-    case 'agents.list':
-      return handleAgentsList(ctx, sender);
-    case 'agents.invoke':
-      return handleAgentsInvoke(ctx, sender);
-    case 'agents.send':
-      return handleAgentsSend(ctx, sender);
-    case 'agents.subscribe':
-      return handleAgentsSubscribe(ctx, sender);
-    case 'agents.broadcast':
-      return handleAgentsBroadcast(ctx, sender);
-    case 'agents.unsubscribe':
-      return handleAgentsUnsubscribe(ctx, sender);
-    case 'agents.registerMessageHandler':
-      return handleAgentsRegisterMessageHandler(ctx, sender);
-    case 'agents.unregisterMessageHandler':
-      return handleAgentsUnregisterMessageHandler(ctx, sender);
-    case 'agents.registerInvocationHandler':
-      return handleAgentsRegisterInvocationHandler(ctx, sender);
-    case 'agents.unregisterInvocationHandler':
-      return handleAgentsUnregisterInvocationHandler(ctx, sender);
-    case 'agents.orchestrate.pipeline':
-      return handleOrchestratePipeline(ctx, sender);
-    case 'agents.orchestrate.parallel':
-      return handleOrchestrateParallel(ctx, sender);
-    case 'agents.orchestrate.route':
-      return handleOrchestrateRoute(ctx, sender);
-    case 'agents.orchestrate.supervisor':
-      return handleOrchestrateSupervisor(ctx, sender);
-
-    // Extension 3: Remote A2A
-    case 'agents.remote.connect':
-      return handleRemoteConnect(ctx, sender);
-    case 'agents.remote.disconnect':
-      return handleRemoteDisconnect(ctx, sender);
-    case 'agents.remote.list':
-      return handleRemoteList(ctx, sender);
-    case 'agents.remote.ping':
-      return handleRemotePing(ctx, sender);
-    case 'agents.remote.discover':
-      return handleRemoteDiscover(ctx, sender);
 
     // MCP server registration (from websites)
     case 'agent.mcp.discover':
@@ -172,19 +97,16 @@ function handlePermissionPromptMessage(
 export function initializeRouter(): void {
   log('Initializing router...');
 
-  // Initialize agent registry for Extension 3
-  initializeAgentRegistry();
-
   // Listen for permission prompt responses
   browserAPI.runtime.onMessage.addListener(handlePermissionPromptMessage);
 
-  // agent.* and agents.* page calls reach routeAgentMessage() in-process,
-  // called directly by page-api/harbor-core.ts.
+  // agent.chat.* and agent.mcp.* page calls reach routeAgentMessage()
+  // in-process, called directly by page-api/harbor-core.ts.
   log('Router initialized');
 }
 
 /**
- * Handle an `agent.*`/`agents.*` message. page-api/harbor-core.ts calls this
+ * Handle an `agent.*` message. page-api/harbor-core.ts calls this
  * in-process for every page call of that shape, always passing the page's
  * own origin (and tabId, when relevant) in `payload`, which
  * page-api/background.ts sets from the connecting port's sender — never

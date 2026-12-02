@@ -42,9 +42,6 @@ const activeStreams = new Map<string, {
   sendEvent: (event: TransportStreamEvent) => void;
 }>();
 
-// Track if agent event forwarding is set up
-let agentEventForwardingSetup = false;
-
 /**
  * Get or create connection to background script.
  */
@@ -121,8 +118,8 @@ function failInFlight(message: string): void {
 
 // A page going into the back/forward cache has left the tab, as far as
 // Harbor is concerned, even though Firefox may keep its port open. Closing
-// the port here tells Harbor now: it forgets the page's agents, fails
-// invocations waiting on it, and counts the next page as the tab's own.
+// the port here tells Harbor now: it forgets the page's tools, fails
+// in-flight calls waiting on it, and counts the next page as the tab's own.
 // It also lets Firefox keep the page in the cache at all: with the port
 // open, Back reloaded the page. (A port closed from this side gets no
 // onDisconnect, so in-flight calls are failed here.)
@@ -144,7 +141,7 @@ window.addEventListener('pagehide', (event: PageTransitionEvent) => {
 
 // Back from the cache: a new port at once, so Harbor counts this page as
 // the tab's own again and keeps its sessions, and the page script registers
-// its agents, subscriptions, page tools and MCP servers again.
+// its page tools and MCP servers again.
 window.addEventListener('pageshow', (event: PageTransitionEvent) => {
   if (!event.persisted) return;
   if (portClosedForCache) {
@@ -286,27 +283,6 @@ window.addEventListener('message', (event: MessageEvent) => {
   void sendCurrentFlags();
 });
 
-/**
- * Set up forwarding of agent events from background to the page.
- * This enables the multi-agent messaging system.
- */
-function setupAgentEventForwarding() {
-  if (agentEventForwardingSetup) return;
-  agentEventForwardingSetup = true;
-
-  // Listen for agent events from background
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type === 'agentEvent') {
-      // Forward to the page
-      window.postMessage({
-        channel: CHANNEL,
-        agentEvent: message.event,
-      }, '*');
-    }
-    return false;
-  });
-}
-
 // The page's answer to a page-tool call goes back on the page port, which
 // is the only connection the background accepts it from. Only the answer's
 // own fields are forwarded.
@@ -323,112 +299,6 @@ window.addEventListener('message', (event: MessageEvent) => {
     ? { type: 'page_tools.result', callId, ok: true, result }
     : { type: 'page_tools.result', callId, ok: false, error: { message: typeof error?.message === 'string' ? error.message : 'Page tool failed' } });
 });
-
-// Listen for agent invocation responses from the page
-window.addEventListener('message', (event: MessageEvent) => {
-  if (event.source !== window) return;
-
-  const data = event.data as {
-    channel?: string;
-    agentInvocationResponse?: {
-      invocationId: string;
-      success: boolean;
-      result?: unknown;
-      error?: { code: string; message: string };
-    };
-  };
-
-  if (data?.channel !== CHANNEL || !data.agentInvocationResponse) return;
-
-  // Forward to background
-  chrome.runtime.sendMessage({
-    type: 'agentInvocationResponse',
-    response: data.agentInvocationResponse,
-  });
-});
-
-// Track processed invocations to prevent duplicates
-const processedInvocations = new Set<string>();
-
-// Listen for invocation requests from background and forward to page
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  // The caller stopped waiting: the page's handler is told through its
-  // request's signal.
-  if (message?.type === 'agentInvocationCancel' && typeof message.invocationId === 'string') {
-    window.postMessage({
-      channel: CHANNEL,
-      agentEvent: { type: 'invocationCancel', invocationId: message.invocationId },
-    }, '*');
-    return false;
-  }
-  if (message?.type !== 'agentInvocation') {
-    return false;
-  }
-  
-  const trace = message.traceId || 'no-trace';
-  
-  // Deduplicate - only process each invocation once
-  const invocationId = message.invocationId;
-  if (processedInvocations.has(invocationId)) {
-    console.log(`[TRACE ${trace}] Content: DUPLICATE invocation, skipping: ${invocationId}`);
-    sendResponse({ ok: true, duplicate: true });
-    return true;
-  }
-  processedInvocations.add(invocationId);
-  
-  // Clean up old invocations after 60 seconds
-  setTimeout(() => processedInvocations.delete(invocationId), 60000);
-  
-  // Post into the page only if it's on the agent's site. Harbor checks the
-  // tab before sending, but a navigation can commit between that check and
-  // this delivery; here, in the isolated world, the check reads the document
-  // the invocation actually reached, so another site never sees the task.
-  if (!message.agentOrigin || message.agentOrigin !== window.location.origin) {
-    console.log(`[TRACE ${trace}] Content: invocation for another site's agent, refusing: ${invocationId}`);
-    chrome.runtime.sendMessage({
-      type: 'agentInvocationResponse',
-      response: {
-        invocationId,
-        success: false,
-        error: { code: 'ERR_AGENT_NOT_FOUND', message: "The agent's page is gone" },
-      },
-    });
-    sendResponse({ ok: true });
-    return true;
-  }
-
-  console.log(`[TRACE ${trace}] Content: Forwarding invocation to page - invocationId: ${invocationId}`);
-  
-  // Forward to page in the format injected.ts expects
-  window.postMessage({
-    channel: CHANNEL,
-    agentEvent: {
-      type: 'invocation',
-      invocation: {
-        invocationId: message.invocationId,
-        agentId: message.agentId,
-        from: message.from,
-        task: message.task,
-        input: message.input,
-      },
-    },
-  }, '*');
-  
-  sendResponse({ ok: true });
-  return true;
-});
-
-// Note: there is no listener here for `harbor.forwardInvocation`. That type
-// is sent background-to-background (runtime.sendMessage(extensionId, ...)
-// from agents/handlers/multi-agent.ts to a *separate* extension's
-// background), never to a content script — the receiving background turns
-// it into the `agentInvocation` message the listener above handles. A
-// content-script listener for it was dead code even before Harbor folded
-// the page API in (the original Web Agents API's content-script.ts never
-// received it either), so it's removed here rather than carried forward.
-
-// Initialize
-setupAgentEventForwarding();
 
 // The page's starting flags, as soon as this script has them.
 void sendCurrentFlags();

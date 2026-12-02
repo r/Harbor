@@ -24,8 +24,7 @@ vi.mock('../handlers', () => ({
   getPermissions: mocks.getPermissions,
   resolveTextSession: mocks.resolveTextSession, recordExplicitPrompt: vi.fn(),
   restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(),
-  isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-  cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
+  isSpawnedTab: vi.fn(),
 }));
 
 let receive: (message: unknown) => Promise<void>;

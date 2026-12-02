@@ -199,7 +199,6 @@ export const ALL_FLAGS_TRUE = {
   toolAccess: true,
   browserInteraction: true,
   browserControl: true,
-  multiAgent: true,
 };
 
 export const ALL_FLAGS_FALSE = {
@@ -208,5 +207,4 @@ export const ALL_FLAGS_FALSE = {
   toolAccess: false,
   browserInteraction: false,
   browserControl: false,
-  multiAgent: false,
 };
