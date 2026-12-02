@@ -127,7 +127,7 @@ npx tsc --noEmit -p extension
 
 Worktrees isolate source, not the machine. These are shared, so serialize them and record use in the ledger:
 
-- **The bridge registration.** Firefox's native messaging manifest (`harbor_bridge.json`) points at one binary path on the machine. To test a worktree's bridge, re-register that worktree's build, record the previous path, and restore it when done.
+- **The bridge registration.** Firefox's native messaging manifest (`harbor_bridge.json`) points at one binary path on the machine. To test a worktree's bridge, re-register that worktree's build, record the previous path, and restore it when done. `tests/e2e/test-site-tools-mcp-client.mjs` does this itself for its run, and points that bridge at a temporary agent list with `HARBOR_ACP_CONFIG`, so the person's own `acp.json` is never touched. A run killed outright leaves the manifest swapped until the test's next run restores it.
 - **Harbor's data directory**, `~/.harbor/`. Never delete or reset it. If a check needs a clean state, say so and ask.
 - **Ports.** 8000 is the demo server, and 11434 is Ollama. Use a different port for a second demo server. Stop only the processes you started.
 - **Ollama and its models.** Don't pull or delete models without the maintainer's say.
