@@ -138,7 +138,8 @@ try {
     const expires = Date.now() + timeoutMs;
     let lastSeen = [];
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       lastSeen = tabs.map(t => t.url);
       const tab = tabs.find(t => t.url.startsWith(url));
       if (tab) return target(tab.actor);
@@ -161,10 +162,10 @@ try {
 
   assert.equal(await value('document.title'), 'Page Tools — Web Agent API');
 
-  // Harbor injects the page API after an async round trip, so the demo
-  // often finds no document.modelContext while loading. It then registers
-  // its tools on the `agent-ready` event; waiting for them here checks that
-  // path as well as the round trip below.
+  // document.modelContext is present from document_start, but the
+  // demo's own registerTool() calls still happen in its own script, which
+  // can finish after this evaluation starts; this polls for that, not for
+  // Harbor's API to appear.
   //
   // The demo (demo/web-agents/page-tools/) registers reading_position,
   // go_to and count_words, all with document.modelContext.registerTool
@@ -252,7 +253,8 @@ try {
   async function grantPermissionIfPrompted(timeoutMs = 15_000) {
     const expires = Date.now() + timeoutMs;
     while (Date.now() < expires) {
-      const { tabs } = await remote.client.request('listTabs');
+      const tabs = (await remote.client.request('listTabs'))?.tabs;
+      if (!Array.isArray(tabs)) { await sleep(150); continue; }
       const popup = tabs.find(t => t.url.includes('/permission-prompt.html'));
       if (popup) {
         const prompt = await target(popup.actor);
@@ -273,7 +275,10 @@ try {
     let stableSince = null;
     while (Date.now() < expires) {
       const text = await value('document.getElementById("log").textContent');
-      if (text === last) {
+      // "Asking your agent..." alone means the run is still waiting on the
+      // model, however long it stays unchanged; only a log that has moved
+      // past it can be settled.
+      if (text === last && !/^\s*Asking your agent\.\.\.\s*$/.test(text)) {
         if (stableSince === null) stableSince = Date.now();
         else if (Date.now() - stableSince > 2000) return text;
       } else {

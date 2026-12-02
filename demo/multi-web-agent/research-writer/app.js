@@ -34,36 +34,12 @@ function getWebAgent() {
 }
 
 /**
- * Wait for the Web Agent API to be available.
+ * The Web Agent API is there before this script runs; a visitor without
+ * Harbor (or an equivalent) installed just never gets window.agent.
  */
-function waitForWebAgent(timeoutMs = 5000) {
-  return new Promise((resolve, reject) => {
-    const agent = getWebAgent();
-    if (agent) {
-      resolve(agent);
-      return;
-    }
-
-    const timeoutId = setTimeout(() => {
-      cleanup();
-      reject(new Error('Web Agent API not detected (timeout)'));
-    }, timeoutMs);
-
-    const onReady = () => {
-      const agent = getWebAgent();
-      if (agent) {
-        cleanup();
-        resolve(agent);
-      }
-    };
-
-    const cleanup = () => {
-      clearTimeout(timeoutId);
-      window.removeEventListener('agent-ready', onReady);
-    };
-
-    window.addEventListener('agent-ready', onReady);
-  });
+function waitForWebAgent() {
+  const agent = getWebAgent();
+  return agent ? Promise.resolve(agent) : Promise.reject(new Error('Web Agent API not detected'));
 }
 
 import { summarizeResearch } from '../../shared/research.js';
@@ -296,11 +272,11 @@ async function checkApiAvailability() {
   state.multiAgentAvailable = false;
   elements.startBtn.disabled = true;
   
-  // Wait for Web Agent API
-  console.log('[Init] Waiting for Web Agent API...');
-  
+  // Check for the Web Agent API
+  console.log('[Init] Checking for the Web Agent API...');
+
   try {
-    await waitForWebAgent(3000);
+    await waitForWebAgent();
   } catch (e) {
     statusEl.className = 'api-status error';
     statusEl.querySelector('.status-text').textContent = 'Web Agent API not found';
@@ -318,39 +294,34 @@ async function checkApiAvailability() {
   
   const agent = getWebAgent();
   state.apiAvailable = true;
-  console.log('[Init] Web Agent API available:', agent);
-  
+  // agent.browser.fetch and agent.agents.register always exist and
+  // always call through now, whatever their flag is — the background is
+  // what refuses the call, not this script — so neither a shape check
+  // (`!agent.browser?.fetch`) nor sniffing the function's own source
+  // (`.toString().includes('ERR_FEATURE_DISABLED')`, which was never
+  // true for either of them even on base) tells you anything about
+  // whether the feature is actually on. agent.capabilities().features is
+  // what reports that.
+  const caps = agent.capabilities();
+  console.log('[Init] Web Agent API available:', agent, caps.features);
+
   // Check required features and collect missing ones
   const missingFeatures = [];
 
-  // Check browser control (fetch is the capability this demo relies on)
-  if (!agent.browser?.fetch) {
+  if (!caps.features.browserControl) {
     missingFeatures.push('Browser Control');
-    console.log('[Init] browser.fetch not available');
+    console.log('[Init] Browser Control is disabled');
   } else {
-    const fnStr = agent.browser.fetch.toString();
-    if (fnStr.includes('ERR_FEATURE_DISABLED')) {
-      missingFeatures.push('Browser Control');
-      console.log('[Init] Browser control feature is disabled');
-    } else {
-      state.browserControlAvailable = true;
-      console.log('[Init] Browser control available!');
-    }
+    state.browserControlAvailable = true;
+    console.log('[Init] Browser Control available!');
   }
-  
-  // Check multi-agent
-  if (!agent.agents?.register) {
+
+  if (!caps.features.multiAgent) {
     missingFeatures.push('Multi-Agent');
-    console.log('[Init] agent.agents.register not available');
+    console.log('[Init] Multi-Agent is disabled');
   } else {
-    const fnStr = agent.agents.register.toString();
-    if (fnStr.includes('ERR_FEATURE_DISABLED')) {
-      missingFeatures.push('Multi-Agent');
-      console.log('[Init] Multi-Agent feature is disabled');
-    } else {
-      state.multiAgentAvailable = true;
-      console.log('[Init] Multi-Agent available!');
-    }
+    state.multiAgentAvailable = true;
+    console.log('[Init] Multi-Agent available!');
   }
   
   // Show error if any features are missing
@@ -375,12 +346,9 @@ async function checkApiAvailability() {
   statusEl.querySelector('.status-text').textContent = 'Ready';
   elements.emptyState.innerHTML = '<p>Enter a topic and click "Start Research" to see the agents collaborate.</p>';
   
-  // Log available APIs
-  console.log('[Init] Available APIs:');
-  console.log('  - browser.fetch:', !!agent.browser?.fetch);
-  console.log('  - agents.register:', !!agent.agents?.register);
-  console.log('  - agents.invoke:', !!agent.agents?.invoke);
-  console.log('  - requestPermissions:', !!agent.requestPermissions);
+  // Log the enabled features (every member above always exists, so
+  // logging that isn't useful any more — see the comment above).
+  console.log('[Init] Enabled features:', caps.features);
 }
 
 // ============================================================================
@@ -754,13 +722,12 @@ async function searchGoogleReal(topic, statusRow) {
   console.log('[Searcher] === Starting real Google search ===');
   console.log('[Searcher] Topic:', topic);
   console.log('[Searcher] Agent:', agent);
-  console.log('[Searcher] browser.fetch:', typeof agent.browser?.fetch);
-
   try {
-    if (!agent.browser?.fetch) {
-      throw new Error('browser.fetch not available. Enable the "Browser Control" feature flag.');
-    }
-
+    // agent.browser.fetch always exists and always calls through now;
+    // the Start button is already gated on caps.features.browserControl
+    // (checkApiAvailability, above), and a call reached despite that
+    // being off rejects with ERR_FEATURE_DISABLED on its own, caught
+    // below like any other failure.
     const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(topic)}`;
 
     updateStatus(statusRow, 'Fetching Google results...');
@@ -1151,15 +1118,12 @@ elements.topicInput.addEventListener('keydown', (e) => {
 
 async function init() {
   elements.topicInput.focus();
-  
-  // Wait for agent-ready event
-  window.addEventListener('agent-ready', () => {
-    checkApiAvailability();
-  });
-  
-  // Also check immediately and after delay
-  checkApiAvailability();
-  setTimeout(checkApiAvailability, 1000);
+  await checkApiAvailability();
+  // capabilities() can still report Harbor's defaults until the first
+  // agent-ready (it waits for the person's real settings to arrive and
+  // for the document to finish parsing — see docs/WEB_AGENTS_API.md), and
+  // again whenever a setting actually changes, so this re-checks then.
+  window.addEventListener('agent-ready', () => { checkApiAvailability(); });
 }
 
 init();

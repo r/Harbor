@@ -32,19 +32,24 @@ function page(flags) {
   };
   runInNewContext(script, {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
-    // Feature flags reach the page as JSON in a script element (see
-    // injected-flags.test.js); none means the defaults.
-    document: { querySelector: () => null, getElementById: () => (flags ? { textContent: JSON.stringify(flags) } : null) },
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     // The real global timer functions — captured here, not read lazily, so
     // that vi.useFakeTimers() (which replaces them on `globalThis`, see
     // beforeEach below) is what the sandboxed script actually gets.
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
     EventTarget, Event, DOMException, AbortController,
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it, then any flags this
+  // test wants (none means the defaults) — delivered as a message,
+  // not read from a `harbor-page-api-flags` DOM element (see
+  // injected-flags.test.js).
+  deliver({ contentScriptReady: true });
+  if (flags) deliver({ flags });
   const lastRequestId = (type) =>
     window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type).at(-1)?.id;
   const abortedIds = () =>

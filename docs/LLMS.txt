@@ -55,15 +55,19 @@ if (caps.features.toolCalling) {
 ## Detection
 
 ```javascript
-if (window.agent && self.LanguageModel) { /* ready */ }
+if (window.agent && self.LanguageModel) { /* present from the first script, no wait needed */ }
 
-// Or wait for the ready event
+// agent-ready fires once DOMContentLoaded has happened (confirmed even
+// if this script starts after that already happened) and Harbor knows
+// the real settings (whichever is later), then again only on a change.
 window.addEventListener('agent-ready', (e) => {
-  console.log('Version:', e.detail.version);   // '1.4.0'
+  console.log('Version:', e.detail.version);   // '1.0.0'
   console.log('Features:', e.detail.features); // FeatureFlags
 });
 
-// Synchronous capability snapshot
+// Synchronous capability snapshot — can still read Harbor's defaults if
+// called before the first agent-ready; re-read it inside that listener
+// instead of trusting an earlier call.
 const caps = window.agent.capabilities();
 // → { apiVersion, features, surfaces, scopes }
 ```
@@ -477,7 +481,7 @@ try {
 
 ## Feature Flags
 
-Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`.
+Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`. A turned-off flag leaves its surface present but refusing (`ERR_FEATURE_DISABLED`) — the surface itself always exists, whatever the flags say. The one exception is `LanguageModel.availability()`, which resolves `"unavailable"` with `textGeneration` off rather than throwing, matching the Prompt API's own contract that `availability()` never rejects.
 
 | Flag | Default | Surfaces |
 |------|---------|----------|

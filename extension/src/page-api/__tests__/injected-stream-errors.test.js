@@ -25,15 +25,18 @@ function page() {
   };
   runInNewContext(script, {
     window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
-    document: { querySelector: () => null, getElementById: () => null },
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
-    setTimeout, clearTimeout, Map, Set, Date, Math,
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget`, evaluated when the class
     // declaration runs, regardless of whether a test ever touches it.
     EventTarget, Event, DOMException, ReadableStream, AbortController,
   });
   /** Deliver a message from Harbor's side of the channel. */
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it.
+  deliver({ contentScriptReady: true });
   /** The id of the most recent request of `type` the page sent. */
   const lastRequestId = (type) =>
     window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type).at(-1)?.id;

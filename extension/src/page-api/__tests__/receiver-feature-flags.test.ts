@@ -49,7 +49,7 @@ vi.mock('../../sessions', () => ({
 }));
 
 type Listener = (port: unknown) => void;
-type Reply = { id?: string; ok?: boolean; error?: { code: string; message?: string }; event?: { type: string; error?: { code: string; message?: string } } };
+type Reply = { id?: string; ok?: boolean; result?: unknown; error?: { code: string; message?: string }; event?: { type: string; error?: { code: string; message?: string } } };
 
 const ORIGIN = 'https://a.example';
 let onConnect: Listener;
@@ -115,7 +115,9 @@ function errorCode(reply: Reply): string | undefined {
 }
 
 const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
-  ['textGeneration', 'languageModel.availability'],
+  // languageModel.availability is deliberately not in this list:
+  // it always resolves, "unavailable" when textGeneration is off, never a
+  // refusal — see the dedicated describe block below.
   ['textGeneration', 'languageModel.create', {}],
   ['textGeneration', 'languageModel.prompt', { sessionId: 'x', input: 'hi' }],
   ['textGeneration', 'languageModel.promptStreaming', { sessionId: 'x', input: 'hi' }],
@@ -169,6 +171,45 @@ describe('a disabled feature is refused at the receiver', () => {
 
     await setFlags({ browserInteraction: true, browserControl: false });
     expect(errorCode(await send('agent.browser.activeTab.readability'))).not.toBe('ERR_FEATURE_DISABLED');
+  });
+});
+
+describe('languageModel.availability always resolves, never refuses', () => {
+  it('textGeneration off resolves "unavailable" rather than ERR_FEATURE_DISABLED', async () => {
+    await setFlags({ textGeneration: false });
+    const reply = await send('languageModel.availability');
+    expect(reply.ok).toBe(true);
+    expect(reply.result).toBe('unavailable');
+  });
+
+  it('textGeneration on reaches the same checkAvailability() as a direct call — still no refusal', async () => {
+    await setFlags({});
+    const reply = await send('languageModel.availability');
+    expect(reply.ok).toBe(true);
+    expect(errorCode(reply)).toBeUndefined();
+    // This file's bridge mock reports not ready and no agent configured,
+    // so the real outcome is "unavailable" here too — the point is that
+    // it's a successful answer either way, not a refusal.
+    expect(reply.result).toBe('unavailable');
+  });
+
+  it('flips back on without a reload — same background module throughout, no vi.resetModules in between', async () => {
+    await setFlags({ textGeneration: false });
+    expect((await send('languageModel.availability')).result).toBe('unavailable');
+    expect(errorCode(await send('languageModel.create', {}))).toBe('ERR_FEATURE_DISABLED');
+
+    await setFlags({ textGeneration: true });
+    expect(errorCode(await send('languageModel.create', {}))).not.toBe('ERR_FEATURE_DISABLED');
+  });
+});
+
+describe('Tool Access flips back on without a reload', () => {
+  it('agent.tools.call rejects while off, then succeeds (its own checks) once back on — no reload in between', async () => {
+    await setFlags({ toolAccess: false });
+    expect(errorCode(await send('agent.tools.call', { tool: 'time/now', args: {} }))).toBe('ERR_FEATURE_DISABLED');
+
+    await setFlags({ toolAccess: true });
+    expect(errorCode(await send('agent.tools.call', { tool: 'time/now', args: {} }))).not.toBe('ERR_FEATURE_DISABLED');
   });
 });
 

@@ -18,7 +18,12 @@ const source = readFileSync(new URL('../injected.ts', import.meta.url), 'utf8');
 const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
 
 function page({ origin = 'https://tale.example' } = {}) {
-  const window = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
+  const listeners = [];
+  const window = {
+    addEventListener: (type, l) => { if (type === 'message') listeners.push(l); },
+    dispatchEvent: vi.fn(),
+    postMessage: vi.fn(),
+  };
   const navigator = {};
   // A fresh class each call (not a plain object, and not shared across
   // tests): document.modelContext resolves through Document.prototype, the
@@ -27,8 +32,11 @@ function page({ origin = 'https://tale.example' } = {}) {
   // tests would make every test after the first see the previous test's
   // modelContext instance.
   class Document {
+    readyState = 'complete';
     querySelector() { return null; }
     getElementById() { return null; }
+    addEventListener() {}
+    removeEventListener() {}
     get implementation() {
       return { createHTMLDocument: () => new Document() };
     }
@@ -39,13 +47,20 @@ function page({ origin = 'https://tale.example' } = {}) {
     console: { debug: vi.fn(), warn: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
-    setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
+    setTimeout, clearTimeout, queueMicrotask, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget` and `ToolCancelEvent`/
     // `ToolActivatedEvent extends Event`, evaluated when the class
     // declarations run, regardless of whether a test ever touches them.
     EventTarget, Event, DOMException,
     URL, location: { origin },
   });
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it — waitForToolsUntil's
+  // flush below posts page_tools.sync through this same transport.
+  listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', contentScriptReady: true } }));
+  // Module load also posts its own pageScriptReady announcement; clear it
+  // so a test's own postMessage assertions start from a clean spy.
+  window.postMessage.mockClear();
   return { window, navigator, document, Document, mc: document.modelContext };
 }
 
@@ -572,14 +587,20 @@ describe('IDL conformance (idlharness-style checks)', () => {
       const code = result.outputFiles[0].text;
       expect(code).not.toContain(`class _${name}`);
       const win = { addEventListener: vi.fn(), dispatchEvent: vi.fn(), postMessage: vi.fn() };
-      class Document { querySelector() { return null; } getElementById() { return null; } }
+      class Document {
+        readyState = 'complete';
+        querySelector() { return null; }
+        getElementById() { return null; }
+        addEventListener() {}
+        removeEventListener() {}
+      }
       const doc = new Document();
       runInNewContext(code, {
         window: win, navigator: {}, document: doc, Document, crypto: webcrypto,
         console: { debug: vi.fn(), warn: vi.fn() },
         CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
         DOMException, AbortController, AbortSignal,
-        setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
+        setTimeout, clearTimeout, queueMicrotask, MessageChannel, Map, Set, Date, Math,
         EventTarget, Event, URL, location: { origin: 'https://tale.example' },
       });
       expect(win[name].name).toBe(name);

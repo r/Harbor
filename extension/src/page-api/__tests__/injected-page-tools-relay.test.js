@@ -30,8 +30,11 @@ function page() {
   // a shared class across tests would make every test after the first see
   // the previous test's modelContext instance.
   class Document {
+    readyState = 'complete';
     querySelector() { return null; }
     getElementById() { return null; }
+    addEventListener() {}
+    removeEventListener() {}
   }
   const document = new Document();
   runInNewContext(script, {
@@ -39,7 +42,7 @@ function page() {
     console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
     CustomEvent: class { constructor(type, options) { this.type = type; this.options = options; } },
     DOMException, AbortController, AbortSignal,
-    setTimeout, clearTimeout, queueMicrotask, Map, Set, Date, Math,
+    setTimeout, clearTimeout, queueMicrotask, MessageChannel, Map, Set, Date, Math,
     // `LanguageModel extends EventTarget` and `ToolCancelEvent`/
     // `ToolActivatedEvent extends Event`, evaluated when the class
     // declarations run, regardless of whether a test ever touches them.
@@ -47,6 +50,9 @@ function page() {
     URL, location: { origin: 'https://tale.example' },
   });
   const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: 'harbor_page_api', ...data } }));
+  // The content script's readiness ping, so injected.ts flushes any
+  // request it queued while waiting for it.
+  deliver({ contentScriptReady: true });
   const requests = (type) => posted.filter((m) => m.request?.type === type).map((m) => m.request);
   const results = () => posted.filter((m) => m.pageToolResult).map((m) => m.pageToolResult);
   return { window, navigator, document, mc: document.modelContext, posted, deliver, requests, results };

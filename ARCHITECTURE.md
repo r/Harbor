@@ -220,9 +220,9 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 │  │  (injected.ts)    │  │   (background.ts) │  │                       │   │
 │  │                   │  │                   │  │                       │   │
 │  │  • Inject APIs    │  │  • Feature flags  │  │  • In-process call    │   │
-│  │  • Route messages │  │  • Origin from    │  │    into Harbor's      │   │
-│  │  • Feature gates  │  │    port.sender     │  │    extension-api and │   │
-│  │                   │  │                   │  │    agent router       │   │
+│  │  • Route messages │  │    (the real gate)│  │    into Harbor's      │   │
+│  │                   │  │  • Origin from    │  │    extension-api and │   │
+│  │                   │  │    port.sender     │  │    agent router       │   │
 │  └───────────────────┘  └─────────┬─────────┘  └───────────┬───────────┘   │
 │                                   │                        │                │
 │                                   └────────────────────────┘                │
@@ -239,16 +239,16 @@ The **page API** (`extension/src/page-api/`) is the part of Harbor that talks to
 
 ### Feature Flags
 
-Harbor's page API uses feature flags to control which capabilities are exposed to pages. They're managed from the sidebar's "Browser Agent Capabilities" panel:
+Every page-facing member exists and calls through regardless of these flags; a turned-off one makes the background refuse the call (`ERR_FEATURE_DISABLED`), not disappear from the page. They're managed from the sidebar's "Browser Agent Capabilities" panel:
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `textGeneration` | Enable `LanguageModel` for text generation | `true` |
-| `toolCalling` | Enable `agent.run()` for autonomous tasks | `true` |
-| `toolAccess` | Enable `agent.tools.list()` and `call()` | `true` |
-| `browserInteraction` | Enable click/fill/scroll on pages | `false` |
-| `browserControl` | Enable navigation and tab management | `false` |
-| `multiAgent` | Enable multi-agent orchestration | `false` |
+| `textGeneration` | Gates `LanguageModel` (prompts and prompt streaming; `availability()` reports `"unavailable"` instead of refusing) | `true` |
+| `toolCalling` | Gates `agent.run()` for autonomous tasks | `true` |
+| `toolAccess` | Gates `agent.tools.list()` and `call()` | `true` |
+| `browserInteraction` | Gates click/fill/scroll on pages | `false` |
+| `browserControl` | Gates navigation and tab management | `false` |
+| `multiAgent` | Gates multi-agent orchestration | `false` |
 
 ---
 
@@ -428,17 +428,29 @@ The `injected.ts` script (`extension/src/page-api/injected.ts`) is the heart of 
 
 ### How Injection Works
 
+`injected.js` is declared as its own content script, in the page's main
+world (`"world": "MAIN"` in the Firefox and Chrome manifests; registered
+at runtime with `scripting.registerContentScripts` on Safari), at
+`document_start` — the same point the isolated-world content script
+(`content-script.ts`) runs at. Running in the main world, not injected via
+a `<script>` element the isolated-world script creates, is what makes
+`LanguageModel`/`window.agent`/`document.modelContext` visible to a page's
+own parse-time scripts: a dynamically inserted `<script>` only runs once
+the page's own parser has already finished.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         CONTENT SCRIPT                           │
+│                  ISOLATED-WORLD CONTENT SCRIPT                  │
 │                                                                  │
-│  1. Create <script> element with injected.ts code               │
-│  2. Inject feature flags via <script id="harbor-page-api-flags">│
-│  3. Insert script at document_start (before page scripts)       │
-│  4. Set up postMessage listener for bidirectional communication │
+│  1. Runs at document_start, same as the main-world script below │
+│     (their relative order across worlds isn't guaranteed)       │
+│  2. Fetches feature flags from the background (chrome.storage)  │
+│  3. Posts them to the page as a message, once known and again   │
+│     on change — the one thing injected.ts can't read itself     │
+│  4. Relays postMessage traffic to/from the background           │
 └───────────────────────────────────────────────────────────────────┘
          │                                           ▲
-         │ Injects script                            │ postMessage
+         │ postMessage (flags, responses)            │ postMessage (requests)
          ▼                                           │
 ┌─────────────────────────────────────────────────────────────────┐
 │                         WEB PAGE CONTEXT                         │

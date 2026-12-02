@@ -92,8 +92,10 @@ try {
   const { frame } = await remote.client.request({ to: tab.actor, type: 'getTarget' });
   const inPage = text => evaluate(frame.consoleActor, text);
 
-  // Harbor injects window.agent after load; wait for it.
-  for (let i = 0; i < 50 && (await inPage('typeof window.agent?.mcp?.discover')) !== 'function'; i++) await sleep(200);
+  // window.agent runs as a main-world content script at document_start,
+  // so it's already present by the time this tab's own scripts
+  // — including this evaluation — can run; no load-timing wait needed.
+  assert.equal(await inPage('typeof window.agent?.mcp?.discover'), 'function', 'window.agent.mcp.discover must already be defined');
 
   await inPage(`window.agent.mcp.discover().then(v => window.__discover = JSON.stringify(v), e => window.__discover = 'error: ' + e.message); true`);
   let raw = '';
