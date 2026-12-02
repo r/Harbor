@@ -141,7 +141,7 @@ describe('the sidebar exposes the page-api feature flags', () => {
     expect(before.error?.code).toBe('ERR_FEATURE_DISABLED');
 
     // Load the sidebar script against the fake DOM. It reads the flags
-    // through page-api/policy/feature-flags and renders the six toggles.
+    // through page-api/policy/feature-flags and renders the five toggles.
     await import('../sidebar');
     await flushMicrotasks();
 

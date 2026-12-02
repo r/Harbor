@@ -262,7 +262,7 @@ describe('agent-ready never double-fires for the same flags', () => {
     expect(events).toHaveLength(1);
 
     // The content script's reply to this script's own pageScriptReady
-    // (or any other re-send) carrying the exact same six flags.
+    // (or any other re-send) carrying the exact same five flags.
     deliverFlags({ browserControl: true, browserInteraction: true });
     expect(events).toHaveLength(1);
   });

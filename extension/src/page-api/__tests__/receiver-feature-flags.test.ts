@@ -142,7 +142,8 @@ describe('a disabled feature is refused at the receiver', () => {
   });
 
   it('names the setting as the sidebar does', async () => {
-    await setFlags({ toolCalling: false });
+    await setFlags({ browserControl: false, toolCalling: false });
+    expect((await send('agent.browser.tabs.list')).error?.message).toBe('Browser Control is disabled');
     const run = await send('agent.run', { task: 'What time is it?' });
     expect(run.event?.error).toMatchObject({ code: 'ERR_FEATURE_DISABLED', message: 'Agentic Tool Use is disabled' });
   });
