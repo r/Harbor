@@ -215,9 +215,9 @@ export function registerLlmHandlers(): void {
 
   // Set configured model default. The Chrome row's name sets the extension
   // default (no bridge call — Chrome's model works with no bridge
-  // installed); any other name clears the extension default first, so the
-  // two defaults can't both be set, then sets the bridge's own default as
-  // before.
+  // installed). Any other name sets the bridge's own default as before, and
+  // only once the bridge accepts it clears the extension default, so a
+  // failed switch leaves Chrome's model chosen.
   registerHandler('llm_set_configured_model_default', (message, _sender, sendResponse) => {
     const { name } = message as { name?: string };
     if (!name) {

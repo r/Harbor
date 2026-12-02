@@ -123,7 +123,9 @@ function toInitialPromptsAndInput(
   const turns: Array<{ role: ChromeInitialPromptRole; content: string }> = [];
   messages.forEach((message, index) => {
     if (index === lastUserIndex) return;
-    if (message.role === 'system') system.push(message.content);
+    if (message.role === 'system') {
+      if (message.content) system.push(message.content);
+    }
     else if (message.role === 'user' || message.role === 'assistant') {
       turns.push({ role: message.role, content: message.content });
     }

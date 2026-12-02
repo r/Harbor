@@ -164,13 +164,6 @@ export async function detectFirefoxML(forceRefresh = false): Promise<FirefoxCapa
   return cachedCapabilities;
 }
 
-/**
- * Clear the capabilities cache
- */
-export function clearCapabilitiesCache(): void {
-  cachedCapabilities = null;
-}
-
 // =============================================================================
 // Engine Creation Helpers
 // =============================================================================

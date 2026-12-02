@@ -28,7 +28,6 @@ vi.mock('../../mcp/host', () => ({
 }));
 vi.mock('../../llm/native-bridge', () => ({ isNativeBridgeReady: vi.fn(() => false), rpcRequest: vi.fn() }));
 vi.mock('../../llm/provider-registry', () => ({
-  listAllProviders: vi.fn(async () => []),
   getRuntimeCapabilities: vi.fn(async () => ({})),
 }));
 

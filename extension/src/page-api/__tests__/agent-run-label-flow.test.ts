@@ -36,7 +36,7 @@ vi.mock('../../mcp/host', () => ({
 }));
 vi.mock('../../llm/native-bridge', () => ({ isNativeBridgeReady: vi.fn(() => false), rpcRequest: mocks.rpcRequest }));
 vi.mock('../../llm/provider-registry', () => ({
-  listAllProviders: vi.fn(async () => []), getRuntimeCapabilities: vi.fn(async () => ({})),
+  getRuntimeCapabilities: vi.fn(async () => ({})),
 }));
 
 type Posted = { id?: string; type?: string; callId?: string; done?: boolean; event?: { type: string; error?: { code: string } } };
