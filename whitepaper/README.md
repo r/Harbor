@@ -46,5 +46,12 @@ python3 -m http.server 8000
 
 ## Deploy
 
-GitHub Pages serves `whitepaper/` (configured in repo settings → Pages). Push to
-`main`; the live site updates within a minute or two.
+`.github/workflows/deploy-pages.yml` deploys the site when a push to `main`
+changes one of the paths it lists. It stages `whitepaper/` as the site root,
+`demo/` at `demo/`, and two repo docs at their repo paths:
+`docs/BUILDING_ON_WEB_AGENTS_API.md` and `spec/README.md`.
+
+`scripts/publish-site-docs.mjs` writes those two docs. In the published copies,
+a relative link to a repo file the site doesn't serve points at that file on
+GitHub instead. If a link would still 404 on the site, the deploy fails. To
+check locally: `node --test scripts/publish-site-docs.test.mjs`.
