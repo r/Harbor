@@ -92,7 +92,11 @@ behavior is unchanged.
 **Annotations are the page's claims.** `title`, `outputSchema` and
 `annotations` reach the agent as MCP's `Tool` fields, in `list_page_tools`
 and the ACP endpoint's `tools/list`, so the agent can tell a read-only tool
-from one that publishes. No Harbor gate reads them: a tool marked
+from one that publishes. One limit: an agent on the TypeScript MCP SDK keeps
+only MCP's hints when it parses the list, so of the four WebMCP hints only
+`readOnlyHint` reaches it; `consequentialHint`, `untrustedContentHint` and
+`debugging` are dropped (`endpoint-listing-mcp-sdk.test.ts`). No Harbor gate
+reads them: a tool marked
 `readOnlyHint: true` is policy-checked and audited like any other
 (`page-tools-gate.test.ts`). The person's agent may still act on them, for
 example by asking less before a tool marked read-only; that's its call, and
