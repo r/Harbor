@@ -146,7 +146,7 @@ for await (const ev of window.agent.run({
       <li><code>browser.write.interact</code> / <code>write.navigate</code> / <code>write.tabsCreate</code> — page mutations</li>
       <li><code>network.egress.same_origin</code> / <code>network.egress.cross_origin</code> — fetch through the proxy</li>
       <li><code>agent.run</code> — hand a task to the person's own agent</li>
-      <li><code>chat.open</code> — open the person's chat, pre-loaded with a site's tools</li>
+      <li><code>chat.open</code> — open the browser's chat for this site</li>
     </ul>
     <p style="color: var(--ink-mute); font-size: var(--t-small);">
       Each action carries metadata (effect tier, locality, reversibility, default

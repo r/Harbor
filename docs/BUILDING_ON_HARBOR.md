@@ -263,7 +263,7 @@ The shape mirrors the page-facing API where possible, so code ports between cont
 Real products mix these. Examples:
 
 - **Hermes + agentic browser**: Hermes is the always-on assistant; when the user asks it to do something that needs to drive a tab, it delegates to the agent-browser extension (Phase D extension-to-extension contract).
-- **BYOC + the person's own agent**: a shopping site registers an MCP server (BYOC); a research task elsewhere hands off to the person's agent with `agent.run()`, which can use the shop's tools if the person has granted them.
+- **BYOC + the person's own agent**: a shopping site registers its MCP server (BYOC), then hands a shopper's task to the person's agent with `agent.run()`. That run can use the shop's tools, because a site's tools reach the agent work the site itself starts.
 - **Site-specific assistant + spawned-tab driver**: an assistant that lives on `bank.example` and, with permission, opens and drives a transfer page on `bank.example/transfer` to complete a multi-step task.
 
 ---
