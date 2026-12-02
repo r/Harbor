@@ -1044,7 +1044,10 @@ function renderConfiguredModels(models: ConfiguredModel[]): void {
     btn.addEventListener('click', async () => {
       const name = (btn as HTMLElement).dataset.name;
       if (!name) return;
+      const wasDefault = cachedConfiguredModels.some((m) => m.name === name && m.is_default);
       await browserAPI.runtime.sendMessage({ type: 'llm_remove_configured_model', name });
+      // Removing the default changes what sites run on, as setting one does.
+      if (wasDefault) sitesBackendChangedSinceLoad = true;
       await loadLlmProviders();
       showToast(`Removed "${name}"`);
     });

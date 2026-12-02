@@ -83,11 +83,9 @@ export async function syncChromeInjection(override: boolean): Promise<void> {
   }
 
   if (existing.length === 0) {
-    try {
-      await browserAPI.scripting.registerContentScripts([registration]);
-    } catch (err) {
-      console.error('[Harbor:Chrome] Could not register the main-world page API script:', err);
-    }
+    // A failure here throws: pages would have no page API at all, and
+    // startChromeInjectionSync retries.
+    await browserAPI.scripting.registerContentScripts([registration]);
     return;
   }
 
@@ -106,12 +104,9 @@ export async function syncChromeInjection(override: boolean): Promise<void> {
     // state Chrome itself didn't carry over. Fall back to a clean
     // unregister + register rather than leaving the page API stuck on
     // the wrong registration.
-    try {
-      await browserAPI.scripting.unregisterContentScripts({ ids: [CHROME_INJECTED_SCRIPT_ID] }).catch(() => {});
-      await browserAPI.scripting.registerContentScripts([registration]);
-    } catch (fallbackErr) {
-      console.error('[Harbor:Chrome] Could not update the main-world page API registration:', err, fallbackErr);
-    }
+    console.warn('[Harbor:Chrome] Could not update the main-world page API registration; registering it again:', err);
+    await browserAPI.scripting.unregisterContentScripts({ ids: [CHROME_INJECTED_SCRIPT_ID] }).catch(() => {});
+    await browserAPI.scripting.registerContentScripts([registration]);
   }
 }
 
@@ -142,7 +137,14 @@ export function startChromeInjectionSync(options: {
   // overwrite a newer sync with it.
   let queue: Promise<void> = Promise.resolve();
 
-  function refresh(): Promise<void> {
+  // Chrome declares no injected.js in its manifest, so a failed sync can
+  // leave every page without the page API. Retry a few times, then wait
+  // for the next trigger (a setting change, the bridge connecting, or the
+  // service worker starting again).
+  const RETRY_DELAYS_MS = [2_000, 10_000, 30_000, 60_000];
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function attempt(retryIndex: number): Promise<void> {
     queue = queue
       .catch(() => {}) // a previous failure must not wedge every later refresh
       .then(async () => {
@@ -151,9 +153,23 @@ export function startChromeInjectionSync(options: {
           await syncChromeInjection(override);
         } catch (err) {
           console.error('[Harbor:Chrome] Could not refresh the main-world page API registration:', err);
+          if (retryIndex < RETRY_DELAYS_MS.length && retryTimer === undefined) {
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              void attempt(retryIndex + 1);
+            }, RETRY_DELAYS_MS[retryIndex]);
+          }
         }
       });
     return queue;
+  }
+
+  function refresh(): Promise<void> {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    return attempt(0);
   }
 
   void refresh();

@@ -129,6 +129,26 @@ describe('chat()', () => {
     expect(create).toHaveBeenCalledWith({ initialPrompts: [{ role: 'system', content: 'Be nice' }], signal: undefined });
   });
 
+  it('merges every system message into one, first, as the Prompt API requires', async () => {
+    const { create } = installFakeLanguageModel();
+    await chat({
+      system_prompt: 'Be nice',
+      messages: [
+        { role: 'system', content: 'Be terse' },
+        { role: 'user', content: 'first' },
+        { role: 'system', content: 'Use English' },
+        { role: 'user', content: 'second' },
+      ],
+    });
+    expect(create).toHaveBeenCalledWith({
+      initialPrompts: [
+        { role: 'system', content: 'Be nice\n\nBe terse\n\nUse English' },
+        { role: 'user', content: 'first' },
+      ],
+      signal: undefined,
+    });
+  });
+
   it('destroys the session even when the prompt rejects', async () => {
     const { session } = installFakeLanguageModel({ promptImpl: async () => { throw new Error('model failed'); } });
     await expect(chat({ messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow('model failed');

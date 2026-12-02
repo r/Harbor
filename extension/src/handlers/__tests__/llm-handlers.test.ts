@@ -116,6 +116,20 @@ describe('llm_set_configured_model_default', () => {
     expect(sitesBackend.notifySitesBackendMayHaveChanged).toHaveBeenCalled();
   });
 
+  it("keeps Chrome's model as the default when the bridge refuses the change", async () => {
+    vi.mocked(bridgeRequest).mockRejectedValue(new Error('Bridge not connected'));
+    chromeDefault.setChromeDefaultModel.mockClear();
+    expect(await dispatch('llm_set_configured_model_default', { name: 'ollama' })).toMatchObject({ ok: false });
+    expect(chromeDefault.setChromeDefaultModel).not.toHaveBeenCalled();
+  });
+
+  it("keeps Chrome's model as the default when the bridge answers ok: false", async () => {
+    vi.mocked(bridgeRequest).mockResolvedValue({ ok: false, default: '' });
+    chromeDefault.setChromeDefaultModel.mockClear();
+    expect(await dispatch('llm_set_configured_model_default', { name: 'ollama' })).toMatchObject({ ok: false });
+    expect(chromeDefault.setChromeDefaultModel).not.toHaveBeenCalled();
+  });
+
   it("doesn't notify when the bridge refuses the change", async () => {
     vi.mocked(bridgeRequest).mockRejectedValue(new Error('Bridge not connected'));
     sitesBackend.notifySitesBackendMayHaveChanged.mockClear();

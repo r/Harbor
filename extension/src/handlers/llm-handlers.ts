@@ -230,10 +230,14 @@ export function registerLlmHandlers(): void {
         sendResponse({ ok: true, default: name });
         return;
       }
-      await setChromeDefaultModel(false);
       try {
         const result = await bridgeRequest<{ ok: boolean; default: string }>('llm.set_configured_model_default', { name });
-        notifySitesBackendMayHaveChanged();
+        // Only give up Chrome's model once the bridge has taken the new
+        // default, so a failed switch leaves the person's choice as it was.
+        if (result.ok) {
+          await setChromeDefaultModel(false);
+          notifySitesBackendMayHaveChanged();
+        }
         sendResponse({ ok: result.ok, default: result.default });
       } catch (error) {
         sendResponse(errorResponse(error));

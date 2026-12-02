@@ -5,7 +5,7 @@
  * must read that flag, delete it before anything else happens, and only
  * then decide whether to replace a native `LanguageModel` it finds.
  * Without the marker, a native `LanguageModel` is left alone exactly as
- * before (HBR-185 unit 1). The marker itself must never survive long
+ * before. The marker itself must never survive long
  * enough for a page script to see it.
  *
  * Runs the real injected.ts in a VM, the way injected-stream-errors.test.js

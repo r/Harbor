@@ -183,6 +183,39 @@ describe('startChromeInjectionSync', () => {
     expect(getOverride).toHaveBeenCalledTimes(1);
   });
 
+  it('retries a failed startup registration, since Chrome then has no page API at all', async () => {
+    vi.useFakeTimers();
+    try {
+      scripting.registerContentScripts.mockRejectedValueOnce(new Error('transient'));
+      const getOverride = vi.fn().mockResolvedValue(false);
+      startChromeInjectionSync({ getOverride, watchStorageKeys: [] });
+      await vi.waitFor(() => expect(scripting.registerContentScripts).toHaveBeenCalledTimes(1));
+      expect(scripting.__current()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(scripting.__current().map((s) => s.id)).toEqual([CHROME_INJECTED_SCRIPT_ID]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops retrying after a few failures, rather than looping forever', async () => {
+    vi.useFakeTimers();
+    const register = scripting.registerContentScripts.getMockImplementation()!;
+    try {
+      scripting.registerContentScripts.mockRejectedValue(new Error('always'));
+      startChromeInjectionSync({ getOverride: vi.fn().mockResolvedValue(false), watchStorageKeys: [] });
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      const calls = scripting.registerContentScripts.mock.calls.length;
+      expect(calls).toBeGreaterThan(1);
+      expect(calls).toBeLessThanOrEqual(8);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(scripting.registerContentScripts.mock.calls.length).toBe(calls);
+    } finally {
+      scripting.registerContentScripts.mockImplementation(register);
+      vi.useRealTimers();
+    }
+  });
+
   it('re-syncs when a watched storage key changes', async () => {
     const getOverride = vi.fn().mockResolvedValue(false);
     startChromeInjectionSync({ getOverride, watchStorageKeys: ['harbor-sites-backend'] });

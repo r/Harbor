@@ -117,14 +117,20 @@ function toInitialPromptsAndInput(
     throw new Error('Missing a user message to prompt.');
   }
 
-  const initialPrompts: Array<{ role: ChromeInitialPromptRole; content: string }> = [];
-  if (systemPrompt) initialPrompts.push({ role: 'system', content: systemPrompt });
+  // The Prompt API takes at most one system prompt, and only first, so
+  // every system message is merged into one, in order.
+  const system: string[] = systemPrompt ? [systemPrompt] : [];
+  const turns: Array<{ role: ChromeInitialPromptRole; content: string }> = [];
   messages.forEach((message, index) => {
     if (index === lastUserIndex) return;
-    if (message.role === 'system' || message.role === 'user' || message.role === 'assistant') {
-      initialPrompts.push({ role: message.role, content: message.content });
+    if (message.role === 'system') system.push(message.content);
+    else if (message.role === 'user' || message.role === 'assistant') {
+      turns.push({ role: message.role, content: message.content });
     }
   });
+  const initialPrompts = system.length > 0
+    ? [{ role: 'system' as const, content: system.join('\n\n') }, ...turns]
+    : turns;
 
   return { initialPrompts, input: messages[lastUserIndex].content };
 }
