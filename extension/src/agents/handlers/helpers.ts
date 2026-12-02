@@ -17,6 +17,7 @@ import type { LabelSet } from '../../policy/labels';
 import { showPermissionPrompt } from '../../policy/permissions';
 import { grantPermissions } from '../../policy/permissions';
 import { Audit } from '../../policy/audit';
+import { toolId } from '../../page-api/tool-id';
 
 const DEBUG = false;
 
@@ -178,7 +179,10 @@ export async function checkAction(
   }
 
   const promptReason = options.reason ?? decision.reason;
-  const promptTools = options.resource?.tool ? [options.resource.tool] : undefined;
+  // The prompt grants tools by identity, `serverId/name`, as the allowlist stores them.
+  const promptTools = options.resource?.tool && options.resource.server
+    ? [toolId(options.resource.server, options.resource.tool)]
+    : undefined;
   const promptResult = targetSite
     ? await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools, undefined, [targetSite])
     : await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools);

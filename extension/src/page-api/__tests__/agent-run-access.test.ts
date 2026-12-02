@@ -339,6 +339,14 @@ describe("agent.run tool identity: a tool is `serverId/name` everywhere", () => 
     expect(second.messages.at(-1).content).toContain('private_read');
   });
 
+  it("still needs mcp:tools.call before answering a tool name the run didn't offer", async () => {
+    mocks.hasPermission.mockImplementation(async (_origin, scope) => scope !== 'mcp:tools.call');
+    await modelCalls([{ serverId: 'clock', name: 'time' }], ['clock/time'], ['private_read']);
+    expect(mocks.hasPermission).toHaveBeenCalledWith('https://example.test', 'mcp:tools.call', 1);
+    const second = mocks.harborRequest.mock.calls.filter(([m]) => m === 'llm.chat')[1][1];
+    expect(second.messages.at(-1)).toEqual({ role: 'user', content: 'Tool calling is not permitted. Please provide an answer without using tools.' });
+  });
+
   it('keeps model-safe names within 64 characters, still distinct', async () => {
     const long = 'x'.repeat(80);
     const { offered } = await modelCalls([{ serverId: 'srv', name: `${long}1` }, { serverId: 'srv', name: `${long}2` }], [`srv/${long}1`, `srv/${long}2`], []);
