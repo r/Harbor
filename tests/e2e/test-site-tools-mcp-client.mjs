@@ -3,7 +3,7 @@
 // (`document.modelContext.registerTool`), through Harbor's bridge MCP
 // endpoint (bridge-rs/src/page_tools.rs, extension/src/page-api/harbor-core.ts's
 // `endpointToolListing`) - title, outputSchema and MCP's four tool hints for
-// a site server tool (HBR-176, extension/src/mcp/site-servers.ts), a
+// a site server tool (extension/src/mcp/site-servers.ts), a
 // non-object page `inputSchema` defaulted to `{type:'object'}`, and a
 // malformed site tool kept with its bad fields dropped rather than the tool
 // (or the whole list) disappearing. docs/PAGE_TOOLS_FOR_AGENTS.md and
@@ -171,6 +171,30 @@ async function restoreBridgeManifest(original) {
   record('Restored the native bridge manifest byte-for-byte.');
 }
 
+// One run at a time: a second run would take the first one's live swap for
+// a stale one. A lock left by a run that died is cleared.
+const lockPath = path.join(evidenceDir, 'run.lock');
+async function acquireRunLock() {
+  try {
+    await fs.writeFile(lockPath, String(process.pid), { flag: 'wx' });
+    return;
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+  const holder = Number(await fs.readFile(lockPath, 'utf8').catch(() => ''));
+  let alive = false;
+  try {
+    if (holder > 0) { process.kill(holder, 0); alive = true; }
+  } catch {
+    // No such process: the lock is stale.
+  }
+  if (alive) throw new Error(`Another run of this test (pid ${holder}) holds ${lockPath}; wait for it to finish.`);
+  await fs.writeFile(lockPath, String(process.pid));
+  record(`Cleared a lock left by a run that died (pid ${holder}).`);
+}
+const releaseRunLock = () => fs.rm(lockPath, { force: true }).catch(() => {});
+
+await acquireRunLock();
 await restoreStaleSwap();
 
 // =============================================================================
@@ -222,7 +246,7 @@ const deadline = setTimeout(() => controller.abort(new Error('Site tools MCP-cli
 // A Ctrl-C or a plain `timeout` still restores the manifest.
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
-    restoreBridgeManifest(manifestBackup).finally(() => process.exit(130));
+    restoreBridgeManifest(manifestBackup).finally(releaseRunLock).finally(() => process.exit(130));
   });
 }
 
@@ -589,6 +613,7 @@ try {
   });
   await fs.writeFile(path.join(evidenceDir, `run-${Date.now()}.log`), evidenceLines.join('\n') + '\n').catch(() => {});
   await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  await releaseRunLock();
 }
 // Cleanup is done; don't wait on a leftover keep-alive socket or listener.
 if (!keepOpen) process.exit();
