@@ -17,8 +17,6 @@
 import { gatePageAction, routeExtensionApiMessage, streamLlmChat } from '../extension-api';
 import type { TypedAction } from '../policy/actions';
 import { routeAgentMessage } from '../agents/background-router';
-import { forgetTabAgents, forgetTabAgentsOffOrigin } from '../agents/handlers/multi-agent';
-export { invocationTimeoutMs } from '../multi-agent/messaging';
 import { callSiteTool, forgetTabServers, forgetTabServersIfOriginChanged, isSiteServerId, listSiteTools, type SiteMcpServerDescriptor, type SiteMcpToolListing } from '../mcp/site-servers';
 // The page's own tools (document.modelContext), relayed to its port: see
 // docs/PAGE_TOOLS_FOR_AGENTS.md.
@@ -180,7 +178,7 @@ async function dispatch<T>(type: string, payload: unknown, signal: AbortSignal, 
     return response.result as T;
   }
 
-  // agent.chat.*, agent.mcp.* and agents.* — the agent router's in-process
+  // agent.chat.* and agent.mcp.* — the agent router's in-process
   // entry. routeAgentMessage only reads payload.origin/tabId, which
   // background.ts always sets from the connecting port's sender, and
   // rejects a call with no origin.
@@ -402,19 +400,6 @@ export async function isModelPromptGrantedForAgent(
   tabId?: number,
 ): Promise<boolean> {
   return isGrantedForBackend(origin, 'model:prompt', backendTagForSetting({ type: 'acp', agentId }), tabId);
-}
-
-/**
- * The page in a tab has gone (it navigated, reloaded or closed): forget the
- * agents it registered, so nothing more is delivered to that tab for them.
- */
-export function forgetAgentsInTab(tabId: number, registeredBefore?: number): void {
-  forgetTabAgents(tabId, registeredBefore);
-}
-
-/** The tab now shows `origin`: forget its agents from other origins. */
-export function forgetAgentsOffOriginInTab(tabId: number, origin: string): void {
-  forgetTabAgentsOffOrigin(tabId, origin);
 }
 
 // =============================================================================

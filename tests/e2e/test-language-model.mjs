@@ -1,10 +1,9 @@
 // globalThis.LanguageModel (the Prompt API), replacing window.ai.
 //
-// Drives the real extension in a fresh Firefox profile, the same RDP
-// evaluate-and-poll pattern test-agent-answer-provenance.mjs uses, clicking
-// Harbor's real permission prompt for model:prompt. Needs the native bridge
-// running and a model configured (or an agent selected) — unlike that
-// file's multi-agent test, LanguageModel.create() itself calls
+// Drives the real extension in a fresh Firefox profile with an RDP
+// evaluate-and-poll pattern, clicking Harbor's real permission prompt for
+// model:prompt. Needs the native bridge running and a model configured
+// (or an agent selected): LanguageModel.create() itself calls
 // system.getCapabilities and fails NotSupportedError without one.
 //
 // Requires: the Firefox extension built (npm run build from extension/),
@@ -369,7 +368,7 @@ try {
   // --- Which backend actually answered: the content tab's own page has
   // no way to see this (Harbor never tells a page which backend it's
   // on), so this reads it from the sidebar's own privileged storage
-  // access instead, the way test-agent-answer-provenance.mjs does.
+  // access instead.
   // Finding this out is best-effort (wrapped below) — but with --agent,
   // confirming the run actually used that agent, not a silent fallback
   // to the built-in model, is a real assertion and must not be

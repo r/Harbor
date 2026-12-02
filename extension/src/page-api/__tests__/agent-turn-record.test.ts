@@ -25,7 +25,6 @@ vi.mock('../harbor-core', async () => {
     pageToolsForAgent: vi.fn(async () => null),
     syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
     onHarborSessionEnded: vi.fn(() => () => {}),
-    forgetAgentsInTab: vi.fn(), forgetAgentsOffOriginInTab: vi.fn(),
     forgetSiteServersInTab: vi.fn(),
     harborRequest: mocks.harborRequest,
     harborStreamRequest: vi.fn(),
@@ -57,8 +56,7 @@ vi.mock('../handlers', async (importOriginal) => {
     hasPermission: mocks.hasPermission,
     getPermissions: async () => ({ scopes: {}, allowedTools: [] }),
     restoreSpawnedTabs: vi.fn(), handleTabRemoved: vi.fn(), getAllSpawnedTabs: vi.fn(() => ({})),
-    isSpawnedTab: vi.fn(), handleIncomingInvocation: vi.fn(), resolveInvocationResponse: vi.fn(),
-    cleanupAgentsForTab: vi.fn(), failInvocationsForTab: vi.fn(), forgetPageAgentsInTab: vi.fn(), agentInvocationTabs: new Map(),
+    isSpawnedTab: vi.fn(),
   };
 });
 

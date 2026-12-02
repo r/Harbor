@@ -22,7 +22,16 @@ export async function getFeatureFlags(): Promise<FeatureFlags> {
 
   try {
     const result = await chrome.storage.local.get(STORAGE_KEY);
-    cachedFlags = { ...DEFAULT_FLAGS, ...result[STORAGE_KEY] };
+    const stored = (result[STORAGE_KEY] ?? {}) as Partial<Record<string, boolean>>;
+    // Keep only flag keys Harbor still knows — a key stored under an
+    // earlier version, for a flag since retired, is dropped on read (see
+    // policy/feature-flag-set.ts's FeatureFlags). Nothing migrates it:
+    // setFeatureFlags below writes back only the filtered flags, so the
+    // stale key disappears from storage on the next save.
+    const known = Object.fromEntries(
+      Object.entries(stored).filter(([key]) => key in DEFAULT_FLAGS),
+    ) as Partial<FeatureFlags>;
+    cachedFlags = { ...DEFAULT_FLAGS, ...known };
     return cachedFlags;
   } catch {
     return DEFAULT_FLAGS;

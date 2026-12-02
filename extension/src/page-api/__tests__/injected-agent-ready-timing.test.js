@@ -161,14 +161,14 @@ describe('agent-ready reaches a listener added at parse time, with the real flag
     // case: the content script's chrome.storage round trip usually beats
     // DOMContentLoaded, not the reverse). Still no event: parsing isn't
     // done.
-    deliverFlags({ multiAgent: true });
+    deliverFlags({ browserControl: true });
     expect(events).toHaveLength(0);
 
     // Parsing finishes. Now both conditions hold, exactly once — the
     // listener added at parse time receives it.
     finishParsing();
     expect(events).toHaveLength(1);
-    expect(events[0].detail.features.multiAgent).toBe(true);
+    expect(events[0].detail.features.browserControl).toBe(true);
   });
 
   it('fires once flags arrive, if parsing finished first', () => {
@@ -257,13 +257,13 @@ describe('agent-ready never double-fires for the same flags', () => {
     const events = [];
     addReadyListener((e) => events.push(e));
 
-    deliverFlags({ multiAgent: true, browserInteraction: true });
+    deliverFlags({ browserControl: true, browserInteraction: true });
     finishParsing();
     expect(events).toHaveLength(1);
 
     // The content script's reply to this script's own pageScriptReady
-    // (or any other re-send) carrying the exact same six flags.
-    deliverFlags({ multiAgent: true, browserInteraction: true });
+    // (or any other re-send) carrying the exact same five flags.
+    deliverFlags({ browserControl: true, browserInteraction: true });
     expect(events).toHaveLength(1);
   });
 
@@ -334,9 +334,9 @@ describe('agent-ready still fires when this script starts late (Firefox injects 
     const events = [];
     addReadyListener((e) => events.push(e));
 
-    deliverFlags({ multiAgent: true });
+    deliverFlags({ browserControl: true });
     expect(events).toHaveLength(1);
-    expect(events[0].detail.features.multiAgent).toBe(true);
+    expect(events[0].detail.features.browserControl).toBe(true);
   });
 
   it('the window load event is a belt-and-braces fallback: fires even if DOMContentLoaded itself is never seen', () => {

@@ -29,10 +29,9 @@ Must be installed (e.g. load unpacked from Harbor’s `extension/dist-firefox/`)
 | **Browser: read active tab** | `agent.browser.activeTab.readability()` | How to analyze the current page |
 | **Browser: interact** | `agent.browser.activeTab.click()`, `fill()`, `scroll()`, `screenshot()` | How the AI interacts with the page |
 | **Browser: tabs & fetch** | `agent.browser.navigate()`, `tabs.list/create/close`, `agent.browser.fetch()` | Multi-tab workflows and CORS-bypass fetch |
-| **Multi-agent** | `agent.agents.register()`, `discover()`, `invoke()`, `orchestrate.*` | Agent topology: pipelines, parallel, routing |
 | **BYOC (site MCP)** | `agent.mcp.discover()`, `agent.mcp.register()`, `agent.chat.open()` | How your site provides tools to the user's AI |
 
-All of the above are gated by **permissions** (user must grant per origin) and some by **feature flags** in the extension (e.g. `toolCalling`, `browserControl`, `multiAgent`).
+All of the above are gated by **permissions** (user must grant per origin) and some by **feature flags** in the extension (e.g. `toolCalling`, `browserControl`).
 
 ---
 
@@ -87,7 +86,7 @@ if (!self.LanguageModel || !window.agent) {
 window.addEventListener('agent-ready', (e) => {
   console.log('Version:', e.detail.version);
   console.log('Features:', e.detail.features);
-  // e.detail.features: { textGeneration, toolAccess, toolCalling, browserInteraction, browserControl, multiAgent }
+  // e.detail.features: { textGeneration, toolAccess, toolCalling, browserInteraction, browserControl }
 });
 
 // Before using agent.run(), ensure toolCalling is enabled
@@ -444,7 +443,7 @@ try {
 }
 ```
 
-**Common codes:** `ERR_FEATURE_DISABLED`, `ERR_PERMISSION_DENIED`, `ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`, `ERR_TOOL_FAILED`, `ERR_MODEL_FAILED`, `ERR_SESSION_NOT_FOUND`, `ERR_HARBOR_NOT_FOUND`, `ERR_AGENT_NOT_FOUND`, `ERR_TIMEOUT`, `ERR_INTERNAL`. See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
+**Common codes:** `ERR_FEATURE_DISABLED`, `ERR_PERMISSION_DENIED`, `ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`, `ERR_TOOL_FAILED`, `ERR_MODEL_FAILED`, `ERR_SESSION_NOT_FOUND`, `ERR_HARBOR_NOT_FOUND`, `ERR_TIMEOUT`, `ERR_INTERNAL`. See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
 
 ---
 
@@ -457,21 +456,8 @@ try {
 | `toolCalling` | On | `agent.run()` |
 | `browserInteraction` | Off | `agent.browser.activeTab.*` (click, fill, scroll, screenshot) |
 | `browserControl` | Off | `agent.browser.navigate()`, `tabs.*`, `fetch()` |
-| `multiAgent` | Off | `agent.agents.*` |
 
 If a feature is off, its APIs throw `ERR_FEATURE_DISABLED`.
-
----
-
-## Multi-agent (high level)
-
-Requires `multiAgent` flag and `agents:register` / `agents:invoke` (or similar) scopes.
-
-- **Register:** `agent.agents.register({ name, capabilities, acceptsInvocations, acceptsMessages })`
-- **Handle invocations:** `agent.agents.onInvoke(async (req) => { ... })`
-- **Discover:** `agent.agents.discover({ capabilities, tags })`
-- **Invoke:** `agent.agents.invoke(agentId, { task, input, timeout })`
-- **Orchestration:** `agent.agents.orchestrate.pipeline()`, `.parallel()`, `.route()`
 
 ---
 

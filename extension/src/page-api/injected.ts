@@ -79,12 +79,7 @@ function scheduleTask(fn: () => void): void {
 // when its flag is off (policy/feature-flag-set.ts's featureRefusal). This
 // section only has to track the *current* flags for the two things that
 // read them locally and never cross to the background at all: reporting
-// in window.agent.capabilities() and the `agent-ready` event. (Even
-// agent.agents.onMessage/onInvoke, which also never cross to the
-// background, don't gate on these — see createMultiAgentApi's own
-// comment: the background already refused this page's register() call
-// when the flag was off, so it never routes a message or invocation to an
-// agent id this page didn't successfully register.)
+// in window.agent.capabilities() and the `agent-ready` event.
 //
 // This script runs at document_start, before the isolated-world content
 // script (page-api/content-script.ts) necessarily has the real flags from
@@ -100,7 +95,6 @@ interface FeatureFlags {
   toolAccess: boolean;
   browserInteraction: boolean;
   browserControl: boolean;
-  multiAgent: boolean;
 }
 
 const liveFlags: FeatureFlags = {
@@ -109,7 +103,6 @@ const liveFlags: FeatureFlags = {
   toolAccess: true,
   browserInteraction: false,
   browserControl: false,
-  multiAgent: false,
 };
 
 function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
@@ -119,14 +112,13 @@ function isFeatureFlags(value: unknown): value is Partial<FeatureFlags> {
 /** Whether a native LanguageModel was found at registration time (bottom of this file) — set once, read here. */
 let languageModelAlreadyDetected = false;
 
-/** All six flags equal — what `dispatchAgentReadyIfChanged` compares against the last firing to skip a no-op repeat. */
+/** All five flags equal — what `dispatchAgentReadyIfChanged` compares against the last firing to skip a no-op repeat. */
 function flagsEqual(a: FeatureFlags, b: FeatureFlags): boolean {
   return a.textGeneration === b.textGeneration
     && a.toolCalling === b.toolCalling
     && a.toolAccess === b.toolAccess
     && a.browserInteraction === b.browserInteraction
-    && a.browserControl === b.browserControl
-    && a.multiAgent === b.multiAgent;
+    && a.browserControl === b.browserControl;
 }
 
 /** The flags the last fired `agent-ready` carried, or null before the first one. */
@@ -151,7 +143,6 @@ function dispatchAgentReady(): void {
           toolAccess: liveFlags.toolAccess,
           browserInteraction: liveFlags.browserInteraction,
           browserControl: liveFlags.browserControl,
-          multiAgent: liveFlags.multiAgent,
         },
       },
     }),
@@ -269,12 +260,7 @@ type PermissionScope =
   | 'browser:tabs.read'
   | 'browser:navigate'
   | 'web:fetch'
-  | 'chat:open'
-  | 'agents:register'
-  | 'agents:discover'
-  | 'agents:invoke'
-  | 'agents:message'
-  | 'agents:crossOrigin';
+  | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -282,16 +268,12 @@ interface PermissionGrantResult {
   granted: boolean;
   scopes: Record<PermissionScope, PermissionGrant>;
   allowedTools?: string[];
-  /** Sites whose agents this page may reach (agents:crossOrigin). */
-  agentOrigins?: string[];
 }
 
 interface PermissionStatus {
   origin: string;
   scopes: Record<PermissionScope, PermissionGrant>;
   allowedTools?: string[];
-  /** Sites whose agents this page may reach (agents:crossOrigin). */
-  agentOrigins?: string[];
 }
 
 interface StreamToken {
@@ -762,12 +744,6 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
  * types above (the `abort` message below), which discards this call's own
  * answer rather than letting a late one still land after the page stopped
  * caring (policy/permissions.ts's `showPermissionPrompt`).
- *
- * `agent.agents.invoke` waits on another agent's answer for the
- * invocation's own `timeout`, which the background caps at 5 minutes
- * (multi-agent/messaging.ts's MAX_INVOCATION_TIMEOUT_MS) and answers with
- * ERR_TIMEOUT itself. This leaves a margin past that cap, so it's only a
- * backstop.
  */
 const REQUEST_TIMEOUT_MS: Record<string, number> = {
   // Consent (up to the 5-minute budget below) plus room for an ACP agent to
@@ -777,13 +753,6 @@ const REQUEST_TIMEOUT_MS: Record<string, number> = {
   'languageModel.prompt': 10 * 60 * 1000 + 30 * 1000,
   'session.prompt': 10 * 60 * 1000 + 30 * 1000,
   'agent.requestPermissions': 5 * 60 * 1000,
-  'agent.agents.invoke': 5 * 60 * 1000 + 30 * 1000,
-  // Orchestration runs one invocation per step, and may ask the person
-  // about a step partway through. The background's own limit is 30 minutes
-  // (agent-handlers.ts's ORCHESTRATION_PAGE_CALL_MS); this is a backstop.
-  'agent.agents.orchestrate.pipeline': 30 * 60 * 1000 + 30 * 1000,
-  'agent.agents.orchestrate.parallel': 30 * 60 * 1000 + 30 * 1000,
-  'agent.agents.orchestrate.route': 30 * 60 * 1000 + 30 * 1000,
 };
 
 /**
@@ -1744,380 +1713,14 @@ function createBrowserApi() {
   });
 }
 
-// =============================================================================
-// Multi-Agent Types (for injected script)
-// =============================================================================
-
-interface AgentRegisterOptions {
-  name: string;
-  description?: string;
-  capabilities?: string[];
-  tags?: string[];
-  acceptsInvocations?: boolean;
-  acceptsMessages?: boolean;
-}
-
-interface RegisteredAgent {
-  id: string;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: 'active' | 'suspended' | 'terminated';
-  origin: string;
-  acceptsInvocations: boolean;
-  acceptsMessages: boolean;
-  registeredAt: number;
-  lastActiveAt: number;
-}
-
-interface AgentSummary {
-  id: string;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: 'active' | 'suspended' | 'terminated';
-  sameOrigin: boolean;
-  isRemote: boolean;
-}
-
-/** Basic identity and lifecycle state of an agent on the calling origin. */
-type AgentListEntry = Pick<AgentSummary, 'id' | 'name' | 'status'>;
-
-interface AgentDiscoveryQuery {
-  name?: string;
-  capabilities?: string[];
-  tags?: string[];
-  includeSameOrigin?: boolean;
-  includeCrossOrigin?: boolean;
-}
-
-interface AgentInvocationRequest {
-  task: string;
-  input?: unknown;
-  timeout?: number;
-}
-
-/**
- * An invocation as an `onInvoke` handler gets it. `signal` aborts when the
- * caller stops waiting (the invocation timed out, or the caller's page
- * went); any answer after that is dropped.
- */
-type IncomingInvocation = AgentInvocationRequest & { from: string; signal: AbortSignal };
-
-/** Which site's agent produced an answer. Harbor sets it, never the agent. */
-interface AgentProvenance {
-  source: 'agent';
-  origin: string;
-  agentId: string;
-}
-
-interface AgentInvocationResponse {
-  success: boolean;
-  result?: unknown;
-  error?: { code: string; message: string };
-  executionTime?: number;
-  provenance?: AgentProvenance;
-}
-
-interface AgentMessage {
-  id: string;
-  from: string;
-  to: string;
-  type: 'request' | 'response' | 'event' | 'error';
-  payload: unknown;
-  correlationId?: string;
-  timestamp: number;
-  provenance?: AgentProvenance;
-}
-
-interface PipelineStep {
-  agentId: string;
-  task: string;
-  inputTransform?: string;
-  outputTransform?: string;
-}
-
-interface ParallelTask {
-  agentId: string;
-  task: string;
-  input?: unknown;
-}
-
-// Store for message and invocation handlers
-const agentMessageHandlers: Array<(message: AgentMessage) => void> = [];
-const agentInvocationHandlers: Array<(request: IncomingInvocation) => Promise<unknown>> = [];
-const agentEventSubscriptions = new Map<string, Array<(event: { type: string; data: unknown; source: string; provenance?: AgentProvenance }) => void>>();
-
-// Current agent ID (set after registration)
-let currentAgentId: string | null = null;
-
-/**
- * Create the multi-agent API object.
- */
-function createMultiAgentApi() {
-  return Object.freeze({
-    /**
-     * Register this page as an agent.
-     * 
-     * @example
-     * const agent = await window.agent.agents.register({
-     *   name: 'Researcher',
-     *   capabilities: ['search', 'summarize'],
-     *   acceptsInvocations: true,
-     * });
-     */
-    async register(options: AgentRegisterOptions): Promise<RegisteredAgent> {
-      const result = await sendRequest<RegisteredAgent>('agent.agents.register', options);
-      currentAgentId = result.id;
-      // Kept to register it again if the page comes back from the
-      // back/forward cache; restoreAgentId is the restore's own field.
-      const { restoreAgentId: _restore, ...kept } = options as AgentRegisterOptions & { restoreAgentId?: unknown };
-      pageAgents.set(result.id, kept);
-      
-      // Set up event listener for incoming messages/invocations
-      setupAgentEventListener();
-      
-      return result;
-    },
-
-    /**
-     * Unregister this agent.
-     */
-    async unregister(agentId?: string): Promise<void> {
-      const idToUnregister = agentId || currentAgentId;
-      if (!idToUnregister) {
-        throw new Error('Agent not registered');
-      }
-      await sendRequest('agent.agents.unregister', { agentId: idToUnregister });
-      pageAgents.delete(idToUnregister);
-      if (idToUnregister === currentAgentId) {
-        currentAgentId = null;
-      }
-    },
-
-    /**
-     * Get information about an agent by ID.
-     */
-    async getInfo(agentId: string): Promise<RegisteredAgent | null> {
-      return sendRequest<RegisteredAgent | null>('agent.agents.getInfo', { agentId });
-    },
-
-    /**
-     * Discover agents matching a query.
-     * 
-     * @example
-     * const result = await window.agent.agents.discover({
-     *   capabilities: ['search'],
-     *   includeSameOrigin: true,
-     * });
-     * console.log('Found agents:', result.agents);
-     */
-    async discover(query: AgentDiscoveryQuery = {}): Promise<{ agents: AgentSummary[]; total: number }> {
-      return sendRequest('agent.agents.discover', query);
-    },
-
-    /**
-     * List the identity and status of agents registered on this origin.
-     */
-    async list(): Promise<AgentListEntry[]> {
-      const result = await sendRequest<{ agents: AgentListEntry[] }>('agent.agents.list');
-      return result.agents;
-    },
-
-    /**
-     * Invoke another agent to perform a task.
-     * 
-     * @example
-     * const response = await window.agent.agents.invoke(researcherId, {
-     *   task: 'research',
-     *   input: { topic: 'AI safety' },
-     *   timeout: 30000,
-     * });
-     */
-    async invoke(agentId: string, request: AgentInvocationRequest): Promise<AgentInvocationResponse> {
-      return sendRequest('agent.agents.invoke', { agentId, request });
-    },
-
-    /**
-     * Send a message to another agent.
-     */
-    async send(agentId: string, payload: unknown): Promise<{ delivered: boolean }> {
-      return sendRequest('agent.agents.send', { agentId, payload });
-    },
-
-    /**
-     * Register a handler for incoming messages.
-     * 
-     * @example
-     * window.agent.agents.onMessage((message) => {
-     *   console.log('Received from', message.from, ':', message.payload);
-     * });
-     */
-    onMessage(handler: (message: AgentMessage) => void): () => void {
-      agentMessageHandlers.push(handler);
-      return () => {
-        const index = agentMessageHandlers.indexOf(handler);
-        if (index >= 0) agentMessageHandlers.splice(index, 1);
-      };
-    },
-
-    /**
-     * Register a handler for incoming invocations.
-     * 
-     * @example
-     * window.agent.agents.onInvoke(async (request) => {
-     *   if (request.task === 'research') {
-     *     return { findings: ['...'] };
-     *   }
-     *   throw new Error('Unknown task');
-     * });
-     */
-    onInvoke(handler: (request: IncomingInvocation) => Promise<unknown>): () => void {
-      agentInvocationHandlers.push(handler);
-      return () => {
-        const index = agentInvocationHandlers.indexOf(handler);
-        if (index >= 0) agentInvocationHandlers.splice(index, 1);
-      };
-    },
-
-    /**
-     * Subscribe to events of a specific type.
-     */
-    async subscribe(eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void): Promise<void> {
-      if (!agentEventSubscriptions.has(eventType)) {
-        agentEventSubscriptions.set(eventType, []);
-        // Tell background we're subscribing to this event type. A
-        // refusal — the flag off, the permission denied, a timeout, or
-        // anything else sendRequest rejects with — must roll this back:
-        // left in place, a *later* subscribe(eventType) would see
-        // `has(eventType)` already true and skip sending the request at
-        // all, resolving locally without ever reaching the background.
-        try {
-          await sendRequest('agent.agents.subscribe', { eventType });
-        } catch (e) {
-          agentEventSubscriptions.delete(eventType);
-          throw e;
-        }
-      }
-      agentEventSubscriptions.get(eventType)!.push(handler);
-    },
-
-    /**
-     * Unsubscribe from events of a specific type.
-     */
-    async unsubscribe(eventType: string, handler?: (event: { type: string; data: unknown; source: string }) => void): Promise<void> {
-      const handlers = agentEventSubscriptions.get(eventType);
-      if (!handlers) return;
-      
-      if (handler) {
-        const index = handlers.indexOf(handler);
-        if (index >= 0) handlers.splice(index, 1);
-      } else {
-        handlers.length = 0;
-      }
-      
-      if (handlers.length === 0) {
-        agentEventSubscriptions.delete(eventType);
-        await sendRequest('agent.agents.unsubscribe', { eventType });
-      }
-    },
-
-    /**
-     * Broadcast an event to all subscribed agents.
-     */
-    async broadcast(eventType: string, data: unknown): Promise<{ delivered: number }> {
-      return sendRequest('agent.agents.broadcast', { eventType, data });
-    },
-
-    /**
-     * Orchestration patterns for multi-agent workflows.
-     */
-    orchestrate: Object.freeze({
-      /**
-       * Execute a pipeline of agents sequentially.
-       * Each step's output becomes the next step's input.
-       * 
-       * @example
-       * const result = await window.agent.agents.orchestrate.pipeline({
-       *   steps: [
-       *     { agentId: researcherId, task: 'research' },
-       *     { agentId: writerId, task: 'write' },
-       *   ],
-       * }, { topic: 'AI' });
-       */
-      async pipeline(
-        config: { steps: PipelineStep[] },
-        initialInput: unknown,
-      ): Promise<{ success: boolean; result: unknown; stepResults: unknown[] }> {
-        return sendRequest('agent.agents.orchestrate.pipeline', { config, initialInput });
-      },
-
-      /**
-       * Execute multiple agents in parallel.
-       * 
-       * @example
-       * const result = await window.agent.agents.orchestrate.parallel({
-       *   tasks: [
-       *     { agentId: agent1, task: 'analyze', input: data },
-       *     { agentId: agent2, task: 'validate', input: data },
-       *   ],
-       *   combineStrategy: 'array',
-       * });
-       */
-      async parallel(
-        config: { tasks: ParallelTask[]; combineStrategy?: 'array' | 'merge' | 'first' },
-      ): Promise<{ success: boolean; results: unknown[]; combined: unknown }> {
-        return sendRequest('agent.agents.orchestrate.parallel', { config });
-      },
-
-      /**
-       * Route input to an agent based on conditions.
-       * 
-       * @example
-       * const result = await window.agent.agents.orchestrate.route({
-       *   routes: [
-       *     { condition: 'type:technical', agentId: techAgent },
-       *     { condition: 'type:creative', agentId: creativeAgent },
-       *   ],
-       *   defaultAgentId: generalAgent,
-       * }, input, 'process');
-       */
-      async route(
-        config: { routes: Array<{ condition: string; agentId: string }>; defaultAgentId?: string },
-        input: unknown,
-        task: string,
-      ): Promise<AgentInvocationResponse> {
-        return sendRequest('agent.agents.orchestrate.route', { config, input, task });
-      },
-    }),
-  });
-}
-
-// Track processed invocations at the page level to prevent duplicates
-const processedPageInvocations = new Set<string>();
-
-// The agents this page registered, with the options it registered them
-// with. Just after a tab's page is replaced, Harbor can still deliver mail
-// or an invocation meant for the old page's agent to the tab; this page's
-// handlers must never see it.
-const pageAgents = new Map<string, AgentRegisterOptions>();
-
 // The MCP servers this page registered (agent.mcp.register), by server id,
 // to register again after a back/forward cache restore. Harbor drops them
 // when the tab moves to another site.
 const pageMcpServers = new Map<string, McpRegisterOptions>();
 
-// Invocations this page's handlers are working on, so the caller giving up
-// can abort the handler's request.signal.
-const runningInvocations = new Map<string, AbortController>();
-
 // Back from the back/forward cache (the content script says so): Harbor
-// forgot this page's agents, subscriptions and page tools when it left the
-// tab, and its MCP servers if the tab went to another site, so they're
-// registered again. Harbor gives each agent back its old id
-// when it can, so nothing changes for the page.
+// forgot this page's tools when it left the tab, and its MCP servers if
+// the tab went to another site, so they're registered again.
 window.addEventListener('message', (event: MessageEvent) => {
   if (event.source !== window) return;
   const data = event.data as { channel?: string; pageRestored?: unknown } | null;
@@ -2126,29 +1729,6 @@ window.addEventListener('message', (event: MessageEvent) => {
 });
 
 async function restoreAfterBackForwardCache(): Promise<void> {
-  // Harbor failed every invocation this page was handling when it left, so
-  // their handlers' work is over for the caller.
-  for (const controller of runningInvocations.values()) controller.abort();
-  runningInvocations.clear();
-  for (const [oldId, options] of [...pageAgents]) {
-    try {
-      const result = await sendRequest<RegisteredAgent>('agent.agents.register', { ...options, restoreAgentId: oldId });
-      if (result.id !== oldId) {
-        pageAgents.delete(oldId);
-        pageAgents.set(result.id, options);
-        if (currentAgentId === oldId) currentAgentId = result.id;
-      }
-    } catch (e) {
-      dwarn('could not register agent again after a back/forward cache restore', oldId, e);
-      pageAgents.delete(oldId);
-      if (currentAgentId === oldId) currentAgentId = null;
-    }
-  }
-  for (const eventType of agentEventSubscriptions.keys()) {
-    await sendRequest('agent.agents.subscribe', { eventType }).catch((e) => {
-      dwarn('could not subscribe again after a back/forward cache restore', eventType, e);
-    });
-  }
   schedulePageToolSync();
   // A server's id comes from the site and its name, so it's the same again.
   for (const [serverId, options] of [...pageMcpServers]) {
@@ -2156,146 +1736,6 @@ async function restoreAfterBackForwardCache(): Promise<void> {
       dwarn('could not register MCP server again after a back/forward cache restore', serverId, e);
     });
   }
-}
-
-// Track if event listener is already set up
-let eventListenerSetUp = false;
-
-/**
- * Set up listener for agent events (messages, invocations, broadcasts).
- * Only sets up once, no matter how many times called.
- */
-function setupAgentEventListener() {
-  if (eventListenerSetUp) {
-    dlog('agent event listener already set up');
-    return;
-  }
-  eventListenerSetUp = true;
-  dlog('setting up agent event listener');
-  
-  // Listen for agent events from the content script
-  window.addEventListener('message', async (event: MessageEvent) => {
-    if (event.source !== window) return;
-    
-    const data = event.data as {
-      channel?: string;
-      agentEvent?: {
-        type: 'message' | 'invocation' | 'invocationCancel' | 'broadcast';
-        message?: AgentMessage;
-        invocation?: AgentInvocationRequest & { from: string; invocationId: string; agentId?: string };
-        broadcast?: { type: string; data: unknown; source: string; provenance?: AgentProvenance };
-        /** The agent a broadcast is for. */
-        agentId?: string;
-        /** The invocation a cancel is for. */
-        invocationId?: string;
-      };
-    };
-    
-    if (data?.channel !== 'harbor_page_api' || !data.agentEvent) return;
-    
-    const { type, message, invocation, broadcast } = data.agentEvent;
-    
-    if (type === 'invocationCancel') {
-      const id = data.agentEvent.invocationId;
-      if (typeof id === 'string') runningInvocations.get(id)?.abort();
-    } else if (type === 'message' && message) {
-      // Only mail for an agent this page registered.
-      if (typeof message.to !== 'string' || !pageAgents.has(message.to)) {
-        dlog('message for an agent this page did not register, dropping', message.id);
-        return;
-      }
-      // Dispatch to message handlers
-      for (const handler of agentMessageHandlers) {
-        try {
-          handler(message);
-        } catch (e) {
-          console.error('[Web Agents API] Message handler error:', e);
-        }
-      }
-    } else if (type === 'invocation' && invocation) {
-      // Deduplicate invocations
-      const invocationId = invocation.invocationId;
-      if (processedPageInvocations.has(invocationId)) {
-        dlog('duplicate invocation, skipping', invocationId);
-        return;
-      }
-      processedPageInvocations.add(invocationId);
-      // Clean up after 60 seconds
-      setTimeout(() => processedPageInvocations.delete(invocationId), 60000);
-
-      if (!invocation.agentId || !pageAgents.has(invocation.agentId)) {
-        dlog('invocation for an agent this page did not register, refusing', invocationId);
-        window.postMessage({
-          channel: 'harbor_page_api',
-          agentInvocationResponse: {
-            invocationId,
-            success: false,
-            error: { code: 'ERR_AGENT_NOT_FOUND', message: 'This page has no such agent' },
-          },
-        }, '*');
-        return;
-      }
-
-      dlog('processing invocation', { task: invocation.task, invocationId });
-      
-      // Dispatch to invocation handlers and send response. The handler's
-      // request carries a signal that aborts if the caller stops waiting.
-      const controller = new AbortController();
-      runningInvocations.set(invocationId, controller);
-      const request: IncomingInvocation = { ...invocation, signal: controller.signal };
-      let result: unknown;
-      let error: { code: string; message: string } | undefined;
-      
-      try {
-        for (const handler of agentInvocationHandlers) {
-          try {
-            result = await handler(request);
-            error = undefined;
-            break; // Use first handler's result
-          } catch (e) {
-            error = {
-              code: 'ERR_HANDLER_FAILED',
-              message: e instanceof Error ? e.message : 'Handler failed',
-            };
-          }
-        }
-      } finally {
-        runningInvocations.delete(invocationId);
-      }
-
-      // The caller gave up; Harbor has already answered it.
-      if (controller.signal.aborted) return;
-      
-      // Send response back
-      window.postMessage({
-        channel: 'harbor_page_api',
-        agentInvocationResponse: {
-          invocationId: invocation.invocationId,
-          success: !error,
-          result,
-          error,
-        },
-      }, '*');
-    } else if (type === 'broadcast' && broadcast) {
-      // Only events for an agent this page registered.
-      const recipient = data.agentEvent.agentId;
-      if (typeof recipient !== 'string' || !pageAgents.has(recipient)) {
-        dlog('broadcast for an agent this page did not register, dropping', broadcast.type);
-        return;
-      }
-      // Dispatch to event subscribers
-      const handlers = agentEventSubscriptions.get(broadcast.type);
-      if (handlers) {
-        for (const handler of handlers) {
-          try {
-            handler(broadcast);
-          } catch (e) {
-            console.error('[Web Agents API] Event handler error:', e);
-          }
-        }
-      }
-    }
-  });
 }
 
 /** `window.agent.mcp.register()`'s own shape — named so the Tool Access ternary below doesn't have to repeat it. */
@@ -2317,8 +1757,6 @@ const agentApi = Object.freeze({
     scopes: PermissionScope[];
     reason?: string;
     tools?: string[];
-    /** Required with agents:crossOrigin: the sites, e.g. "https://example.com". */
-    agentOrigins?: string[];
   }): Promise<PermissionGrantResult> {
     return sendRequest<PermissionGrantResult>('agent.requestPermissions', options);
   },
@@ -2350,7 +1788,6 @@ const agentApi = Object.freeze({
       toolAccess: boolean;
       browserInteraction: boolean;
       browserControl: boolean;
-      multiAgent: boolean;
     };
     surfaces: {
       languageModel: boolean;
@@ -2359,7 +1796,6 @@ const agentApi = Object.freeze({
       mcp: boolean;
       chat: boolean;
       sessions: boolean;
-      agents: boolean;
       modelContext: boolean;
     };
     scopes: PermissionScope[];
@@ -2373,7 +1809,6 @@ const agentApi = Object.freeze({
         toolAccess: f.toolAccess,
         browserInteraction: f.browserInteraction,
         browserControl: f.browserControl,
-        multiAgent: f.multiAgent,
       },
       surfaces: {
         languageModel: f.textGeneration,
@@ -2387,7 +1822,6 @@ const agentApi = Object.freeze({
         mcp: true,
         chat: true,
         sessions: true,
-        agents: f.multiAgent,
         modelContext: true,
       },
       scopes: [
@@ -2396,7 +1830,6 @@ const agentApi = Object.freeze({
         'browser:activeTab.read', 'browser:activeTab.interact', 'browser:activeTab.screenshot',
         'browser:tabs.create', 'browser:tabs.read', 'browser:navigate',
         'web:fetch', 'chat:open',
-        'agents:register', 'agents:discover', 'agents:invoke', 'agents:message', 'agents:crossOrigin',
       ],
     };
   },
@@ -2727,16 +2160,6 @@ const agentApi = Object.freeze({
     }
     return createAgentSessionObject(result.sessionId, result.capabilities);
   },
-
-  // Multi-agent API (Extension 3). Always present and calling through,
-  // regardless of multiAgent — the background refuses the agent.agents.*
-  // message itself when it's off (policy/feature-flag-set.ts's
-  // featureRefusal). onMessage/onInvoke register a local handler only
-  // (there's no message for the background to gate), but that's fine:
-  // the background already refused this page's own register() call when
-  // the flag was off, so it's never routed an invocation or message to
-  // an agent id this page never successfully registered.
-  agents: createMultiAgentApi(),
 });
 
 // =============================================================================

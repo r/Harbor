@@ -4,25 +4,6 @@
     "create": "function"
   },
   "agent": {
-    "agents": {
-      "broadcast": "function",
-      "discover": "function",
-      "getInfo": "function",
-      "invoke": "function",
-      "list": "function",
-      "onInvoke": "function",
-      "onMessage": "function",
-      "orchestrate": {
-        "parallel": "function",
-        "pipeline": "function",
-        "route": "function"
-      },
-      "register": "function",
-      "send": "function",
-      "subscribe": "function",
-      "unregister": "function",
-      "unsubscribe": "function"
-    },
     "browser": {
       "activeTab": {
         "click": "function",

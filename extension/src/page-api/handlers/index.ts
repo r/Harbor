@@ -83,30 +83,6 @@ import {
   handleTabRemoved,
 } from './tab-handlers';
 
-import {
-  handleAgentsRegister,
-  handleAgentsUnregister,
-  handleAgentsGetInfo,
-  handleAgentsDiscover,
-  handleAgentsList,
-  handleAgentsInvoke,
-  handleAgentsSend,
-  handleAgentsSubscribe,
-  handleAgentsUnsubscribe,
-  handleAgentsBroadcast,
-  handleAgentsPipeline,
-  handleAgentsParallel,
-  handleAgentsRoute,
-  handleIncomingInvocation,
-  resolveInvocationResponse,
-  failInvocationsForTab,
-  forgetAgentsLeavingTab,
-  forgetPageAgentsInTab,
-  cleanupAgentsForTab,
-  registeredAgents,
-  agentInvocationTabs,
-} from './agent-handlers';
-
 import { executeScriptInTab, browserAPI } from '../../browser-compat';
 import { featureRefusal, getFeatureFlags } from '../policy/feature-flags';
 
@@ -172,21 +148,6 @@ handlers.set('agent.browser.tabs.close', handleTabsClose);
 handlers.set('agent.browser.tab.readability', handleSpawnedTabReadability);
 handlers.set('agent.browser.tab.getHtml', handleSpawnedTabGetHtml);
 handlers.set('agent.browser.tab.waitForLoad', handleSpawnedTabWaitForLoad);
-
-// Multi-agent handlers
-handlers.set('agent.agents.register', handleAgentsRegister);
-handlers.set('agent.agents.unregister', handleAgentsUnregister);
-handlers.set('agent.agents.getInfo', handleAgentsGetInfo);
-handlers.set('agent.agents.discover', handleAgentsDiscover);
-handlers.set('agent.agents.list', handleAgentsList);
-handlers.set('agent.agents.invoke', handleAgentsInvoke);
-handlers.set('agent.agents.send', handleAgentsSend);
-handlers.set('agent.agents.subscribe', handleAgentsSubscribe);
-handlers.set('agent.agents.unsubscribe', handleAgentsUnsubscribe);
-handlers.set('agent.agents.broadcast', handleAgentsBroadcast);
-handlers.set('agent.agents.orchestrate.pipeline', handleAgentsPipeline);
-handlers.set('agent.agents.orchestrate.parallel', handleAgentsParallel);
-handlers.set('agent.agents.orchestrate.route', handleAgentsRoute);
 
 // =============================================================================
 // Router
@@ -270,18 +231,6 @@ export {
   isSpawnedTab,
   getAllSpawnedTabs,
   handleTabRemoved,
-};
-
-// Agent utilities
-export {
-  handleIncomingInvocation,
-  resolveInvocationResponse,
-  failInvocationsForTab,
-  forgetAgentsLeavingTab,
-  forgetPageAgentsInTab,
-  cleanupAgentsForTab,
-  registeredAgents,
-  agentInvocationTabs,
 };
 
 // Browser compat

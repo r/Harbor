@@ -12,7 +12,6 @@ const routes = [
   '/web-agent-control/basic-actions/',
   '/web-agent-control/multi-step-form/',
   '/web-agent-control/research-agent/',
-  '/multi-web-agent/research-writer/',
 ];
 
 for (const width of [360, 1280]) {

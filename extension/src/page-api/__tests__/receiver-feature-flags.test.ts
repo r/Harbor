@@ -84,7 +84,7 @@ afterEach(() => {
 async function setFlags(overrides: Partial<FeatureFlags>): Promise<void> {
   await flagsApi.setFeatureFlags({
     textGeneration: true, toolCalling: true, toolAccess: true,
-    browserInteraction: true, browserControl: true, multiAgent: true,
+    browserInteraction: true, browserControl: true,
     ...overrides,
   });
 }
@@ -127,10 +127,6 @@ const gated: Array<[keyof FeatureFlags, string, unknown?]> = [
   ['browserInteraction', 'agent.browser.activeTab.getElements'],
   ['browserControl', 'agent.browser.navigate', { url: 'https://b.example/' }],
   ['browserControl', 'agent.browser.tabs.list'],
-  ['multiAgent', 'agent.agents.register', {}],
-  ['multiAgent', 'agent.agents.list'],
-  ['multiAgent', 'agent.agents.invoke', { agentId: 'x', task: 't' }],
-  ['multiAgent', 'agent.agents.orchestrate.pipeline', { steps: [] }],
   ['toolCalling', 'agent.run', { task: 'What time is it?' }],
 ];
 
@@ -146,8 +142,8 @@ describe('a disabled feature is refused at the receiver', () => {
   });
 
   it('names the setting as the sidebar does', async () => {
-    await setFlags({ multiAgent: false, toolCalling: false });
-    expect((await send('agent.agents.list')).error?.message).toBe('Multi-Agent is disabled');
+    await setFlags({ browserControl: false, toolCalling: false });
+    expect((await send('agent.browser.tabs.list')).error?.message).toBe('Browser Control is disabled');
     const run = await send('agent.run', { task: 'What time is it?' });
     expect(run.event?.error).toMatchObject({ code: 'ERR_FEATURE_DISABLED', message: 'Agentic Tool Use is disabled' });
   });

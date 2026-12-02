@@ -344,18 +344,15 @@ describe('Tier 8: per-origin grants', () => {
     expect(decision.source).toBe('originGrant');
   });
 
-  // Calling or messaging a local agent changes nothing by itself; whatever
-  // the other agent then does goes through its own checks. So a grant covers
-  // later calls instead of prompting on each one.
-  it.each(['agent.invoke', 'agent.message'] as const)(
-    'an allow grant covers every later %s call',
-    async (action) => {
-      setOriginGrantResolver(() => ({ effect: 'allow', persistence: 'always' }));
-      const decision = await evaluate({ origin: 'https://example.com', action });
-      expect(decision.effect).toBe('allow');
-      expect(decision.source).toBe('originGrant');
-    },
-  );
+  // Opening the chat UI changes nothing by itself; whatever the person then
+  // does with it goes through its own checks. So a grant covers later calls
+  // instead of prompting each time.
+  it('an allow grant covers every later chat.open call', async () => {
+    setOriginGrantResolver(() => ({ effect: 'allow', persistence: 'always' }));
+    const decision = await evaluate({ origin: 'https://example.com', action: 'chat.open' });
+    expect(decision.effect).toBe('allow');
+    expect(decision.source).toBe('originGrant');
+  });
 
   it('passes the calling tab to the grant resolver', async () => {
     const seen: Array<number | undefined> = [];
@@ -363,17 +360,14 @@ describe('Tier 8: per-origin grants', () => {
       seen.push(tabId);
       return null;
     });
-    await evaluate({ origin: 'https://example.com', action: 'agent.invoke', tabId: 9 });
+    await evaluate({ origin: 'https://example.com', action: 'chat.open', tabId: 9 });
     expect(seen).toEqual([9]);
   });
 
-  it.each(['agent.invoke', 'agent.message'] as const)(
-    'without a grant, %s still prompts (preview)',
-    async (action) => {
-      const decision = await evaluate({ origin: 'https://example.com', action });
-      expect(decision.effect).toBe('preview');
-    },
-  );
+  it('without a grant, chat.open still prompts (preview)', async () => {
+    const decision = await evaluate({ origin: 'https://example.com', action: 'chat.open' });
+    expect(decision.effect).toBe('preview');
+  });
 
   it.each([
     ['tool.call', { server: 'github', tool: 'create_pr' }],

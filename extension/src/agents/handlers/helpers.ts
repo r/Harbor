@@ -170,14 +170,6 @@ export async function checkAction(
     return denialFor(decision);
   }
 
-  // agents:crossOrigin is granted per target site, so the prompt names the
-  // site and a grant must cover it. With no target site there is nothing the
-  // person could allow.
-  const targetSite = scopeForPrompt === 'agents:crossOrigin' ? options.resource?.agentOrigin : undefined;
-  if (scopeForPrompt === 'agents:crossOrigin' && !targetSite) {
-    return denialFor(decision);
-  }
-
   // Harbor's description of the call. The decision's own reason is the
   // engine's trace ("matched rule r1"), not something to show a person.
   const promptReason = options.reason;
@@ -185,12 +177,9 @@ export async function checkAction(
   const promptTools = options.resource?.tool && options.resource.server
     ? [toolId(options.resource.server, options.resource.tool)]
     : undefined;
-  const promptResult = targetSite
-    ? await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools, undefined, [targetSite])
-    : await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools);
+  const promptResult = await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools);
 
-  const coversTarget = !targetSite || (promptResult.agentOrigins ?? []).includes(targetSite);
-  if (promptResult.granted && promptResult.grantType && coversTarget) {
+  if (promptResult.granted && promptResult.grantType) {
     await grantPermissions(
       ctx.origin,
       [scopeForPrompt],
@@ -201,9 +190,6 @@ export async function checkAction(
       // only; ignored for every other scope) — see
       // policy/permissions.ts's requestPermissions.
       promptResult.backendTag,
-      // Only the site this call asked about: a merged prompt may have shown
-      // other sites, which their own callers grant for their own tabs.
-      targetSite ? [targetSite] : promptResult.agentOrigins,
     );
     return proceed();
   }
@@ -301,18 +287,6 @@ function primaryLegacyScope(action: TypedAction): PermissionScope | null {
     case 'network.egress.cross_origin':
       return 'web:fetch';
 
-    case 'agent.register':
-      return 'agents:register';
-    case 'agent.discover':
-      return 'agents:discover';
-    case 'agent.invoke':
-      return 'agents:invoke';
-    case 'agent.message':
-      return 'agents:message';
-    case 'agent.delegate.crossOrigin':
-      return 'agents:crossOrigin';
-    case 'agent.delegate.remote':
-      return 'agents:remote';
     case 'agent.run':
       return 'model:tools';
 

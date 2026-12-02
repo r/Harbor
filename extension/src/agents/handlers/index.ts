@@ -21,30 +21,3 @@ export {
   handleMcpRegister,
   handleMcpUnregister,
 } from './mcp-website';
-
-// Multi-agent handlers
-export {
-  handleAgentsRegister,
-  handleAgentsUnregister,
-  handleAgentsGetInfo,
-  handleAgentsDiscover,
-  handleAgentsList,
-  handleAgentsInvoke,
-  handleAgentsSend,
-  handleAgentsSubscribe,
-  handleAgentsBroadcast,
-  handleAgentsUnsubscribe,
-  handleAgentsRegisterMessageHandler,
-  handleAgentsUnregisterMessageHandler,
-  handleAgentsRegisterInvocationHandler,
-  handleAgentsUnregisterInvocationHandler,
-  handleOrchestratePipeline,
-  handleOrchestrateParallel,
-  handleOrchestrateRoute,
-  handleOrchestrateSupervisor,
-  handleRemoteConnect,
-  handleRemoteDisconnect,
-  handleRemoteList,
-  handleRemotePing,
-  handleRemoteDiscover,
-} from './multi-agent';

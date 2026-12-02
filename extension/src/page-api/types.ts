@@ -21,12 +21,7 @@ export type PermissionScope =
   | 'browser:tabs.read'         // Read tab URLs/titles
   | 'browser:navigate'          // Navigate the active tab
   | 'web:fetch'                 // CORS-bypassing fetch via the extension
-  | 'chat:open'                 // Open the user's chat surface
-  | 'agents:register'           // Register this page as an agent
-  | 'agents:discover'           // Discover other agents
-  | 'agents:invoke'             // Invoke other agents
-  | 'agents:message'            // Send messages / broadcasts to other agents
-  | 'agents:crossOrigin';       // Reach agents on named other sites (agentOrigins)
+  | 'chat:open';                // Open the user's chat surface
 
 export type PermissionGrantType =
   | 'granted-once'     // Valid for 10 minutes, tab-scoped
@@ -50,7 +45,6 @@ export interface RequestPermissionsOptions {
   scopes: PermissionScope[];
   reason?: string;
   toolAllowlist?: string[];  // For mcp:tools.call
-  agentOrigins?: string[];   // For agents:crossOrigin: the sites, e.g. "https://example.com"
 }
 
 export interface PermissionResult {
@@ -331,10 +325,7 @@ export const ErrorCodes = {
   ELEMENT_NOT_FOUND: 'ERR_ELEMENT_NOT_FOUND',
   AGENT_FAILED: 'ERR_AGENT_FAILED',
   ABORTED: 'ERR_ABORTED',
-  HANDLER_FAILED: 'ERR_HANDLER_FAILED',
   INTERNAL: 'ERR_INTERNAL',
-  AGENT_NOT_FOUND: 'ERR_AGENT_NOT_FOUND',
-  AGENT_NOT_ACCEPTING: 'ERR_AGENT_NOT_ACCEPTING',
   AGENT_REFUSED: 'ERR_AGENT_REFUSED',
   AGENT_LIMIT: 'ERR_AGENT_LIMIT',
   /**
@@ -355,10 +346,6 @@ export const ErrorCodes = {
   LABEL_FLOW_BLOCKED: 'ERR_LABEL_FLOW_BLOCKED',
   UNKNOWN_ACTION: 'ERR_UNKNOWN_ACTION',
 
-  // Multi-agent registration and orchestration.
-  NOT_REGISTERED: 'ERR_NOT_REGISTERED',
-  NO_ROUTE: 'ERR_NO_ROUTE',
-
   // agent.chat and agent.mcp calls that failed for a reason other than policy.
   CHAT: 'ERR_CHAT',
   CHAT_OPEN: 'ERR_CHAT_OPEN',
@@ -370,213 +357,3 @@ export const ErrorCodes = {
 
 /** One of Harbor's error codes. */
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
-
-// =============================================================================
-// Multi-Agent Types
-// =============================================================================
-
-/**
- * Unique identifier for an agent.
- */
-export type AgentId = string;
-
-/**
- * Agent status.
- */
-export type AgentStatus = 'active' | 'suspended' | 'terminated';
-
-/**
- * Agent type - where the agent runs.
- */
-export type AgentType = 'page' | 'worker' | 'remote';
-
-/**
- * Options for registering an agent.
- */
-export interface AgentRegisterOptions {
-  /** Human-readable name for the agent */
-  name: string;
-  /** Description of what the agent does */
-  description?: string;
-  /** List of capabilities the agent provides */
-  capabilities?: string[];
-  /** Tags for discovery */
-  tags?: string[];
-  /** Whether the agent accepts invocations */
-  acceptsInvocations?: boolean;
-  /** Whether the agent accepts direct messages */
-  acceptsMessages?: boolean;
-}
-
-/**
- * Registered agent information.
- */
-export interface RegisteredAgent {
-  id: AgentId;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: AgentStatus;
-  type: AgentType;
-  origin: string;
-  tabId?: number;
-  acceptsInvocations: boolean;
-  acceptsMessages: boolean;
-  registeredAt: number;
-  lastActiveAt: number;
-}
-
-/**
- * Summary of an agent for discovery (less detailed).
- */
-export interface AgentSummary {
-  id: AgentId;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: AgentStatus;
-  sameOrigin: boolean;
-  isRemote: boolean;
-}
-
-/** Basic identity and lifecycle state of an agent on the calling origin. */
-export type AgentListEntry = Pick<AgentSummary, 'id' | 'name' | 'status'>;
-
-/**
- * Query options for discovering agents.
- */
-export interface AgentDiscoveryQuery {
-  /** Filter by name (substring match) */
-  name?: string;
-  /** Filter by capabilities (must have all) */
-  capabilities?: string[];
-  /** Filter by tags (must have any) */
-  tags?: string[];
-  /** Include same-origin agents (default: true) */
-  includeSameOrigin?: boolean;
-  /** Include cross-origin agents (default: false, requires permission) */
-  includeCrossOrigin?: boolean;
-}
-
-/**
- * Result of agent discovery.
- */
-export interface AgentDiscoveryResult {
-  agents: AgentSummary[];
-  total: number;
-}
-
-/**
- * Request to invoke an agent.
- */
-export interface AgentInvocationRequest {
-  /** The task or action to perform */
-  task: string;
-  /** Input data for the task */
-  input?: unknown;
-  /** Timeout in milliseconds (default: 30000, capped at 300000) */
-  timeout?: number;
-}
-
-/**
- * Which site's agent produced an answer. Harbor sets it from its own
- * registry, never from the agent, so the receiver can judge how sensitive
- * the answer is.
- */
-export interface AgentProvenance {
-  source: 'agent';
-  origin: string;
-  agentId: AgentId;
-}
-
-/**
- * Response from invoking an agent.
- */
-export interface AgentInvocationResponse {
-  success: boolean;
-  result?: unknown;
-  error?: {
-    code: string;
-    message: string;
-  };
-  executionTime?: number;
-  /** Absent when Harbor answered instead of the agent (not found, refused, timed out). */
-  provenance?: AgentProvenance;
-}
-
-/**
- * Message sent between agents.
- */
-export interface AgentMessage {
-  id: string;
-  from: AgentId;
-  to: AgentId;
-  type: 'request' | 'response' | 'event' | 'error';
-  payload: unknown;
-  correlationId?: string;
-  timestamp: number;
-  provenance?: AgentProvenance;
-}
-
-/**
- * Event broadcast by an agent.
- */
-export interface AgentEvent {
-  type: string;
-  data: unknown;
-  source: AgentId;
-  timestamp: number;
-  provenance?: AgentProvenance;
-}
-
-/**
- * Pipeline step configuration.
- */
-export interface PipelineStep {
-  agentId: AgentId;
-  task: string;
-  inputTransform?: string;
-  outputTransform?: string;
-}
-
-/**
- * Pipeline configuration.
- */
-export interface PipelineConfig {
-  steps: PipelineStep[];
-}
-
-/**
- * Parallel task configuration.
- */
-export interface ParallelTask {
-  agentId: AgentId;
-  task: string;
-  input?: unknown;
-}
-
-/**
- * Parallel execution configuration.
- */
-export interface ParallelConfig {
-  tasks: ParallelTask[];
-  combineStrategy?: 'array' | 'merge' | 'first';
-}
-
-/**
- * Route configuration for routing.
- */
-export interface RouteConfig {
-  condition: string;
-  agentId: AgentId;
-}
-
-/**
- * Router configuration.
- */
-export interface RouterConfig {
-  routes: RouteConfig[];
-  defaultAgentId?: AgentId;
-}

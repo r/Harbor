@@ -6,7 +6,7 @@
 
 ---
 
-This document is the design conversation about what gets built **on top of** the Web Agent API: full browser agency, multi-agent systems, always-on background agents (Hermes-style), and agentic browsers. It's a roadmap, not a spec. The spec lives in [`spec/explainer.md`](../spec/explainer.md); the implementation reference is [`docs/WEB_AGENTS_API.md`](./WEB_AGENTS_API.md).
+This document is the design conversation about what gets built **on top of** the Web Agent API: full browser agency, always-on background agents (Hermes-style), and agentic browsers. It's a roadmap, not a spec. The spec lives in [`spec/explainer.md`](../spec/explainer.md); the implementation reference is [`docs/WEB_AGENTS_API.md`](./WEB_AGENTS_API.md).
 
 If you're trying to build something on top of Harbor today, start with [`BUILDING_ON_HARBOR.md`](./BUILDING_ON_HARBOR.md).
 
@@ -33,10 +33,6 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 | Capability-bounded sessions | `agent.sessions.create({capabilities, limits})` | (per declared capabilities) | — | ✅ |
 | Site-provided MCP servers (BYOC) | `agent.mcp.{discover, register, unregister}` | `mcp:servers.register` | — | ✅ Connected for the page's lifetime; tools offered to that page's `agent.run` (Harbor's agent or the person's ACP agent) |
 | Open user's chat with config (BYOC) | `agent.chat.{canOpen, open, close}` | `chat:open`, and `model:prompt` for each message | — | ✅ |
-| Multi-agent registration | `agent.agents.{register, discover, list, getInfo, unregister}` | `agents:register` / `agents:discover` | `multiAgent` (OFF) | ✅ |
-| Multi-agent invocation + messaging | `agent.agents.{invoke, send, onMessage, onInvoke}` | `agents:invoke` / `agents:message` | `multiAgent` (OFF) | ✅ |
-| Multi-agent events | `agent.agents.{subscribe, unsubscribe, broadcast}` | `agents:message` | `multiAgent` (OFF) | ✅ |
-| Multi-agent orchestration | `agent.agents.orchestrate.{pipeline, parallel, route}` | `agents:invoke`, plus an `agents:crossOrigin` grant for each other site a step reaches | `multiAgent` (OFF) | ✅ |
 
 ### Architecture
 
@@ -52,7 +48,6 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 │  • Implements the page-facing API (extension/src/page-api/)    │
 │  • Permission prompts, scope storage                           │
 │  • Same-tab + spawned-tab automation                           │
-│  • Multi-agent registry (page-bound agents)                    │
 │  • LLM provider selection (Ollama, OpenAI, Anthropic, native)  │
 │  • MCP server hosting (WASM/JS in-browser, native via bridge)  │
 │  • Chat sidebar UI                                             │
@@ -71,7 +66,7 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 
 The four gaps that *actually* block the next class of products:
 
-1. **Persistent (always-on) agent runtime.** Today every `agent.agents` instance is bound to an open page. Close the tab, the agent dies. A "Hermes-style" assistant — one that watches your browsing, runs on a schedule, or reacts to system events — needs an agent host that lives in the Harbor extension's service worker, owns its own LLM session and memory, and exposes a UI surface that isn't a page.
+1. **Persistent (always-on) agent runtime.** Today an `agent.run()` loop or `agent.sessions` session is bound to an open page. Close the tab, the agent dies. A "Hermes-style" assistant — one that watches your browsing, runs on a schedule, or reacts to system events — needs an agent host that lives in the Harbor extension's service worker, owns its own LLM session and memory, and exposes a UI surface that isn't a page.
 2. **Visual context.** Computer-use models depend on screenshots paired with element bounding boxes / accessibility trees. We have `screenshot()` and `getElements()`; we don't have a unified `captureForVision()` that fuses them.
 3. **A non-page consumer surface.** `bridge-rs` is a clean local broker for LLMs and MCP, but there's no public local-socket / WebSocket / HTTP surface that lets a Node program, a CLI, or another extension talk to Harbor without going through a page. `bridge-ts` is the right place; finish it.
 4. **Cross-tab privileged automation.** The same-tab and spawned-tab models are correct for untrusted pages. They are wrong for an agent the user has explicitly designated as their *driver*. We need a third trust tier (extension-side automation) so an agentic browser product can drive any tab the user is watching, with the user watching, without forking Harbor.
@@ -91,7 +86,6 @@ Use these as concrete design forcing functions. Each one stresses a different pa
 **What today's surface gives you.**
 - The Harbor extension already has long-lived LLM connections via `bridge-rs`.
 - `agent.sessions.create({capabilities, limits})` is the right *shape* for an agent's permissioned session.
-- The `multi-agent/` directory inside the Harbor extension already has registry primitives.
 - `agent.chat.open()` lets an agent surface a chat UI back to the user.
 
 **What's missing.**
@@ -124,16 +118,15 @@ Use these as concrete design forcing functions. Each one stresses a different pa
 
 **What today's surface gives you.** `agent.mcp.register({url, name, tools})` and `agent.chat.open({systemPrompt, tools, style})` ship today. See `demo/web-agents/bring-your-chatbot/` for a working example. Messages sent from the chat are the page's prompts, so they need `model:prompt` and are checked and audited under the page's origin. Remaining work: Harbor's chat doesn't call the site's `tools` yet, sends each message without the earlier ones, and runs on the bridge's default model rather than the person's own agent. Discovery also needs work (the `<link rel="mcp-server">` declarative pattern is plumbed but not widely used).
 
-### 4. A multi-agent research workflow
+### 4. A research workflow that spans sites
 
-**Shape.** A research orchestrator page registers as one agent, finds a writer agent on a different origin via `agent.agents.discover`, pipes them together. Each agent has its own LLM, its own tools, its own permissions.
+**Shape.** A site that needs research done across several other sites doesn't orchestrate them itself. It hands the task to the person's own agent, which already has the person's authority and context, with `agent.run()`. The agent decides how to reach the other sites and which of its own tools to use.
 
 **What today's surface gives you.**
-- `agent.agents.{register, discover, list, invoke}` and `agent.agents.orchestrate.{pipeline, parallel, route}`. Behind the `multiAgent` flag.
+- `agent.run({ task })`, with the person's installed tools gated by `model:tools`, `mcp:tools.list` and `mcp:tools.call`.
 
 **What's missing.**
-- Agents are page-bound (see Hermes section). To run a real workflow, both pages have to stay open the whole time. Lifting at least the long-running orchestrator side into the extension would solve this.
-- Permission inheritance is unspecified: when agent A invokes agent B, whose permissions apply? Today: each agent uses its own origin's grants. Document this; consider a request-time intersection model.
+- Visibility into what a long `agent.run()` task did across sites, surfaced back to the page that started it and to the person in the sidebar.
 
 ### 5. A local AI broker for non-browser apps
 
@@ -214,10 +207,9 @@ The page-facing security model **does not change** when we add Phases B/C/E. Pha
 
 ## Open questions
 
-1. **Permission inheritance across agents.** When agent A on origin X invokes agent B on origin Y: whose permissions apply? Today each origin's grants apply independently. A more conservative model would be the intersection.
-2. **Agent costs.** Different agents may use different (paid) providers. Background agents make this material. Surface usage in the sidebar; consider per-agent quotas.
-3. **Data retention for background agents.** What does Harbor remember on the user's behalf? With what retention? With what ACL toward other agents?
-4. **Where does Hermes live?** Inside Harbor (`extension/src/agents/`) or as a separate extension that depends on Harbor's APIs? Building it as a separate extension is the cleaner path — it forces us to publish a stable extension-to-extension contract, which is how the agentic-browser tier will work too.
+1. **Agent costs.** Different agents may use different (paid) providers. Background agents make this material. Surface usage in the sidebar; consider per-agent quotas.
+2. **Data retention for background agents.** What does Harbor remember on the user's behalf? With what retention? With what ACL toward other agents?
+3. **Where does Hermes live?** Inside Harbor (`extension/src/agents/`) or as a separate extension that depends on Harbor's APIs? Building it as a separate extension is the cleaner path — it forces us to publish a stable extension-to-extension contract, which is how the agentic-browser tier will work too.
 
 ---
 

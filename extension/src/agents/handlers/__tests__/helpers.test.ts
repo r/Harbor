@@ -73,7 +73,7 @@ describe('requireAction', () => {
       return { effect: 'allow', persistence: 'once' };
     });
     const { sender: s } = sender();
-    const result = await requireAction(ctx({ tabId: 9 }), s, 'agent.invoke', { promptAsScope: 'agents:invoke' });
+    const result = await requireAction(ctx({ tabId: 9 }), s, 'agent.run', { promptAsScope: 'model:tools' });
     expect(result).toBe(true);
     expect(seen).toEqual([9]);
   });
