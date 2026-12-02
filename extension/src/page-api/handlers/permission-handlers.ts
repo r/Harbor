@@ -21,11 +21,9 @@ export interface OriginPermissions {
   scopes: Partial<Record<PermissionScope, PermissionGrantType>>;
   /** Tools the origin may call. Empty means none: there is no "all tools" default. */
   allowedTools: string[];
-  /** Sites whose agents the origin may reach. Empty means none. */
-  agentOrigins: string[];
 }
 
-const NOTHING_GRANTED: OriginPermissions = { scopes: {}, allowedTools: [], agentOrigins: [] };
+const NOTHING_GRANTED: OriginPermissions = { scopes: {}, allowedTools: [] };
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
@@ -38,12 +36,11 @@ function isGranted(grant: PermissionGrantType | undefined): boolean {
 /** Accept Harbor's answer only if it has the expected shape. */
 function readPermissions(raw: unknown): OriginPermissions | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { scopes, allowedTools, agentOrigins } = raw as { scopes?: unknown; allowedTools?: unknown; agentOrigins?: unknown };
+  const { scopes, allowedTools } = raw as { scopes?: unknown; allowedTools?: unknown };
   if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) return null;
   return {
     scopes: scopes as OriginPermissions['scopes'],
     allowedTools: stringList(allowedTools),
-    agentOrigins: stringList(agentOrigins),
   };
 }
 
@@ -72,23 +69,14 @@ export async function hasPermission(origin: string, scope: PermissionScope, tabI
 // =============================================================================
 
 export async function handleRequestPermissions(ctx: RequestContext): HandlerResponse {
-  const { scopes, reason, tools, agentOrigins } = (ctx.payload || {}) as {
+  const { scopes, reason, tools } = (ctx.payload || {}) as {
     scopes?: PermissionScope[];
     reason?: string;
     tools?: string[];
-    /** The sites an agents:crossOrigin request is for. */
-    agentOrigins?: string[];
   };
 
   if (!Array.isArray(scopes) || scopes.length === 0) {
     return errorResponse(ctx.id, 'ERR_INVALID_REQUEST', 'requestPermissions needs at least one scope');
-  }
-  if (scopes.includes('agents:crossOrigin') && (!Array.isArray(agentOrigins) || agentOrigins.length === 0)) {
-    return errorResponse(
-      ctx.id,
-      'ERR_INVALID_REQUEST',
-      'agents:crossOrigin is granted per site: name the sites in agentOrigins, such as ["https://example.com"]',
-    );
   }
 
   try {
@@ -96,11 +84,10 @@ export async function handleRequestPermissions(ctx: RequestContext): HandlerResp
       granted?: unknown;
       scopes?: Record<string, PermissionGrantType>;
       allowedTools?: string[];
-      agentOrigins?: string[];
     }>(
       'permissions.request',
       // Ask for exactly the scopes the page named, each once.
-      { origin: ctx.origin, tabId: ctx.tabId, scopes: [...new Set(scopes)], reason, tools, agentOrigins },
+      { origin: ctx.origin, tabId: ctx.tabId, scopes: [...new Set(scopes)], reason, tools },
       // `ctx.signal` aborts when the page's own (5-minute) client-side
       // timeout for this request fires, or its tab/port goes away first —
       // forwarded all the way to the open consent prompt
@@ -117,7 +104,6 @@ export async function handleRequestPermissions(ctx: RequestContext): HandlerResp
       granted: result.granted,
       scopes: result.scopes,
       allowedTools: Array.isArray(result.allowedTools) ? result.allowedTools : [],
-      agentOrigins: stringList(result.agentOrigins),
     });
   } catch (e) {
     return errorResponse(
@@ -169,7 +155,6 @@ export async function handlePermissionsList(ctx: RequestContext): HandlerRespons
     origin: ctx.origin,
     scopes: permissions.scopes,
     allowedTools: permissions.allowedTools,
-    agentOrigins: permissions.agentOrigins,
   });
 }
 

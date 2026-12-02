@@ -42,14 +42,7 @@ export type PermissionScope =
   // Extension 2: Web Fetch
   | 'web:fetch'                    // proxy HTTP requests (with allowlist)
   // Other
-  | 'chat:open'
-  // Extension 3: Multi-Agent (reserved)
-  | 'agents:register'              // register as an agent
-  | 'agents:discover'              // discover other agents
-  | 'agents:invoke'                // invoke other agents
-  | 'agents:message'               // send/receive messages
-  | 'agents:crossOrigin'           // cross-origin agent communication
-  | 'agents:remote';               // connect to remote A2A agents
+  | 'chat:open';
 
 export type PermissionGrant =
   | 'granted-once'
@@ -61,8 +54,6 @@ export interface PermissionGrantResult {
   granted: boolean;
   scopes: Record<PermissionScope, PermissionGrant>;
   allowedTools?: string[];
-  /** Sites whose agents the origin may currently reach (`agents:crossOrigin`). */
-  agentOrigins?: string[];
 }
 
 export interface PermissionStatus {
@@ -82,18 +73,12 @@ export interface PermissionStatus {
    */
   backendAllows?: Partial<Record<PermissionScope, Record<string, PermissionGrant>>>;
   allowedTools?: string[];
-  /** Sites whose agents the origin may currently reach (`agents:crossOrigin`). */
-  agentOrigins?: string[];
-  /** Sites the person refused agents:crossOrigin for (sidebar display). */
-  deniedAgentOrigins?: string[];
 }
 
 export interface RequestPermissionsOptions {
   scopes: PermissionScope[];
   reason?: string;
   tools?: string[];
-  /** The sites `agents:crossOrigin` is asked for. Required with that scope. */
-  agentOrigins?: string[];
 }
 
 export interface StoredPermission {
@@ -124,12 +109,6 @@ export interface StoredOriginPermissions {
   origin: string;
   scopes: Record<PermissionScope, StoredPermission>;
   allowedTools: string[];
-  /**
-   * `agents:crossOrigin` grants, one per target site, each with its own
-   * duration and tab. The scope has no site-wide entry: an old one in
-   * `scopes` is ignored.
-   */
-  agentOrigins?: Record<string, StoredPermission>;
 }
 
 // =============================================================================
@@ -324,142 +303,6 @@ export interface ActiveTabReadability {
 }
 
 // =============================================================================
-// Capabilities API Types (agent.capabilities())
-// =============================================================================
-
-/**
- * LLM capabilities available to the agent
- */
-export interface LLMCapabilities {
-  /** Whether LLM access is available */
-  available: boolean;
-  /** Whether streaming responses are supported */
-  streaming: boolean;
-  /** Whether tool calling is supported */
-  toolCalling: boolean;
-  /** Available provider types */
-  providers: string[];
-  /** Best runtime to use */
-  bestRuntime: 'firefox' | 'chrome' | 'harbor' | null;
-}
-
-/**
- * Tool/MCP capabilities available to the agent
- */
-export interface ToolCapabilities {
-  /** Whether MCP tool access is available */
-  available: boolean;
-  /** Number of tools available */
-  count: number;
-  /** List of connected MCP server IDs */
-  servers: string[];
-}
-
-/**
- * Browser interaction capabilities
- */
-export interface BrowserCapabilities {
-  /** Can read content from current tab */
-  readActiveTab: boolean;
-  /** Can interact with current tab (click, fill, scroll) */
-  interact: boolean;
-  /** Can take screenshots */
-  screenshot: boolean;
-  /** Can navigate current tab (Extension 2) */
-  navigate: boolean;
-  /** Can read other tabs metadata (Extension 2) */
-  readTabs: boolean;
-  /** Can create new tabs (Extension 2) */
-  createTabs: boolean;
-}
-
-/**
- * Multi-agent capabilities (Extension 3)
- */
-export interface AgentCapabilities {
-  /** Can register as an agent */
-  register: boolean;
-  /** Can discover other agents */
-  discover: boolean;
-  /** Can invoke other agents */
-  invoke: boolean;
-  /** Can send/receive messages */
-  message: boolean;
-  /** Can communicate cross-origin */
-  crossOrigin: boolean;
-  /** Can connect to remote agents */
-  remote: boolean;
-}
-
-/**
- * Permission status for each capability area
- */
-export interface CapabilityPermissions {
-  /** Permissions for LLM access */
-  llm: {
-    prompt: PermissionGrant;
-    tools: PermissionGrant;
-    list: PermissionGrant;
-  };
-  /** Permissions for MCP tools */
-  mcp: {
-    list: PermissionGrant;
-    call: PermissionGrant;
-    register: PermissionGrant;
-  };
-  /** Permissions for browser access */
-  browser: {
-    read: PermissionGrant;
-    interact: PermissionGrant;
-    screenshot: PermissionGrant;
-    navigate: PermissionGrant;
-    tabsRead: PermissionGrant;
-    tabsCreate: PermissionGrant;
-  };
-  /** Permissions for multi-agent features */
-  agents: {
-    register: PermissionGrant;
-    discover: PermissionGrant;
-    invoke: PermissionGrant;
-    message: PermissionGrant;
-    crossOrigin: PermissionGrant;
-    remote: PermissionGrant;
-  };
-  /** Permissions for web fetch */
-  web: {
-    fetch: PermissionGrant;
-  };
-}
-
-/**
- * Complete capabilities report from agent.capabilities()
- */
-export interface AgentCapabilitiesReport {
-  /** API version */
-  version: string;
-  /** LLM capabilities */
-  llm: LLMCapabilities;
-  /** MCP/tool capabilities */
-  tools: ToolCapabilities;
-  /** Browser interaction capabilities */
-  browser: BrowserCapabilities;
-  /** Multi-agent capabilities (Extension 3) */
-  agents: AgentCapabilities;
-  /** Current permission status for all scopes */
-  permissions: CapabilityPermissions;
-  /** List of allowed tool names (if mcp:tools.call is granted) */
-  allowedTools: string[];
-  /** Feature flags that are enabled */
-  features: {
-    browserInteraction: boolean;
-    screenshots: boolean;
-    multiAgent: boolean;
-    remoteTabs: boolean;
-    webFetch: boolean;
-  };
-}
-
-// =============================================================================
 // Message Protocol Types (for transport layer)
 // =============================================================================
 
@@ -496,31 +339,6 @@ export type MessageType =
   | 'agent.browser.tab.navigate'
   // Extension 2: Web Fetch
   | 'agent.fetch'
-  // Extension 3: Multi-Agent
-  | 'agents.register'
-  | 'agents.unregister'
-  | 'agents.getInfo'
-  | 'agents.discover'
-  | 'agents.list'
-  | 'agents.invoke'
-  | 'agents.send'
-  | 'agents.subscribe'
-  | 'agents.broadcast'
-  | 'agents.unsubscribe'
-  | 'agents.registerMessageHandler'
-  | 'agents.unregisterMessageHandler'
-  | 'agents.registerInvocationHandler'
-  | 'agents.unregisterInvocationHandler'
-  | 'agents.orchestrate.pipeline'
-  | 'agents.orchestrate.parallel'
-  | 'agents.orchestrate.route'
-  | 'agents.orchestrate.supervisor'
-  // Extension 3: Remote A2A
-  | 'agents.remote.connect'
-  | 'agents.remote.disconnect'
-  | 'agents.remote.list'
-  | 'agents.remote.ping'
-  | 'agents.remote.discover'
   // BYOC methods
   | 'agent.mcp.discover'
   | 'agent.mcp.register'

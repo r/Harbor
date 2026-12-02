@@ -301,72 +301,8 @@ export const TYPED_ACTIONS = {
   },
 
   // ---------------------------------------------------------------------------
-  // agent.* — multi-agent surface
+  // agent.* — the built-in agent run
   // ---------------------------------------------------------------------------
-  'agent.register': {
-    title: 'Register as an agent',
-    description: 'Make this page discoverable as an agent that other agents can call.',
-    effect: 'write',
-    locality: 'local',
-    reversible: true,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'until_origin_unloads',
-  },
-  'agent.discover': {
-    title: 'Discover other agents',
-    description: 'List registered agents.',
-    effect: 'metadata',
-    locality: 'local',
-    reversible: null,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'session',
-  },
-  'agent.invoke': {
-    title: 'Invoke another agent',
-    description: 'Call another registered agent on this device.',
-    effect: 'write',
-    locality: 'local',
-    // The call itself changes nothing; the other agent's own actions are
-    // checked separately. So a grant covers later calls (no forced preview).
-    reversible: true,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'session',
-  },
-  'agent.message': {
-    title: 'Message another agent',
-    description: 'Send and receive messages with another agent.',
-    effect: 'write',
-    locality: 'local',
-    // The call itself changes nothing; the other agent's own actions are
-    // checked separately. So a grant covers later calls (no forced preview).
-    reversible: true,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'session',
-  },
-  'agent.delegate.crossOrigin': {
-    title: 'Delegate to a cross-origin agent',
-    description: 'Hand work to an agent registered by a different site.',
-    effect: 'egress',
-    locality: 'cross_origin',
-    reversible: false,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'one_call',
-  },
-  'agent.delegate.remote': {
-    title: 'Delegate to a remote agent',
-    description: 'Hand work to an A2A agent running on a remote server.',
-    effect: 'egress',
-    locality: 'network_third_party',
-    reversible: false,
-    defaultDataLabels: [],
-    acceptsLabels: [],
-    defaultTTL: 'one_call',
-  },
   'agent.run': {
     title: 'Run an autonomous agent loop',
     description: 'Let the model decide which tools to call to accomplish a task.',

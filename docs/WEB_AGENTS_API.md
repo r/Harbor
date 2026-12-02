@@ -1084,19 +1084,14 @@ try {
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed |
 | `ERR_NOT_SUPPORTED` | `LanguageModel.create()`: neither Harbor's built-in model nor an agent can answer (`LanguageModel.availability()` would report `"unavailable"`) |
 
-**Agents and multi-agent**
+**Agents**
 
 | Code | Description |
 |------|-------------|
-| `ERR_AGENT_NOT_FOUND` | Agent not registered (or another site's, for `unregister`), or its page went away before answering |
-| `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting invocations |
 | `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `LanguageModel` session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
 | `ERR_AGENT_REFUSED` | An ACP agent's turn ended with `stopReason: "refusal"` |
 | `ERR_AGENT_LIMIT` | An ACP agent's turn ended with `stopReason: "max_tokens"` or `"max_turn_requests"` |
 | `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run` and `LanguageModel` sessions together), or the person's bridge-wide limit |
-| `ERR_HANDLER_FAILED` | The page's own invocation handler threw while answering an incoming call |
-| `ERR_NOT_REGISTERED` | The caller must register as an agent before sending, broadcasting or orchestrating |
-| `ERR_NO_ROUTE` | `orchestrate.route()` matched no route and no default agent |
 
 **Chat and MCP**
 
