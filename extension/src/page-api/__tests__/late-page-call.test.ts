@@ -196,6 +196,10 @@ describe('a streaming prompt the page cancelled while Harbor asked', () => {
 describe('creating a session the page gave up on', () => {
   it('creates no session after a late Allow', async () => {
     await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'browser.read.activeTab' }]);
+    // The page API refuses a browser session without its grant before
+    // Harbor's policy check (and its prompt) ever runs.
+    const { grantPermissions } = await import('../../policy/permissions');
+    await grantPermissions(ORIGIN, ['browser:activeTab.read'], 'granted-always');
     const page = connectPort(`${ORIGIN}/page`);
     let id = '';
     allowAfter(() => page.abort(id));

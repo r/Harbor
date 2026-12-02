@@ -1511,7 +1511,9 @@ interface AgentSession {
  */
 function scopesForTypedAction(action: string): string[] {
   if (action.startsWith('model.prompt')) return ['model:prompt'];
-  if (action === 'browser.read.screenshot') return ['browser:activeTab.read', 'browser:activeTab.screenshot'];
+  // A screenshot needs only its own grant (browser-handlers.ts checks
+  // browser:activeTab.screenshot alone), so it doesn't also ask for read.
+  if (action === 'browser.read.screenshot') return ['browser:activeTab.screenshot'];
   if (action.startsWith('browser.read.')) return ['browser:activeTab.read'];
   if (action.startsWith('browser.write.')) return ['browser:activeTab.interact'];
   return [];
@@ -2681,9 +2683,9 @@ const agentApi = Object.freeze({
   }): Promise<AgentSession> {
     // An optional capability the site hasn't been granted is left out
     // quietly (no prompt); what's required is always sent. This only
-    // decides what the site asks for: session.create refuses model access
-    // without its grant, and each browser call checks its own grant when
-    // it's made. A session has no tool-call capability of its own
+    // decides what the site asks for: session.create refuses model or
+    // browser access without its grant, and each browser call checks its
+    // own grant again when it's made. A session has no tool-call capability of its own
     // (maintainer decision, 2026-12-01), so a `tool.call` action here is
     // accepted but grants nothing — see `scopesForTypedAction`.
     let optional = opts.optional ?? [];
@@ -2699,7 +2701,7 @@ const agentApi = Object.freeze({
 
     const wantsLLM = all.some((r) => r.action.startsWith('model.prompt'));
     const browser: ('read' | 'interact' | 'screenshot')[] = [];
-    if (all.some((r) => r.action.startsWith('browser.read.'))) browser.push('read');
+    if (all.some((r) => r.action.startsWith('browser.read.') && r.action !== 'browser.read.screenshot')) browser.push('read');
     if (all.some((r) => r.action.startsWith('browser.write.'))) browser.push('interact');
     if (all.some((r) => r.action === 'browser.read.screenshot')) browser.push('screenshot');
 
