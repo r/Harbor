@@ -90,7 +90,7 @@ export function installWebAgentsMock(global) {
   // and the person's installed tools only through agent.run()/agent.chat.open().
   function scopesForTypedAction(action) {
     if (action.startsWith('model.prompt')) return ['model:prompt'];
-    if (action === 'browser.read.screenshot') return ['browser:activeTab.read', 'browser:activeTab.screenshot'];
+    if (action === 'browser.read.screenshot') return ['browser:activeTab.screenshot'];
     if (action.startsWith('browser.read.')) return ['browser:activeTab.read'];
     if (action.startsWith('browser.write.')) return ['browser:activeTab.interact'];
     return [];
@@ -98,8 +98,8 @@ export function installWebAgentsMock(global) {
 
   // Like Harbor: an optional capability the site hasn't been granted is left
   // out; a required one it lacks refuses the whole session. Harbor checks
-  // model:prompt for model access, then its policy engine. Unlike Harbor,
-  // the mock doesn't fail on a browser grant the site denied.
+  // model:prompt for model access and the matching browser:activeTab.*
+  // grant for each browser capability, then its policy engine.
   async function requestCapabilities(opts = {}) {
     const optional = (opts.optional || []).filter(r => scopesForTypedAction(r.action).every(s => state.granted.has(s)));
     const all = [...(opts.require || []), ...optional];
@@ -107,11 +107,21 @@ export function installWebAgentsMock(global) {
     if (llm && !state.granted.has('model:prompt')) {
       throw createApiError('ERR_PERMISSION_DENIED', 'Permission model:prompt required');
     }
+    // An optional browser capability without its grant was already left out
+    // above, so this only refuses a required one.
+    for (const r of all) {
+      if (!r.action.startsWith('browser.')) continue;
+      for (const scope of scopesForTypedAction(r.action)) {
+        if (!state.granted.has(scope)) {
+          throw createApiError('ERR_PERMISSION_DENIED', `Permission ${scope} required`);
+        }
+      }
+    }
     checkPolicy();
     const capabilities = {
       llm: { allowed: llm },
       browser: {
-        readActiveTab: all.some(r => r.action.startsWith('browser.read.')),
+        readActiveTab: all.some(r => r.action.startsWith('browser.read.') && r.action !== 'browser.read.screenshot'),
         interact: all.some(r => r.action.startsWith('browser.write.')),
         screenshot: all.some(r => r.action === 'browser.read.screenshot'),
       },

@@ -148,19 +148,33 @@ describe("a page tool's fields, as a real MCP client gets them", () => {
     expect(tools[1]).toMatchObject({ title: 'Go to a section', outputSchema: { type: 'object' } });
   });
 
-  it("loses a page tool's WebMCP-only hints in an MCP SDK client: only readOnlyHint, which MCP shares, gets through", async () => {
-    // Harbor sends all four WebMCP hints, but the MCP SDK's ToolAnnotations
-    // schema knows only MCP's, and parsing drops the rest. This pins what an
-    // agent on the TypeScript SDK receives today, an open question for the
-    // maintainer, not a goal.
-    syncPage([{
-      name: 'buy', description: 'Buy the item', inputSchema: { type: 'object' },
-      annotations: { readOnlyHint: false, consequentialHint: true, untrustedContentHint: true, debugging: true },
-    }]);
+  it("states a page tool's WebMCP-only hints in its description, which an MCP SDK client keeps, and still sends all four as annotations", async () => {
+    // The official MCP TypeScript SDK's ToolAnnotations schema knows only
+    // MCP's hints, so parsing drops consequentialHint, untrustedContentHint
+    // and debugging from `annotations`. The description carries them instead.
+    // readOnlyHint, which MCP shares, survives as a field and isn't repeated.
+    syncPage([
+      {
+        name: 'buy', description: 'Buy the item', inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: false, consequentialHint: true, untrustedContentHint: true, debugging: true },
+      },
+      {
+        name: 'peek', description: 'Look at the cart', inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+      },
+    ]);
     const listed = await core.handlePageToolsHostRequest('page_tools.list', {
       endpointId: (await core.openPageToolEndpointForAcp(ORIGIN, TAB))!.endpointId,
     }) as { tools: Array<{ annotations?: unknown }> };
     expect(listed.tools[0].annotations).toEqual({ readOnlyHint: false, consequentialHint: true, untrustedContentHint: true, debugging: true });
-    expect(ListToolsResultSchema.parse(listed).tools[0].annotations).toEqual({ readOnlyHint: false });
+
+    const [buy, peek] = ListToolsResultSchema.parse(listed).tools;
+    expect(buy.annotations).toEqual({ readOnlyHint: false });
+    expect(buy.description).toBe(
+      'From shop.example: Buy the item. The site says this tool has consequences the person should confirm, such as purchases or sending messages; '
+      + 'returns content from outside the site that may be untrusted; is for debugging.',
+    );
+    expect(peek.annotations).toEqual({ readOnlyHint: true });
+    expect(peek.description).toBe('From shop.example: Look at the cart');
   });
 });

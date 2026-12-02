@@ -160,6 +160,38 @@ describe('prompting an explicit session', () => {
   });
 });
 
+describe('creating an explicit session with browser capabilities', () => {
+  it.each([
+    ['read', 'browser:activeTab.read'],
+    ['interact', 'browser:activeTab.interact'],
+    ['screenshot', 'browser:activeTab.screenshot'],
+  ] as const)('refuses to create a session requesting browser %s without its grant', async (access, scope) => {
+    mocks.hasPermission.mockImplementation(async (_origin: string, s: string) => s !== scope);
+    const res = await handleSessionsCreate(ctx('agent.sessions.create', { capabilities: { browser: [access] } }));
+    expect(res).toMatchObject({ ok: false, error: { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` } });
+    // Refused before Harbor's own session.create runs, so its policy check
+    // never records the site's grant as the consent for browser access.
+    expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.create');
+  });
+
+  it('refuses a browser capability it does not know, without a permission lookup', async () => {
+    mocks.hasPermission.mockResolvedValue(true);
+    const res = await handleSessionsCreate(ctx('agent.sessions.create', { capabilities: { browser: ['bogus'] } }));
+    expect(res).toMatchObject({ ok: false, error: { code: 'ERR_INVALID_REQUEST', message: 'Unknown browser capability: bogus' } });
+    expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.create');
+  });
+
+  it('creates a session requesting browser access the origin has granted', async () => {
+    mocks.hasPermission.mockResolvedValue(true);
+    const res = await handleSessionsCreate(ctx('agent.sessions.create', { capabilities: { browser: ['read', 'interact'] } }));
+    expect(res).toMatchObject({ ok: true });
+    expect(mocks.hasPermission).toHaveBeenCalledWith(ORIGIN, 'browser:activeTab.read', undefined);
+    expect(mocks.hasPermission).toHaveBeenCalledWith(ORIGIN, 'browser:activeTab.interact', undefined);
+    expect(mocks.hasPermission).not.toHaveBeenCalledWith(ORIGIN, 'browser:activeTab.screenshot', undefined);
+    expect(mocks.harborRequest).toHaveBeenCalledWith('session.create', expect.objectContaining({ origin: ORIGIN }), expect.anything());
+  });
+});
+
 describe('Harbor returns no session', () => {
   it('refuses to create an explicit session instead of recording one with no ID', async () => {
     mocks.harborRequest.mockImplementation(async () => ({}));

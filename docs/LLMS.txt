@@ -80,7 +80,7 @@ All APIs require permission. There are two paths — pick one per session:
 
 ### Recommended — `agent.requestCapabilities()` (typed actions)
 
-Creates a session for the actions you ask for. Model and tool access need the origin grant first (requestPermissions); it fails without one.
+Creates a session for the actions you ask for. Model and browser access need the origin grant first (requestPermissions); it fails without one.
 Plays nicely with budgets and the activity feed.
 
 ```javascript

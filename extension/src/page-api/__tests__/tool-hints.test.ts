@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withMcpToolHints, withToolHints } from '../tool-hints';
+import { withMcpToolHints, withToolHints, withWebMcpOnlyToolHints } from '../tool-hints';
 
 // Harbor's built-in model has no field for a page tool's WebMCP
 // annotations, so the hints the page set go into the description, as the
@@ -63,5 +63,28 @@ describe('withMcpToolHints', () => {
       .toBe('d. The site says this tool can change things; may delete or overwrite things; has no further effect if repeated with the same input; may reach services outside the site.');
     expect(withMcpToolHints('d.', { destructiveHint: false, idempotentHint: false, openWorldHint: false }))
       .toBe('d. The site says this tool only adds, never deleting or overwriting; may have a further effect each time it is repeated; stays within the site.');
+  });
+});
+
+// The ACP endpoint also sends all four hints as MCP `annotations`, but an MCP
+// client may keep only MCP's (readOnlyHint), so the other three go into the
+// description as well. readOnlyHint arrives as a field and isn't repeated.
+describe('withWebMcpOnlyToolHints', () => {
+  it('leaves the description alone with no hints, all hints false, or only readOnlyHint', () => {
+    expect(withWebMcpOnlyToolHints('From tale.example: Scroll')).toBe('From tale.example: Scroll');
+    expect(withWebMcpOnlyToolHints('From tale.example: Scroll', {})).toBe('From tale.example: Scroll');
+    expect(withWebMcpOnlyToolHints('From tale.example: Scroll', { readOnlyHint: false, consequentialHint: false, untrustedContentHint: false, debugging: false }))
+      .toBe('From tale.example: Scroll');
+    expect(withWebMcpOnlyToolHints('From tale.example: Scroll', { readOnlyHint: true })).toBe('From tale.example: Scroll');
+  });
+
+  it('states the three WebMCP-only hints in the same words as the built-in model, without readOnlyHint', () => {
+    const all = { readOnlyHint: true, consequentialHint: true, untrustedContentHint: true, debugging: true };
+    expect(withWebMcpOnlyToolHints('From tale.example: Buy', all))
+      .toBe('From tale.example: Buy. The site says this tool has consequences the person should confirm, such as purchases or sending messages; '
+        + 'returns content from outside the site that may be untrusted; is for debugging.');
+    expect(withToolHints('From tale.example: Buy', all))
+      .toBe('From tale.example: Buy. The site says this tool only reads, changing nothing; has consequences the person should confirm, such as purchases or sending messages; '
+        + 'returns content from outside the site that may be untrusted; is for debugging.');
   });
 });

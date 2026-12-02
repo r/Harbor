@@ -56,8 +56,8 @@ Page calls LanguageModel or window.agent
    │   Tier 2  Sensitivity gate ────────────────► attach labels; irreversible writes need at least a preview
    │   Tier 3  Information-flow check ──────────► deny  (input carries a label the action doesn't accept)
    │   Tier 4  Watchdog containment ────────────► ask / deny
-   │   Tier 6  First matching policy rule ──────► allow
-   │   Tier 7    (same rule, any other effect) ─► ask / preview / deny
+   │   Tier 6  Most cautious matching policy rule ─► allow
+   │   Tier 7    (same lookup, any other effect) ──► ask / preview / deny
    │   Tier 8  Per-origin grant ────────────────► allow / deny / ask / preview
    │   Tier 9  Default for action's effect ─────► allow (metadata) / ask (read, egress) / preview (write)
    └────────────────────────────────────────────┘
@@ -68,7 +68,7 @@ Page calls LanguageModel or window.agent
 
 One important property of this ladder: **the managed deny, information-flow and watchdog checks always run, above policy rules.** A deny from Tier 1, 3 or 4 can't be overridden by an `allow` rule or a grant. Tier 2's preview for irreversible writes is weaker: on a page call, the site's origin grant or a matching `allow` rule answers it without a prompt (see [Page calls](#page-calls)).
 
-Tiers 6 and 7 are one step: the engine takes the first policy rule that matches, in precedence order, and numbers the decision 6 if it ends in `allow` and 7 otherwise (an `allow` rule that Tier 2 raises to a preview is 7). Tier 5 was a capability-token check that nothing used; it was removed and the other numbers kept.
+Tiers 6 and 7 are one step: within one source's rules (managed, then user — see Precedence below), the engine finds every rule that matches and takes the most cautious effect, deny > preview > ask > allow; the first source with any matching rule decides. It numbers the decision 6 if that effect is `allow` and 7 otherwise (an `allow` rule that Tier 2 raises to a preview is 7). Tier 5 was a capability-token check that nothing used; it was removed and the other numbers kept.
 
 ## Typed actions and effects
 
@@ -175,7 +175,7 @@ For example, a tool on a payments site can supply a result to a run. A later pro
 
 ## The policy file
 
-`harbor-policy.json` is a declarative document the user (or an organization) writes once. The engine reads two copies: a **managed** policy from the browser's managed storage under the key `policy` (Firefox `policies.json` or MDM; Chrome needs a `storage.managed_schema` in the extension's manifest, which Harbor doesn't declare yet), and a **user** policy from the extension's local storage, under `harbor_policy_v2`. Nothing in Harbor writes the user policy yet: there's no editor, import or export.
+`harbor-policy.json` is a declarative document the user (or an organization) writes once. The engine reads two copies: a **managed** policy from the browser's managed storage under the key `policy` (Firefox `policies.json` "3rdparty" takes it as an object; Chrome's managed-storage schema format has no union types and can't describe a rule document, so the Chrome build's schema, `managed-schema.json`, declares `policy` as a string instead, and an admin sets it to the document serialized with `JSON.stringify`), and a **user** policy from the extension's local storage, under `harbor_policy_v2`. Nothing in Harbor writes the user policy yet: there's no editor, import or export.
 
 The schema is **typed**: every rule is `{id, effect, principal, action, resource, context}` (`extension/src/policy/rules.ts`).
 
@@ -246,7 +246,7 @@ One more short form, `Prompt(local|first_party|third_party|agent)`, targets one 
 2. User policy file (`harbor-policy.json`)
 3. Per-origin grants ("Allow always" / "Allow once" decisions remembered from prompts)
 
-Within a single document, the engine tries the short-form arrays first, in the order **deny → ask → preview → allow**, then the typed `rules` in the order written, and the first match wins. So a short-form `allow` beats a typed `deny`, and an earlier typed `allow` beats a later typed `deny`. Only a managed deny (Tier 1) is guaranteed to win.
+Within a single document, the engine considers every rule that matches the request — short-form arrays and typed `rules` alike — and the most cautious effect wins: **deny > preview > ask > allow**. A narrow `allow` can't carve an exception out of a broader `deny` in the same document, whichever order they're written in. Order only breaks a tie between two matching rules of the *same* effect: it picks the first in the document (short-form `deny`, then `ask`, then `preview`, then `allow`, then typed `rules` in the order written), so a rule's id stays stable across loads. Only *across* sources does order matter: the first source with any matching rule decides — managed before user, user before origin grants — and only within that source does the most-cautious rule apply. A managed deny (Tier 1) is still guaranteed to win over anything in the user document or an origin grant.
 
 ## Sensitivity gates and tool manifest provenance
 
@@ -392,7 +392,7 @@ A mismatch — the live backend's allow doesn't cover the current backend, or a 
 
 The older, separate Web Agents API extension no longer injects anything, and Harbor no longer accepts a message or connection from it, or from any other extension: there is no cross-extension entry point left to reach.
 
-For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. For most page calls that's because the page API has just checked the grant in Harbor's store. Creating a session is the exception: `session.create` checks only `model:prompt` (sessions carry no tool capability), so a session's browser capabilities are recorded as consented without a browser grant. Each browser call still checks its own grant when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
+For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied origin grant, the watchdog). When the only thing left to settle is the origin grant (Tier 8 or the Tier 9 default), or an `allow` rule that Tier 2 raised to a preview, Harbor proceeds without prompting again, and the audit record carries `consent: "origin-grant"`. That's because the page API has just checked the grant in Harbor's store. Creating a session is no exception: before Harbor's own `session.create` check runs, the page API checks `model:prompt` for model access and the matching `browser:activeTab.*` grant for each requested browser capability (sessions carry no tool capability). Each browser call still checks its own grant again when it's made. A watchdog restriction (Tier 4) or a policy rule that asks or previews (Tier 7) still shows Harbor's prompt.
 
 The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Calling or messaging another agent on this device (`agent.invoke`, `agent.message`) doesn't count as one: the call itself changes nothing, and the other agent's own actions are checked separately. So once a site holds `agents:invoke` or `agents:message`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again. If that tab also chooses Allow once, both tabs keep their grants, each running out ten minutes after its own answer (`policy/once-grants.ts`).
 
@@ -463,7 +463,7 @@ const session = await agent.requestCapabilities({
 
 `requestCapabilities()` takes `require` and `optional` lists of `{ action }`, an optional `budget` of `ttlMinutes`, and a `name` and `reason`. It turns two kinds of action into a session's capabilities: any `model.prompt.*` becomes model access, and `browser.*` becomes browser access. Anything else (`network.egress.*`, `agent.*`, `chat.open`, `tool.call`) is ignored — sessions carry no tool capability. It doesn't prompt for grants itself:
 
-- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access. Browser access isn't checked against a grant when the session is created, unless the site has *denied* it, which fails the request; each browser call checks its own grant when it's made.
+- A **required** capability whose grant the site lacks fails the request with `ERR_PERMISSION_DENIED`. Harbor checks `model:prompt` for model access, and `browser:activeTab.read`, `browser:activeTab.interact` or `browser:activeTab.screenshot` for each browser capability. A screenshot needs only the screenshot grant. Each browser call checks its own grant again when it's made.
 - An **optional** capability whose grant the site lacks is left out of the session quietly.
 - A policy refusal (a deny rule, a quarantine, a declined prompt) fails the request with the policy engine's code.
 
@@ -664,7 +664,7 @@ mock.permissions.grantScopes(['model:prompt', 'mcp:tools.list']);
 mock.permissions.denyAll();
 ```
 
-The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or tool capability it lacks fails with `ERR_PERMISSION_DENIED`), though it doesn't narrow tools to the site's allowlist or fail on a denied browser grant. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, label or simulator control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
+The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or browser capability it lacks fails with `ERR_PERMISSION_DENIED`). `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, label or simulator control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
 
 ---
 
@@ -920,7 +920,7 @@ One limit applies to requests from web pages. Label tracking covers calls linked
 
 **Q: Can my organization centrally manage this?**
 
-Yes. Ship a `harbor-managed-policy.json` via Firefox's `policies.json`, Chrome enterprise policies, or your MDM. It loads at the highest precedence and cannot be overridden by user policy or per-origin grants. Use this for company-wide deny rules, trusted-origin allowlists, label-egress restrictions, signed-publisher allowlists, and budget caps.
+Yes. Set the `policy` key in Harbor's managed storage: on Firefox, via `policies.json`'s `3rdparty` section (keyed by the extension ID), with `policy` as an object; on Chrome, via your MDM's enterprise policy for the extension, with `policy` as the same document serialized as a JSON string (Chrome's managed-storage schema format has no union types, so it can't declare the document's fields directly — `managed-schema.json` just declares `policy` as a string). It loads at the highest precedence and cannot be overridden by user policy or per-origin grants. Use this for company-wide deny rules, trusted-origin allowlists, label-egress restrictions, signed-publisher allowlists, and budget caps.
 
 **Q: Does the LLM-classifier "auto mode" exist for Harbor?**
 

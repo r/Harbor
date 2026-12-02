@@ -3,7 +3,8 @@
 // (`document.modelContext.registerTool`), through Harbor's bridge MCP
 // endpoint (bridge-rs/src/page_tools.rs, extension/src/page-api/harbor-core.ts's
 // `endpointToolListing`) - title, outputSchema and MCP's four tool hints for
-// a site server tool (extension/src/mcp/site-servers.ts), a
+// a site server tool (extension/src/mcp/site-servers.ts), a page tool's
+// WebMCP-only hints stated in its description (page-api/tool-hints.ts), a
 // non-object page `inputSchema` defaulted to `{type:'object'}`, and a
 // malformed site tool kept with its bad fields dropped rather than the tool
 // (or the whole list) disappearing. docs/PAGE_TOOLS_FOR_AGENTS.md and
@@ -584,22 +585,22 @@ try {
   assert.equal(stringSchema._meta?.['harbor/provenance']?.source, 'page-tool');
   record('PASS: the page\'s string_schema_tool (inputSchema {type:"string"}) arrived with {type:"object"}.');
 
-  // --- The page tool with a title and all four WebMCP hints. Per the
-  // coordinator's verified read of the real MCP SDK (1.32.2,
-  // ToolAnnotationsSchema in types.js): its zod schema only has
-  // title/readOnlyHint/destructiveHint/idempotentHint/openWorldHint, so the
-  // probe's real client *silently strips* WebMCP's other three hints
-  // (untrustedContentHint, consequentialHint, debugging) when it parses the
-  // tool list - only readOnlyHint, which happens to also be one of MCP's
-  // four, survives. That's a real SDK limit on today's wire format, not a
-  // Harbor bug: this test asserts what the probe's real client actually
-  // received, not what Harbor put on the wire.
+  // --- The page tool with a title and all four WebMCP hints. The real MCP
+  // SDK client's ToolAnnotations schema knows only MCP's hints, so it keeps
+  // readOnlyHint (MCP's too) and strips untrustedContentHint,
+  // consequentialHint and debugging from `annotations` when it parses the
+  // list. Harbor states those three in the description as well, so the
+  // agent still sees them there; readOnlyHint isn't repeated, as it arrives
+  // as a field. This asserts what the probe's real client received.
   const hinted = byName('hinted_tool');
   assert.ok(hinted, 'hinted_tool must be offered: ' + JSON.stringify(tools.map(t => t.name)));
   assert.equal(hinted.title, 'Hinted Tool');
   assert.deepEqual(hinted.annotations, { readOnlyHint: true },
-    'the real MCP SDK client keeps only readOnlyHint from a page tool\'s WebMCP hints, stripping untrustedContentHint/consequentialHint/debugging: ' + JSON.stringify(hinted.annotations));
-  record('PASS: the page\'s hinted_tool kept its title; readOnlyHint survived the real client\'s parse, the three WebMCP-only hints did not.');
+    'the real MCP SDK client keeps only readOnlyHint from a page tool\'s WebMCP hints: ' + JSON.stringify(hinted.annotations));
+  assert.ok(
+    hinted.description.endsWith('A page tool with a title and all four WebMCP hints. The site says this tool has consequences the person should confirm, such as purchases or sending messages; returns content from outside the site that may be untrusted; is for debugging.'),
+    'the three WebMCP-only hints must be stated in the description, and readOnlyHint not repeated: ' + JSON.stringify(hinted.description));
+  record('PASS: the page\'s hinted_tool kept its title and readOnlyHint, and its description states the three WebMCP-only hints the real client dropped from annotations.');
 
   console.log('\nPASS: a site\'s own registered MCP server tools, and a page\'s own tools, reached a real MCP SDK client through Harbor\'s bridge endpoint end-to-end, with no mcp:tools.* grant.');
 } finally {
