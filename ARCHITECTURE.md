@@ -121,8 +121,7 @@ For LLM inference and native MCP servers, Harbor uses a Rust native messaging br
 │                                      ├── run({ task })                       │
 │                                      ├── sessions.create()                   │
 │                                      ├── mcp.discover/register() [BYOC]     │
-│                                      ├── chat.open/close() [BYOC]           │
-│                                      └── agents.* [Multi-Agent]             │
+│                                      └── chat.open/close() [BYOC]           │
 └───────────────────────────────────────┬─────────────────────────────────────┘
                                         │ postMessage (harbor_page_api channel)
                                         ▼
@@ -246,7 +245,6 @@ Every page-facing member exists and calls through regardless of these flags; a t
 | `toolAccess` | Gates `agent.mcp.register()`, a site registering its own MCP server (`discover()` and `unregister()` aren't gated) | `true` |
 | `browserInteraction` | Gates click/fill/scroll on pages | `false` |
 | `browserControl` | Gates navigation and tab management | `false` |
-| `multiAgent` | Gates multi-agent orchestration | `false` |
 
 ---
 
@@ -477,7 +475,6 @@ reads and deletes the marker before any page script runs.
 │    sessions: { create(), list(), terminate() },                  │
 │    mcp: { discover(), register() },     // BYOC                  │
 │    chat: { canOpen(), open(), close() } // BYOC                  │
-│    agents: { ... }                      // Multi-agent           │
 │  }                                                               │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -589,8 +586,8 @@ function createStreamIterable(type, payload) {
 | `handlers/session-handlers.ts` | Session management handlers |
 | `handlers/remote-server-handlers.ts` | Remote MCP server handlers |
 | `handlers/page-chat-handlers.ts` | Page chat feature handlers |
-| `agents/background-router.ts` | Routes `agent.chat.*`, `agent.mcp.*` and `agents.*` calls to their handlers |
-| `agents/handlers/` | Chat, MCP-website and multi-agent handler implementations |
+| `agents/background-router.ts` | Routes `agent.chat.*` and `agent.mcp.*` calls to their handlers |
+| `agents/handlers/` | Chat and MCP-website handler implementations |
 | `agents/types.ts` | TypeScript type definitions |
 | `js-runtime/` | JavaScript MCP server sandbox |
 | `js-runtime/worker-loader.ts` | Generic Web Worker loader for JS server code |
@@ -941,10 +938,8 @@ A sample of the codes these layers return:
 | `ERR_INVALID_REQUEST` | Invalid request format |
 | `ERR_PERMISSION_DENIED` | Permission denied by user or policy |
 | `ERR_SESSION_NOT_FOUND` | Session not found |
-| `ERR_AGENT_NOT_FOUND` | Agent not found |
 | `ERR_TOOL_FAILED` | Tool execution failed |
 | `ERR_MODEL_FAILED` | Model/LLM execution failed |
-| `ERR_AGENT_NOT_ACCEPTING` | Agent not accepting requests |
 | `ERR_INTERNAL` | Internal error |
 
 See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handling) for the full list.

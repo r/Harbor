@@ -15,7 +15,6 @@ If you're just looking for the API reference, read [`WEB_AGENTS_API.md`](./WEB_A
 | An AI feature inside a single web app | `WEB_AGENTS_API.md` § *LanguageModel* and § *Tools* | `BUILDING_ON_WEB_AGENTS_API.md` |
 | A site-specific assistant ("BYOC") | `WEB_AGENTS_API.md` § *MCP* and § *Chat* | `demo/web-agents/bring-your-chatbot/` |
 | An autonomous agent that uses tools | `WEB_AGENTS_API.md` § *Autonomous Agent* and § *Sessions* | `demo/web-agents/getting-started/` |
-| A multi-agent workflow (page-bound, today) | `WEB_AGENTS_API.md` § *Multi-Agent* | `demo/multi-web-agent/research-writer/` |
 | A page that can drive itself or a spawned tab | `WEB_AGENTS_API.md` § *Browser APIs* | `demo/web-agent-control/` |
 | A background "Hermes-style" assistant | This doc, § *Hermes pattern* | `AGENTIC_BROWSER_ROADMAP.md` Phase C |
 | An agentic browser product | This doc, § *Agentic browser pattern* | `AGENTIC_BROWSER_ROADMAP.md` Phase D |
@@ -28,7 +27,7 @@ If you're just looking for the API reference, read [`WEB_AGENTS_API.md`](./WEB_A
 1. A **page-facing API** that brokers AI to any website: `LanguageModel`, `window.agent`, `document.modelContext`. The page never sees your keys.
 2. A **layered permission system** (see [`PERMISSIONS.md`](./PERMISSIONS.md)) — typed actions, declarative policy rules, information-flow labels, watchdog containment, and an audit log every decision lands in. Per-origin grants and per-tool allowlists still exist; they're now Tier 8 of the engine ladder.
 3. A **broker** (the Harbor extension + Rust bridge) that holds your provider configs, hosts MCP servers, and routes calls.
-4. **Cross-origin agent communication** via a registry, with orchestration primitives (pipeline, parallel, route).
+4. **A hand-off to the person's own agent** (`agent.run()`), which carries the person's authority and can reach other sites and tools on its own.
 5. A **trust ladder**: same-tab → spawn-and-control → (proposed) extension-driver. Each tier requires explicit user opt-in.
 
 Everything else is a composition of those primitives.
@@ -41,7 +40,7 @@ Everything else is a composition of those primitives.
 
 ### What you can build today (page-bound prototype)
 
-The shortest working sketch: a tab the user keeps open in the background, registered as an agent. Other pages can discover it and invoke it. It can `agent.run()` against MCP tools.
+The shortest working sketch: a tab the user keeps open in the background, running its own loop against MCP tools with `agent.run()`.
 
 ```javascript
 // hermes.html — kept open as a pinned tab
@@ -49,64 +48,42 @@ await window.agent.requestPermissions({
   scopes: [
     'model:prompt', 'model:tools',
     'mcp:tools.list', 'mcp:tools.call',
-    'agents:register', 'agents:invoke', 'agents:message',
     'browser:activeTab.read'
   ],
   reason: 'Hermes needs to act on your behalf'
 });
 
-const me = await window.agent.agents.register({
+// Use a long-lived session for memory (LLM access only; sessions carry
+// no tool capability — agent.run() below reaches the installed tools)
+const session = await window.agent.sessions.create({
   name: 'Hermes',
-  description: 'Personal assistant',
-  capabilities: ['research', 'summarize', 'remember'],
-  acceptsInvocations: true,
-  acceptsMessages: true
+  capabilities: {
+    llm: { provider: 'ollama' },
+  },
+  limits: { ttlMinutes: 30 }
 });
 
-window.agent.agents.onInvoke(async (req) => {
-  // Use a long-lived session for memory (LLM access only; sessions carry
-  // no tool capability — agent.run() below reaches the installed tools)
-  const session = await window.agent.sessions.create({
-    name: `Hermes:${req.task}`,
-    capabilities: {
-      llm: { provider: 'ollama' },
-    },
-    limits: { ttlMinutes: 30 }
-  });
-
-  let answer = '';
-  for await (const ev of window.agent.run({
-    task: req.task,
-    tools: ['memory/save', 'memory/search', 'brave-search/search'],
-    maxToolCalls: 20,
-  })) {
-    if (ev.type === 'final') answer = ev.output;
-  }
-  await session.terminate();
-  return { result: answer };
-});
-```
-
-Other pages discover and call Hermes:
-
-```javascript
-const { agents } = await window.agent.agents.discover({ capabilities: ['research'] });
-const hermes = agents.find(a => a.name === 'Hermes');
-const { result } = await window.agent.agents.invoke(hermes.id, {
-  task: 'What did I look at this morning that mentioned the new chip launch?'
-});
+let answer = '';
+for await (const ev of window.agent.run({
+  task: 'What did I look at this morning that mentioned the new chip launch?',
+  tools: ['memory/save', 'memory/search', 'brave-search/search'],
+  maxToolCalls: 20,
+})) {
+  if (ev.type === 'final') answer = ev.output;
+}
+await session.terminate();
 ```
 
 ### What this prototype can't do (and the limits to know about)
 
-- **The Hermes tab must stay open.** Close it, the agent disappears.
+- **The Hermes tab must stay open.** Close it, the loop stops.
 - **No system-level wake-on-event.** Hermes can't react to scheduled time, tab navigation, or external triggers.
-- **Cross-origin invocation requires the `multiAgent` flag** in Harbor's sidebar.
+- **It can't take tasks from other pages.** A website can't register as a reachable agent or call another site's. Work that spans sites goes through the person's own agent, with `agent.run()`.
 - **No persistent memory.** The MCP `memory/` server is per-server; Hermes itself has no Harbor-managed long-term store today.
 
 ### To build the real Hermes, we need (Phase C of the roadmap):
 
-1. **An extension-side `harbor.backgroundAgents.register()`** API that runs in the Harbor service worker, not a tab.
+1. **An extension-side agent runtime** that runs in the Harbor service worker, not a tab.
 2. **An event bus**: `onTabUpdated`, `onSchedule`, `onCustomEvent`.
 3. **Per-agent persistent memory** with retention policy.
 4. **A trust contract UI** in the Harbor sidebar so the user can see what Hermes has done and revoke.
@@ -233,28 +210,22 @@ document.getElementById('ask').onclick = () =>
 
 ---
 
-## Pattern 4 — A multi-agent workflow
+## Pattern 4 — Work that spans sites
 
-Multiple specialized agents (research, write, review) that hand off to each other. Today this is **page-bound** — every agent is a tab the user keeps open.
+A site doesn't orchestrate other sites itself. It hands the task to the person's own agent, which already has the person's authority and context, with `agent.run()`.
 
 ```javascript
-// orchestrator.html
 await window.agent.requestPermissions({
-  scopes: ['agents:invoke', 'agents:discover', 'agents:message']
+  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  reason: 'Research this topic using your other tools'
 });
 
-const result = await window.agent.agents.orchestrate.pipeline({
-  steps: [
-    { agentId: researcherId, task: 'research' },
-    { agentId: writerId,     task: 'write'    },
-    { agentId: reviewerId,   task: 'review'   }
-  ]
-}, { topic: 'AI safety in 2026' });
-
-console.log(result.result);
+for await (const ev of window.agent.run({ task: 'Research AI safety in 2026 and write a short summary' })) {
+  if (ev.type === 'final') console.log(ev.output);
+}
 ```
 
-Useful demo of the primitives. Not yet a production pattern — see Phase C for what's needed to lift orchestrators into the extension.
+The agent decides how to get there: its own tools, memory, and whatever other sites it reaches outside this page.
 
 ---
 
@@ -292,7 +263,7 @@ The shape mirrors the page-facing API where possible, so code ports between cont
 Real products mix these. Examples:
 
 - **Hermes + agentic browser**: Hermes is the always-on assistant; when the user asks it to do something that needs to drive a tab, it delegates to the agent-browser extension (Phase D extension-to-extension contract).
-- **BYOC + multi-agent**: a shopping site registers an MCP server (BYOC) AND registers as an agent (multi-agent), so a research workflow can ask "did this site have what we wanted?"
+- **BYOC + the person's own agent**: a shopping site registers an MCP server (BYOC); a research task elsewhere hands off to the person's agent with `agent.run()`, which can use the shop's tools if the person has granted them.
 - **Site-specific assistant + spawned-tab driver**: an assistant that lives on `bank.example` and, with permission, opens and drives a transfer page on `bank.example/transfer` to complete a multi-step task.
 
 ---

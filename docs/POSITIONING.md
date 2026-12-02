@@ -74,10 +74,10 @@ The Agent API is being narrowed to what only the person's agent can do:
 - **`agent.mcp.register()` and `discover()`:** point the agent to the site's own MCP server.
 - **Permissions:** the grants behind all of the above.
 
-One part has been removed, and one is being removed:
+Both have been removed:
 
 - **`agent.tools.list()` and `tools.call()` (removed).** A page reaches its own tools through WebMCP. It reaches the person's installed tools only through the person's agent, never directly.
-- **The multi-agent API (`agent.agents.*`).** Work across several sites is orchestrated by the person's agent, which holds the person's authority, not by a website. A site that wants to plan a trip across vendors hands the plan to the person's agent.
+- **The multi-agent API (`agent.agents.*`) (removed).** Work across several sites is orchestrated by the person's agent, which holds the person's authority, not by a website. A site that wants to plan a trip across vendors hands the plan to the person's agent, with `agent.run()`.
 
 Browser control (`agent.browser.*`) stays a stopgap outside the proposal.
 

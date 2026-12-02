@@ -45,7 +45,7 @@ if (caps.features.toolCalling) {
 | Object | Purpose |
 |--------|---------|
 | `LanguageModel` | Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/) |
-| `window.agent` | Tools, browser control, sessions, multi-agent, MCP, chat |
+| `window.agent` | Tools, browser control, sessions, MCP, chat |
 | `document.modelContext` | WebMCP polyfill — page-defined tools |
 
 Where the browser has its own `LanguageModel` (Chrome), pages keep it unless the person chose a different backend in Harbor (their own agent, or a model through the bridge); then Harbor's replaces it, behind Harbor's consent prompt. `window.agent` and `document.modelContext` are Harbor's either way.
@@ -130,10 +130,6 @@ else { /* check result.scopes['model:prompt'] === 'granted-always' */ }
 | `browser:navigate` | High | `agent.browser.navigate` (active tab) |
 | `web:fetch` | High | `agent.browser.fetch` (CORS-bypassing) |
 | `chat:open` | Low | `agent.chat.open/close` (messages sent from the chat also need `model:prompt`) |
-| `agents:register` | Medium | `agent.agents.register` |
-| `agents:discover` | Medium | `agent.agents.discover/list` |
-| `agents:invoke` | Medium | `agent.agents.invoke` |
-| `agents:message` | Medium | `agent.agents.send/broadcast` |
 
 ### Grant Types
 
@@ -157,11 +153,11 @@ const caps = window.agent.capabilities();
 // {
 //   apiVersion: '1.4.0',
 //   features: { textGeneration, toolCalling, toolAccess,
-//               browserInteraction, browserControl, multiAgent },
+//               browserInteraction, browserControl },
 //   surfaces: {
 //     run,
 //     browser: { activeTab, tabs, navigate, fetch },
-//     mcp, chat, sessions, agents, modelContext
+//     mcp, chat, sessions, modelContext
 //   },
 //   scopes: PermissionScope[]
 // }
@@ -326,60 +322,6 @@ const summaries = await window.agent.sessions.list();
 
 ---
 
-## Multi-Agent API (multiAgent flag)
-
-```javascript
-const me = await window.agent.agents.register({
-  name: 'Research Agent',
-  description: 'Researches and summarizes topics',
-  capabilities: ['search', 'summarize'],
-  acceptsInvocations: true,
-  acceptsMessages: true,
-});
-
-window.agent.agents.onInvoke(async (req) => {
-  if (req.task === 'search') return { results: [/* … */] };
-  throw new Error('Unknown task');
-});
-
-window.agent.agents.onMessage((msg) => {
-  console.log('from', msg.from, msg.payload);
-});
-
-const { agents } = await window.agent.agents.discover({ capabilities: ['analyze'] });
-const response = await window.agent.agents.invoke(agents[0].id, {
-  task: 'analyze', input: data, timeout: 30000,
-});
-
-await window.agent.agents.send(otherId, { hello: 'world' });
-await window.agent.agents.broadcast('event-name', { foo: 1 });
-```
-
-`timeout` defaults to 30 s and is capped at 5 minutes. If the agent's tab closes, its page reloads, navigates or goes into the back/forward cache before it answers, `invoke` resolves at once with `{ success: false, error: { code: 'ERR_AGENT_NOT_FOUND' } }`. When the caller stops waiting, the handler's `request.signal` aborts. A page's `onInvoke`, `onMessage` and `subscribe()` handlers get only what's meant for agents that page registered. A page restored by Back gets its agents back under the same ids, with its subscriptions, page tools and MCP servers; its own-agent `LanguageModel` and `agent.sessions` sessions are kept for up to 30 minutes while it's cached. Orchestration calls run for up to 30 minutes. `unregister()` rejects with `ERR_AGENT_NOT_FOUND` for an id that isn't registered or is another site's.
-
-### Orchestration
-
-```javascript
-await window.agent.agents.orchestrate.pipeline({
-  steps: [
-    { agentId: 'researcher', task: 'research' },
-    { agentId: 'writer',     task: 'write' },
-  ],
-}, initialInput);
-
-await window.agent.agents.orchestrate.parallel({
-  tasks: [{ agentId: 'a1', task: 'analyze', input: data }],
-  combineStrategy: 'merge',  // 'array' | 'merge' | 'first'
-});
-
-await window.agent.agents.orchestrate.route({
-  routes: [{ condition: 'type:technical', agentId: 'tech-agent' }],
-  defaultAgentId: 'general-agent',
-}, input, task);
-```
-
----
-
 ## BYOC — `document.modelContext` + `agent.mcp` + `agent.chat`
 
 ### Page-declared tools (WebMCP polyfill)
@@ -453,10 +395,7 @@ See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the
 | `ERR_SESSION_NOT_FOUND` | Session terminated/destroyed |
 | `ERR_TIMEOUT` | Request timed out |
 | `ERR_ELEMENT_NOT_FOUND` | DOM ref not found |
-| `ERR_AGENT_NOT_FOUND` | Agent not registered (or another site's, for `unregister`), or its page went away before answering |
-| `ERR_AGENT_NOT_ACCEPTING` | Agent doesn't accept invocations/messages |
-| `ERR_AGENT_FAILED` | Agent invocation threw |
-| `ERR_HANDLER_FAILED` | Page handler threw |
+| `ERR_AGENT_FAILED` | `agent.run()` or an ACP backend session failed |
 | `ERR_INTERNAL` | Internal error |
 
 ```javascript
@@ -481,7 +420,6 @@ Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabili
 | `toolCalling` | ON | `agent.run()` |
 | `browserInteraction` | OFF | `agent.browser.activeTab.*` |
 | `browserControl` | OFF | `agent.browser.navigate/fetch/tabs/tab` |
-| `multiAgent` | OFF | `agent.agents.*` |
 
 ---
 
@@ -508,8 +446,7 @@ type PermissionScope =
   | 'mcp:tools.list' | 'mcp:tools.call' | 'mcp:servers.register'
   | 'browser:activeTab.read' | 'browser:activeTab.interact' | 'browser:activeTab.screenshot'
   | 'browser:tabs.read' | 'browser:tabs.create' | 'browser:navigate'
-  | 'web:fetch' | 'chat:open'
-  | 'agents:register' | 'agents:discover' | 'agents:invoke' | 'agents:message';
+  | 'web:fetch' | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -626,7 +563,7 @@ extension/src/page-api/
 ├── content-script.ts      # Page ↔ background relay
 ├── background.ts          # Port listener; origin from the connecting port's sender
 ├── harbor-core.ts         # In-process call into the rest of Harbor
-└── handlers/              # Per-message handlers (browser, agents, sessions, mcp, chat, tools)
+└── handlers/              # Per-message handlers (browser, sessions, mcp, chat, tools)
 
 extension/src/             # Harbor core: LLM providers, MCP client, native bridge
 bridge-rs/src/             # Native messaging host (Rust)

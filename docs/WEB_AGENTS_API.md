@@ -5,7 +5,7 @@
 The Harbor extension injects these into every web page:
 
 - **`LanguageModel`** — Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/)
-- **`window.agent`** — Tools, browser access, sessions, and multi-agent communication
+- **`window.agent`** — Tools, browser access, and sessions
 - **`document.modelContext`** — The page's own tools, for the person's agent to call, implementing [WebMCP](https://webmachinelearning.github.io/webmcp/)
 
 These APIs are gated by feature flags configured in Harbor's sidebar.
@@ -26,7 +26,6 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
    - [Autonomous Agent](#autonomous-agent)
    - [Sessions](#sessions)
    - [Browser APIs](#browser-apis)
-   - [Multi-Agent](#multi-agent)
 6. [Error Handling](#error-handling)
 7. [TypeScript Definitions](#typescript-definitions)
 8. [Examples](#examples)
@@ -87,9 +86,8 @@ A turned-off flag leaves its APIs present, but refusing: `LanguageModel`, `windo
 | `toolCalling` | ✅ On | `agent.run()` |
 | `browserInteraction` | ❌ Off | `agent.browser.activeTab.*` (click, fill, scroll); `activeTab.readability()` also works under `browserControl` |
 | `browserControl` | ❌ Off | `agent.browser.navigate()`, `agent.browser.tabs.*`, `agent.browser.fetch()` |
-| `multiAgent` | ❌ Off | `agent.agents.*` |
 
-Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction, browser control and multi-agent features remain off by default.
+Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction and browser control remain off by default.
 
 When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. The one exception is `LanguageModel.availability()`: with `textGeneration` off it resolves `"unavailable"`, matching the Prompt API's own contract that `availability()` never rejects, rather than throwing `ERR_FEATURE_DISABLED`.
 
@@ -211,7 +209,7 @@ When the person has chosen their own agent instead of Harbor's built-in model, t
 
 ## window.agent API
 
-Tools, browser access, sessions, and multi-agent capabilities.
+Tools, browser access, and sessions.
 
 ### Permissions
 
@@ -291,7 +289,6 @@ if (result.granted) {
 | `scopes` | `string[]` | Required. Permission scopes to request |
 | `reason` | `string` | Optional. Explanation shown in the permission prompt |
 | `tools` | `string[]` | Optional. Specific tools to add to the allowlist |
-| `agentOrigins` | `string[]` | Required with `agents:crossOrigin`. The sites whose agents you want to reach, such as `"https://example.com"` |
 
 **Response:**
 
@@ -300,7 +297,6 @@ interface PermissionGrantResult {
   granted: boolean;              // true if ALL requested scopes were granted
   scopes: Record<PermissionScope, PermissionGrant>;  // Status per scope
   allowedTools: string[];        // Tools the site may call; empty means none
-  agentOrigins: string[];        // Sites whose agents the site may reach; empty means none
 }
 ```
 
@@ -320,24 +316,6 @@ interface PermissionGrantResult {
 | `browser:tabs.create` | 🔴 High | Open tabs on any site and close them; read them only while they show your own origin's pages |
 | `chat:open` | 🟢 Low | Open the chat sidebar |
 | `web:fetch` | 🔴 High | Fetch URLs bypassing CORS |
-| `agents:crossOrigin` | 🔴 High | Call, message and discover agents on the named other sites |
-
-#### Agents on Other Sites
-
-`agents:crossOrigin` is granted one site at a time. Allowing your page to reach agents on `https://b.example` lets it call, message and discover agents registered by `https://b.example`, and no other site. Each site's grant has its own duration: "Allow once" for one site doesn't extend another site's grant.
-
-Ask up front by naming the sites:
-
-```javascript
-const result = await window.agent.requestPermissions({
-  scopes: ['agents:crossOrigin'],
-  agentOrigins: ['https://b.example'],
-  reason: 'Hand research tasks to your notes agent',
-});
-console.log(result.agentOrigins); // ['https://b.example']
-```
-
-A request for `agents:crossOrigin` without `agentOrigins` fails. If you don't ask up front, calling or messaging an agent on a site you have no grant for shows a prompt that names that site.
 
 #### Tool Allowlisting
 
@@ -853,181 +831,6 @@ console.log('Body:', response.body);
 
 ---
 
-### Multi-Agent
-
-Agent-to-agent communication and orchestration.
-
-**Requires:** `multiAgent` feature flag enabled
-
-#### Registering as an Agent
-
-```javascript
-// Register this page as an agent
-const agent = await window.agent.agents.register({
-  name: 'Research Agent',
-  description: 'Searches the web and summarizes findings',
-  capabilities: ['search', 'summarize'],
-  tags: ['research', 'web'],
-  acceptsInvocations: true,
-  acceptsMessages: true
-});
-
-console.log('Registered as:', agent.id);
-
-// Handle incoming invocations
-window.agent.agents.onInvoke(async (request) => {
-  console.log(`Task from ${request.from}:`, request.task);
-  
-  if (request.task === 'search') {
-    // request.signal aborts if the caller stops waiting
-    const res = await fetch('/search?q=' + encodeURIComponent(request.input.query), { signal: request.signal });
-    return { results: await res.json() };
-  }
-  
-  throw new Error('Unknown task');
-});
-
-// Handle incoming messages
-window.agent.agents.onMessage((message) => {
-  console.log(`Message from ${message.from}:`, message.payload);
-});
-
-// Unregister when done
-await window.agent.agents.unregister();
-```
-
-`unregister()` rejects with `ERR_AGENT_NOT_FOUND` for an id that isn't registered, and for another site's agent, so it doesn't reveal whether that agent exists.
-
-An agent belongs to the page that registered it. When the page leaves its tab (the tab closes, the page reloads or navigates, or the page goes into the back/forward cache), Harbor forgets the agent and its subscriptions. If the person goes Back and the browser restores the page from the back/forward cache, the page registers its agents again without you doing anything: each gets its old id back, and its subscriptions, page tools and `agent.mcp.register()` servers return. Its sessions on the person's own agent (`LanguageModel` sessions, and `agent.sessions` sessions with a model) keep working too: Harbor keeps each cached page's sessions for up to 30 minutes after it left. They end sooner if the tab closes, or if your site needs the agent slot for a new session (the oldest cached page's go first). Only the same site in the same tab can get an id back, also within 30 minutes. If the browser reloads the page instead, your page's code runs again as on any load.
-
-#### Discovering Agents
-
-```javascript
-// Discover agents by capabilities
-const { agents, total } = await window.agent.agents.discover({
-  capabilities: ['search'],
-  tags: ['research'],
-  includeSameOrigin: true,
-  includeCrossOrigin: false  // true lists agents only on sites you hold an agents:crossOrigin grant for
-});
-
-console.log(`Found ${total} agents`);
-for (const a of agents) {
-  console.log(`${a.name} (${a.id}): ${a.capabilities.join(', ')}`);
-}
-
-// List agents registered by pages on this origin
-const allAgents = await window.agent.agents.list();
-```
-
-`list()` returns an array of `{ id, name, status }` entries for the calling origin, or `[]` when it has no registered agents. It needs the Multi-Agent feature enabled and no discovery grant. Use `discover()` with `agents:discover` to retrieve capabilities and tags.
-
-#### Invoking Agents
-
-```javascript
-// Invoke another agent
-const response = await window.agent.agents.invoke('agent-id-here', {
-  task: 'search',
-  input: { query: 'AI safety research' },
-  timeout: 30000
-});
-
-if (response.success) {
-  console.log('Result:', response.result);
-  console.log('Execution time:', response.executionTime, 'ms');
-} else {
-  console.error('Failed:', response.error);
-}
-```
-
-`timeout` defaults to 30 seconds and is capped at 5 minutes. If the agent's tab closes, its page reloads, the tab moves to another site, or the page goes into the back/forward cache before it answers, the invocation fails at once with `ERR_AGENT_NOT_FOUND`.
-
-When the caller stops waiting (the invocation times out, or the caller's page goes), the agent's `request.signal` aborts and any answer it sends later is dropped. The page script only passes an agent's own invocations, messages and broadcasts to its handlers.
-
-```javascript
-// Send a message (fire and forget)
-const { delivered } = await window.agent.agents.send('agent-id', {
-  type: 'notification',
-  data: { status: 'complete' }
-});
-```
-
-#### Event Broadcasting
-
-```javascript
-// Subscribe to events
-await window.agent.agents.subscribe('research-complete', (event) => {
-  console.log(`Event from ${event.source}:`, event.data);
-});
-
-// Broadcast an event
-const { delivered } = await window.agent.agents.broadcast('research-complete', {
-  topic: 'AI safety',
-  results: ['...']
-});
-console.log(`Delivered to ${delivered} agents`);
-
-// Unsubscribe
-await window.agent.agents.unsubscribe('research-complete');
-```
-
-A broadcast reaches agents subscribed to that event on your own site, and on other sites you hold an `agents:crossOrigin` grant for (and that Harbor's policy still allows). It never asks about other sites, because there's no single site to ask about. `delivered` counts only the agents it reached. Broadcasting needs `agents:message`, and your page must be registered as an agent.
-
-Messages and broadcasts reach a page agent registered with `acceptsMessages` (the default). If Harbor refuses an agent call, the error keeps Harbor's code, such as `ERR_PERMISSION_DENIED` or `ERR_NOT_REGISTERED`.
-
-#### Where an answer came from
-
-Every answer from an agent says which site's agent sent it, in a `provenance` field:
-
-```javascript
-{ source: 'agent', origin: 'https://bank.example', agentId: 'agent-…' }
-```
-
-It's on an `invoke()` response, a message passed to `onMessage`, an event passed to a `subscribe()` handler, each pipeline step in `stepResults`, each parallel task in `taskResults`, a route's `invocationResult` and each supervisor task in `results`. Harbor fills it in from the site that registered the agent, after the agent answers, so an agent can't claim to be another site's. It's missing only when Harbor answered instead of an agent: the agent wasn't found, a check refused the call, or it timed out.
-
-Harbor doesn't decide how sensitive an answer is. `provenance` tells you, and any agent or model you pass the answer to, whose it is, so you and it can decide. Pass it along with the answer if you hand the answer on.
-
-#### Orchestration Patterns
-
-An orchestration call can run for up to 30 minutes; each step keeps its own 30-second invocation timeout. If the page stops waiting, no further steps start. An orchestration call needs `agents:invoke`. Harbor then checks each step's agent just before that step runs, the same way it checks a direct `invoke`. An agent on another origin needs an `agents:crossOrigin` grant for that agent's site, so the user may be asked partway through a pipeline. A route checks only the agent it picks. If the user refuses a step, a pipeline stops there. In a parallel run, only that task fails.
-
-```javascript
-// Pipeline: Execute agents sequentially
-const pipelineResult = await window.agent.agents.orchestrate.pipeline({
-  steps: [
-    { agentId: 'researcher', task: 'research' },
-    { agentId: 'writer', task: 'write' },
-    { agentId: 'reviewer', task: 'review' }
-  ]
-}, { topic: 'AI safety' });
-
-console.log('Pipeline result:', pipelineResult.result);
-console.log('Step results:', pipelineResult.stepResults);
-
-// Parallel: Execute agents concurrently
-const parallelResult = await window.agent.agents.orchestrate.parallel({
-  tasks: [
-    { agentId: 'agent1', task: 'analyze', input: data },
-    { agentId: 'agent2', task: 'validate', input: data },
-    { agentId: 'agent3', task: 'enrich', input: data }
-  ],
-  combineStrategy: 'merge'  // 'array' | 'merge' | 'first'
-});
-
-console.log('Combined result:', parallelResult.combined);
-
-// Route: Conditional agent selection
-const routeResult = await window.agent.agents.orchestrate.route({
-  routes: [
-    { condition: 'type:technical', agentId: 'tech-agent' },
-    { condition: 'type:creative', agentId: 'creative-agent' }
-  ],
-  defaultAgentId: 'general-agent'
-}, input, 'process');
-```
-
----
-
 ## Error Handling
 
 All of `window.agent`'s APIs throw errors with consistent codes (`{ code, message }`). **`LanguageModel` is the exception**: it throws a `DOMException`, as the Prompt API spec requires, so check `err.name`, not `err.code` — see the mapping in [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api).
@@ -1121,7 +924,6 @@ interface FeatureFlags {
   toolAccess: boolean;
   browserInteraction: boolean;
   browserControl: boolean;
-  multiAgent: boolean;
 }
 
 // Permission types
@@ -1196,53 +998,6 @@ interface BrowserElement {
   rect?: { x: number; y: number; width: number; height: number };
 }
 
-// Multi-agent
-interface AgentRegisterOptions {
-  name: string;
-  description?: string;
-  capabilities?: string[];
-  tags?: string[];
-  acceptsInvocations?: boolean;
-  acceptsMessages?: boolean;
-}
-
-interface RegisteredAgent {
-  id: string;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: 'active' | 'suspended' | 'terminated';
-  origin: string;
-  acceptsInvocations: boolean;
-  acceptsMessages: boolean;
-  registeredAt: number;
-  lastActiveAt: number;
-}
-
-interface AgentInvocationRequest {
-  task: string;
-  input?: unknown;
-  timeout?: number;
-}
-
-interface AgentInvocationResponse {
-  success: boolean;
-  result?: unknown;
-  error?: { code: string; message: string };
-  executionTime?: number;
-}
-
-interface AgentMessage {
-  id: string;
-  from: string;
-  to: string;
-  type: 'request' | 'response' | 'event' | 'error';
-  payload: unknown;
-  correlationId?: string;
-  timestamp: number;
-}
-
 // Global declarations
 declare global {
   // LanguageModel is declared by the Prompt API spec, not here.
@@ -1298,26 +1053,6 @@ declare global {
           readability(tabId: number): Promise<ReadabilityContent>;
           getHtml(tabId: number, selector?: string): Promise<{ html: string; url: string; title: string }>;
           waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void>;
-        };
-      };
-      
-      agents: {
-        register(options: AgentRegisterOptions): Promise<RegisteredAgent>;
-        unregister(agentId?: string): Promise<void>;
-        getInfo(agentId: string): Promise<RegisteredAgent | null>;
-        discover(query?: AgentDiscoveryQuery): Promise<{ agents: AgentSummary[]; total: number }>;
-        list(): Promise<Array<{ id: string; name: string; status: 'active' | 'suspended' | 'terminated' }>>;
-        invoke(agentId: string, request: AgentInvocationRequest): Promise<AgentInvocationResponse>;
-        send(agentId: string, payload: unknown): Promise<{ delivered: boolean }>;
-        onMessage(handler: (message: AgentMessage) => void): () => void;
-        onInvoke(handler: (request: AgentInvocationRequest & { from: string; signal: AbortSignal }) => Promise<unknown>): () => void;
-        subscribe(eventType: string, handler: (event: { type: string; data: unknown; source: string }) => void): Promise<void>;
-        unsubscribe(eventType: string, handler?: Function): Promise<void>;
-        broadcast(eventType: string, data: unknown): Promise<{ delivered: number }>;
-        orchestrate: {
-          pipeline(config: { steps: PipelineStep[] }, initialInput: unknown): Promise<{ success: boolean; result: unknown; stepResults: unknown[] }>;
-          parallel(config: { tasks: ParallelTask[]; combineStrategy?: 'array' | 'merge' | 'first' }): Promise<{ success: boolean; results: unknown[]; combined: unknown }>;
-          route(config: { routes: Array<{ condition: string; agentId: string }>; defaultAgentId?: string }, input: unknown, task: string): Promise<AgentInvocationResponse>;
         };
       };
     };
@@ -1509,79 +1244,6 @@ declare global {
         summaryDiv.textContent = `Error: ${err.message}`;
       }
     };
-  </script>
-</body>
-</html>
-```
-
-### Multi-Agent Research System
-
-```html
-<!DOCTYPE html>
-<html>
-<head>
-  <title>Research Agent</title>
-</head>
-<body>
-  <h1>Research Agent</h1>
-  <input id="topic" placeholder="Enter research topic" />
-  <button id="research">Research</button>
-  <pre id="output"></pre>
-  
-  <script>
-    // Register as a research agent
-    async function init() {
-      // window.agent.agents always exists; check the flag itself, not
-      // its presence.
-      if (!window.agent?.capabilities()?.features.multiAgent) {
-        document.getElementById('output').textContent = 'Multi-agent not enabled';
-        return;
-      }
-      
-      const agent = await window.agent.agents.register({
-        name: 'Web Research Agent',
-        capabilities: ['search', 'summarize'],
-        acceptsInvocations: true
-      });
-      
-      console.log('Registered as:', agent.id);
-      
-      // Handle invocations from other agents
-      window.agent.agents.onInvoke(async (request) => {
-        if (request.task === 'search') {
-          // Simulate search
-          return { results: [`Found info about: ${request.input.query}`] };
-        }
-        throw new Error('Unknown task');
-      });
-    }
-    
-    document.getElementById('research').onclick = async () => {
-      const topic = document.getElementById('topic').value;
-      const output = document.getElementById('output');
-      
-      output.textContent = 'Searching for agents...\n';
-      
-      // Find other agents
-      const { agents } = await window.agent.agents.discover({
-        capabilities: ['analyze']
-      });
-      
-      output.textContent += `Found ${agents.length} agents\n`;
-      
-      if (agents.length > 0) {
-        // Invoke another agent
-        const response = await window.agent.agents.invoke(agents[0].id, {
-          task: 'analyze',
-          input: { topic },
-          timeout: 30000
-        });
-        
-        output.textContent += `Analysis: ${JSON.stringify(response.result)}`;
-      }
-    };
-    
-    init();
   </script>
 </body>
 </html>

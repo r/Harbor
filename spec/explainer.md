@@ -36,8 +36,6 @@ synchronous `window.agent.capabilities()` call to feature-detect at runtime.
   capability bounds and budgets.
 - `window.agent.mcp.{discover, register, unregister}`,
   `window.agent.chat.{canOpen, open, close}`.
-- `window.agent.agents.*` — register/unregister, discover, invoke, send,
-  subscribe/broadcast, orchestrate (`pipeline` / `parallel` / `route`).
 - `document.modelContext.registerTool` (WebMCP polyfill).
 
 **Proposed but NOT yet in the reference implementation** (treated as future
@@ -580,12 +578,12 @@ agent.capabilities(): {
   apiVersion: string;
   features: {
     textGeneration: boolean; toolCalling: boolean; toolAccess: boolean;
-    browserInteraction: boolean; browserControl: boolean; multiAgent: boolean;
+    browserInteraction: boolean; browserControl: boolean;
   };
   surfaces: {
     languageModel: boolean; run: boolean;
     browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
-    mcp: boolean; chat: boolean; sessions: boolean; agents: boolean; modelContext: boolean;
+    mcp: boolean; chat: boolean; sessions: boolean; modelContext: boolean;
   };
   scopes: PermissionScope[];
 };
@@ -613,27 +611,16 @@ interface AgentCapabilitiesReport {
     createTabs: boolean;     // Can create new tabs (Extension 2)
   };
   
-  agents: {
-    register: boolean;       // Can register as agent (Extension 3)
-    discover: boolean;       // Can discover agents (Extension 3)
-    invoke: boolean;         // Can invoke agents (Extension 3)
-    message: boolean;        // Can message agents (Extension 3)
-    crossOrigin: boolean;    // Can reach agents on at least one other site (Extension 3)
-    remote: boolean;         // Can connect to remote agents (Extension 3)
-  };
-  
   permissions: {
     llm: { prompt, tools: PermissionGrant };
     mcp: { list, call, register: PermissionGrant };
     browser: { read, interact, screenshot, navigate, tabsRead, tabsCreate: PermissionGrant };
-    agents: { register, discover, invoke, message, crossOrigin, remote: PermissionGrant };
     web: { fetch: PermissionGrant };
   };
   
   features: {
     browserInteraction: boolean;  // Feature flag status
     screenshots: boolean;
-    multiAgent: boolean;
     remoteTabs: boolean;
     webFetch: boolean;
   };
@@ -674,7 +661,6 @@ agent.requestPermissions(options: {
   scopes: PermissionScope[];
   reason?: string;
   tools?: string[];
-  agentOrigins?: string[];
 }): Promise<PermissionGrantResult>
 ```
 
@@ -685,7 +671,6 @@ agent.requestPermissions(options: {
 | `scopes` | `PermissionScope[]` | Array of permission scopes to request |
 | `reason` | `string` | Human-readable explanation shown in prompt |
 | `tools` | `string[]` | Specific tools to request (for `mcp:tools.call`) |
-| `agentOrigins` | `string[]` | The sites whose agents to reach. Required with `agents:crossOrigin`, which is granted per site |
 
 **Returns:**
 ```typescript
@@ -1135,10 +1120,7 @@ enum ApiErrorCode {
   "ERR_ELEMENT_NOT_FOUND",
   "ERR_AGENT_FAILED",
   "ERR_ABORTED",
-  "ERR_HANDLER_FAILED",
   "ERR_INTERNAL",
-  "ERR_AGENT_NOT_FOUND",
-  "ERR_AGENT_NOT_ACCEPTING",
   "ERR_AGENT_REFUSED",
   "ERR_AGENT_LIMIT",
   "ERR_AGENT_BUSY",
@@ -1147,8 +1129,6 @@ enum ApiErrorCode {
   "ERR_QUARANTINED",
   "ERR_LABEL_FLOW_BLOCKED",
   "ERR_UNKNOWN_ACTION",
-  "ERR_NOT_REGISTERED",
-  "ERR_NO_ROUTE",
   "ERR_CHAT",
   "ERR_CHAT_OPEN",
   "ERR_CHAT_CLOSE",

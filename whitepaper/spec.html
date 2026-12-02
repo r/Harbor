@@ -139,14 +139,14 @@ for await (const ev of window.agent.run({
       so do user policies. The set is small and effect-classified:
     </p>
     <ul>
-      <li><code>model.prompt.local</code> / <code>model.prompt.remote.firstParty</code> / <code>model.prompt.remote.thirdParty</code> — LLM access, distinguishing on-device vs cloud egress</li>
-      <li><code>model.list</code> — list configured providers/models (metadata only)</li>
+      <li><code>model.prompt.local</code> / <code>model.prompt.remote.firstParty</code> / <code>model.prompt.remote.thirdParty</code> / <code>model.prompt.agent</code> — LLM access, distinguishing on-device, cloud egress and the person's own agent</li>
       <li><code>tool.list</code> / <code>tool.call</code> — list and call MCP tools</li>
       <li><code>mcp.server.register</code> — register a website-provided MCP server (BYOC)</li>
       <li><code>browser.read.activeTab</code> / <code>read.element</code> / <code>read.screenshot</code> / <code>read.tabs</code> — page reads</li>
       <li><code>browser.write.interact</code> / <code>write.navigate</code> / <code>write.tabsCreate</code> — page mutations</li>
       <li><code>network.egress.same_origin</code> / <code>network.egress.cross_origin</code> — fetch through the proxy</li>
-      <li><code>agent.register</code> / <code>discover</code> / <code>invoke</code> / <code>delegate.*</code> — multi-agent surface</li>
+      <li><code>agent.run</code> — hand a task to the person's own agent</li>
+      <li><code>chat.open</code> — open the person's chat, pre-loaded with a site's tools</li>
     </ul>
     <p style="color: var(--ink-mute); font-size: var(--t-small);">
       Each action carries metadata (effect tier, locality, reversibility, default
@@ -190,8 +190,8 @@ for await (const ev of window.agent.run({
     </p>
     <p style="color: var(--ink-mute); font-size: var(--t-small);">
       Higher-risk action classes remain gated by extension-level feature flags
-      so users can disable whole capability classes (browser write, tool calling,
-      multi-agent) globally and out-of-band of any per-origin grant.
+      so users can disable whole capability classes (browser write, tool calling)
+      globally and out-of-band of any per-origin grant.
     </p>
 
     <h2 id="threat-model">Threat model, in one paragraph</h2>

@@ -18,12 +18,7 @@ type PermissionScope =
   | 'browser:tabs.read'
   | 'browser:navigate'
   | 'web:fetch'
-  | 'chat:open'
-  | 'agents:register'
-  | 'agents:discover'
-  | 'agents:invoke'
-  | 'agents:message'
-  | 'agents:crossOrigin';
+  | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -173,140 +168,6 @@ type RunEvent =
   | { type: 'final'; output: string; citations?: unknown[] }
   | { type: 'error'; error: ApiError };
 
-// Multi-agent types, as in extension/src/page-api/injected.ts.
-
-interface AgentRegisterOptions {
-  name: string;
-  description?: string;
-  capabilities?: string[];
-  tags?: string[];
-  acceptsInvocations?: boolean;
-  acceptsMessages?: boolean;
-}
-
-interface RegisteredAgent {
-  id: string;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: 'active' | 'suspended' | 'terminated';
-  origin: string;
-  acceptsInvocations: boolean;
-  acceptsMessages: boolean;
-  registeredAt: number;
-  lastActiveAt: number;
-}
-
-interface AgentSummary {
-  id: string;
-  name: string;
-  description?: string;
-  capabilities: string[];
-  tags: string[];
-  status: 'active' | 'suspended' | 'terminated';
-  sameOrigin: boolean;
-  isRemote: boolean;
-}
-
-/** Basic identity and lifecycle state of an agent on the calling origin. */
-type AgentListEntry = Pick<AgentSummary, 'id' | 'name' | 'status'>;
-
-interface AgentDiscoveryQuery {
-  name?: string;
-  capabilities?: string[];
-  tags?: string[];
-  includeSameOrigin?: boolean;
-  includeCrossOrigin?: boolean;
-}
-
-interface AgentInvocationRequest {
-  task: string;
-  input?: unknown;
-  /** Milliseconds to wait for the answer. Default 30000; Harbor caps it at 300000. */
-  timeout?: number;
-}
-
-/** Which site's agent produced an answer. Harbor sets it, never the agent. */
-interface AgentProvenance {
-  source: 'agent';
-  origin: string;
-  agentId: string;
-}
-
-interface AgentInvocationResponse {
-  success: boolean;
-  result?: unknown;
-  error?: { code: string; message: string };
-  executionTime?: number;
-  /** Absent when Harbor answered instead of the agent (not found, refused, timed out). */
-  provenance?: AgentProvenance;
-}
-
-interface AgentMessage {
-  id: string;
-  from: string;
-  to: string;
-  type: 'request' | 'response' | 'event' | 'error';
-  payload: unknown;
-  correlationId?: string;
-  timestamp: number;
-  provenance?: AgentProvenance;
-}
-
-interface PipelineStep {
-  agentId: string;
-  task: string;
-  inputTransform?: string;
-  outputTransform?: string;
-}
-
-interface ParallelTask {
-  agentId: string;
-  task: string;
-  input?: unknown;
-}
-
-interface AgentEvent {
-  type: string;
-  data: unknown;
-  source: string;
-  provenance?: AgentProvenance;
-}
-
-/** `window.agent.agents`. Needs Harbor's multiAgent feature; otherwise every call fails with ERR_FEATURE_DISABLED. */
-interface AgentsApi {
-  register(options: AgentRegisterOptions): Promise<RegisteredAgent>;
-  /** Rejects with ERR_AGENT_NOT_FOUND for an id that isn't registered or is another site's. */
-  unregister(agentId?: string): Promise<void>;
-  getInfo(agentId: string): Promise<RegisteredAgent | null>;
-  discover(query?: AgentDiscoveryQuery): Promise<{ agents: AgentSummary[]; total: number }>;
-  list(): Promise<AgentListEntry[]>;
-  invoke(agentId: string, request: AgentInvocationRequest): Promise<AgentInvocationResponse>;
-  send(agentId: string, payload: unknown): Promise<{ delivered: boolean }>;
-  onMessage(handler: (message: AgentMessage) => void): () => void;
-  /** `request.signal` aborts when the caller stops waiting (timeout, or its page went); a later answer is dropped. */
-  onInvoke(handler: (request: AgentInvocationRequest & { from: string; signal: AbortSignal }) => Promise<unknown>): () => void;
-  subscribe(eventType: string, handler: (event: AgentEvent) => void): Promise<void>;
-  unsubscribe(eventType: string, handler?: (event: AgentEvent) => void): Promise<void>;
-  /** Reaches subscribed agents on this site, and on sites with an agents:crossOrigin grant; `delivered` counts them. */
-  broadcast(eventType: string, data: unknown): Promise<{ delivered: number }>;
-  orchestrate: {
-    pipeline(
-      config: { steps: PipelineStep[] },
-      initialInput: unknown,
-    ): Promise<{ success: boolean; result: unknown; stepResults: unknown[] }>;
-    parallel(
-      config: { tasks: ParallelTask[]; combineStrategy?: 'array' | 'merge' | 'first' },
-    ): Promise<{ success: boolean; results: unknown[]; combined: unknown }>;
-    route(
-      config: { routes: Array<{ condition: string; agentId: string }>; defaultAgentId?: string },
-      input: unknown,
-      task: string,
-    ): Promise<AgentInvocationResponse>;
-  };
-}
-
 /**
  * One typed action in agent.requestCapabilities(). There is no 'tool.call'
  * action: a session can no longer get tool access (HBR-183). A page reaches
@@ -386,8 +247,6 @@ declare global {
         scopes: PermissionScope[];
         reason?: string;
         tools?: string[];
-        /** Required with agents:crossOrigin: the sites whose agents to reach. */
-        agentOrigins?: string[];
       }): Promise<PermissionGrantResult>;
       /**
        * Make a session from grants the site already holds. An optional
@@ -407,7 +266,6 @@ declare global {
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
       browser?: unknown;
       sessions?: unknown;
-      agents: AgentsApi;
       mcp?: unknown;
       chat?: unknown;
     };
