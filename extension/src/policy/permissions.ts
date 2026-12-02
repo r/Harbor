@@ -571,13 +571,22 @@ let promptTools: string[] = [];
 let promptAgentOrigins: string[] = [];
 let promptReason: string | undefined;
 /**
- * Whether Harbor stores a refusal of the current prompt. Only
- * `requestPermissions` does; a prompt the engine raises on its own declines
- * just that call. The page labels its refusing button "Deny" when this is
- * true and "Not now" otherwise. A merged prompt is remembered if any of its
- * requests is, since that request's caller stores the refusal.
+ * Whether `promptReason` is the site's own words (`requestPermissions`'
+ * `reason`). Otherwise it's Harbor's description of the call, and the page
+ * mustn't present it as something the site stated.
  */
-let promptDenyRemembered = false;
+let promptReasonFromSite = false;
+/**
+ * How many requests still waiting on the current prompt store a refusal.
+ * Only `requestPermissions` does; a prompt the engine raises on its own
+ * declines just that call. The page labels its refusing button "Deny" while
+ * this is above zero and "Not now" otherwise. When the last such request
+ * gives up while others still wait, the open prompt is refreshed to say
+ * "Not now" (registerPromptResolver).
+ */
+let promptRememberedCount = 0;
+/** The agent the current prompt names, kept so the prompt can be refreshed. */
+let promptAgentName: string | null = null;
 let promptSessionContext: SessionPromptContext | undefined;
 let pendingPromptResolvers: PromptResolve[] = [];
 /**
@@ -614,7 +623,7 @@ let promptBackendTag: BackendTag | undefined;
  * Other callers (same-origin requests merged into this same prompt, see
  * the "reuse" branch below) and other origins' own prompts are untouched.
  */
-function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): void {
+function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal, remembered = false): void {
   if (!signal) {
     pendingPromptResolvers.push(resolve);
     return;
@@ -627,6 +636,7 @@ function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): v
   // relying on one firing later; never pushed in the first place.
   if (signal.aborted) {
     resolve({ granted: false });
+    if (remembered) releaseRemembered();
     return;
   }
 
@@ -647,10 +657,55 @@ function registerPromptResolver(resolve: PromptResolve, signal?: AbortSignal): v
       const windowId = promptWindowId;
       browserAPI.windows.remove(windowId).catch(() => {});
       clearPromptState();
+    } else if (remembered) {
+      releaseRemembered();
     }
   };
   signal.addEventListener('abort', onAbort);
   pendingPromptResolvers.push(wrapped);
+}
+
+/**
+ * A request that stores a refusal has stopped waiting. If it was the last
+ * one and others still wait, a refusal now stores nothing, so the open
+ * prompt is refreshed to say "Not now" instead of "Deny".
+ */
+function releaseRemembered(): void {
+  if (promptRememberedCount === 0) return;
+  promptRememberedCount -= 1;
+  if (promptRememberedCount === 0 && pendingPromptResolvers.length > 0 && promptWindowId !== null) {
+    refreshPromptWindow().catch(() => {});
+  }
+}
+
+function currentPromptUrl(): string {
+  return buildPromptUrl({
+    origin: promptOrigin ?? '',
+    scopes: promptScopes,
+    reason: promptReason,
+    reasonFromSite: promptReasonFromSite,
+    tools: promptTools,
+    agentOrigins: promptAgentOrigins,
+    sessionContext: promptSessionContext,
+    agentName: promptAgentName,
+    backendTag: promptBackendTag ?? 'builtin',
+    denyRemembered: promptRememberedCount > 0,
+  });
+}
+
+/**
+ * Points the open prompt window at a URL rebuilt from the current prompt
+ * state. Does nothing while the window is still being created. Throws if the
+ * window has gone.
+ */
+async function refreshPromptWindow(): Promise<void> {
+  if (promptWindowId === null) return;
+  const url = currentPromptUrl();
+  const win = await browserAPI.windows.get(promptWindowId, { populate: true });
+  const tab = (win as chrome.windows.Window).tabs?.[0];
+  if (tab?.id) {
+    await browserAPI.tabs.update(tab.id, { url });
+  }
 }
 
 /**
@@ -668,6 +723,7 @@ function buildPromptUrl(opts: {
   origin: string;
   scopes: PermissionScope[];
   reason?: string;
+  reasonFromSite?: boolean;
   tools?: string[];
   agentOrigins?: string[];
   sessionContext?: SessionPromptContext;
@@ -685,7 +741,11 @@ function buildPromptUrl(opts: {
     // docs/ACP_BACKEND_DESIGN.md).
     backendTag: opts.backendTag,
   });
-  if (opts.reason) params.set('reason', opts.reason);
+  if (opts.reason) {
+    params.set('reason', opts.reason);
+    // The page attributes the reason to the site only when the site gave it.
+    if (opts.reasonFromSite) params.set('reasonFrom', 'site');
+  }
   if (opts.denyRemembered) params.set('deny', 'remembered');
   // Names where a model:prompt/model:tools request actually goes when the
   // person has selected an ACP agent — permission-prompt.ts switches those
@@ -719,7 +779,9 @@ function clearPromptState(): void {
   promptTools = [];
   promptAgentOrigins = [];
   promptReason = undefined;
-  promptDenyRemembered = false;
+  promptReasonFromSite = false;
+  promptRememberedCount = 0;
+  promptAgentName = null;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
   const resolvers = pendingPromptResolvers;
@@ -748,11 +810,16 @@ export async function showPermissionPrompt(
   // registerPromptResolver. Optional: callers with nothing of their own to
   // watch (none today) simply never discard early.
   signal?: AbortSignal,
-  // True only when the caller stores a refusal (requestPermissions). The
-  // prompt then labels its refusing button "Deny"; otherwise "Not now".
-  options: { denyRemembered?: boolean } = {},
+  // denyRemembered: true only when the caller stores a refusal
+  // (requestPermissions). The prompt then labels its refusing button "Deny";
+  // otherwise "Not now".
+  // reasonFromSite: true when `reason` is the site's own words. Otherwise
+  // it's Harbor's description of the call, which the prompt doesn't present
+  // as the site's.
+  options: { denyRemembered?: boolean; reasonFromSite?: boolean } = {},
 ): Promise<PermissionPromptResult> {
   const denyRemembered = options.denyRemembered === true;
+  const reasonFromSite = options.reasonFromSite === true;
   console.log('[Permissions] showPermissionPrompt called:', { origin, scopes, hasSessionContext: !!sessionContext });
 
   // Resolved once per call, from the same snapshot: null (agentName) /
@@ -769,44 +836,30 @@ export async function showPermissionPrompt(
     promptScopes = [...new Set([...promptScopes, ...scopes])];
     promptTools = [...new Set([...promptTools, ...(requestedTools || [])])];
     promptAgentOrigins = [...new Set([...promptAgentOrigins, ...(agentOrigins || [])])];
-    if (reason) promptReason = reason;
-    if (denyRemembered) promptDenyRemembered = true;
+    if (reason) {
+      promptReason = reason;
+      promptReasonFromSite = reasonFromSite;
+    }
+    if (denyRemembered) promptRememberedCount += 1;
     if (sessionContext) promptSessionContext = sessionContext;
     // Re-recorded on every merge, same as the URL itself is rebuilt below
     // — a later request for the same origin can find a different live
     // backend than the first one did, and the popup's own URL is updated
     // to match, so the background's own record must track that update.
     promptBackendTag = backendTag;
+    promptAgentName = agentName;
 
-    const promptUrl = buildPromptUrl({
-      origin,
-      scopes: promptScopes,
-      reason: promptReason,
-      tools: promptTools,
-      agentOrigins: promptAgentOrigins,
-      sessionContext: promptSessionContext,
-      agentName,
-      backendTag,
-      denyRemembered: promptDenyRemembered,
-    });
-
-    if (promptWindowId !== null) {
-      try {
-        const win = await browserAPI.windows.get(promptWindowId, { populate: true });
-        const tab = (win as chrome.windows.Window).tabs?.[0];
-        if (tab?.id) {
-          await browserAPI.tabs.update(tab.id, { url: promptUrl });
-        }
-      } catch {
-        // Window may have been closed
-        clearPromptState();
-        // Fall through to open new window below (we'll set promptOrigin and create)
-      }
+    try {
+      await refreshPromptWindow();
+    } catch {
+      // Window may have been closed
+      clearPromptState();
+      // Fall through to open new window below (we'll set promptOrigin and create)
     }
 
     if (promptOrigin === origin) {
       return new Promise<PermissionPromptResult>((resolve) => {
-        registerPromptResolver(resolve, signal);
+        registerPromptResolver(resolve, signal, denyRemembered);
       });
     }
   }
@@ -826,25 +879,17 @@ export async function showPermissionPrompt(
   promptTools = requestedTools ? [...requestedTools] : [];
   promptAgentOrigins = agentOrigins ? [...new Set(agentOrigins)] : [];
   promptReason = reason;
-  promptDenyRemembered = denyRemembered;
+  promptReasonFromSite = reasonFromSite;
+  promptRememberedCount = denyRemembered ? 1 : 0;
   promptSessionContext = sessionContext;
   promptBackendTag = backendTag;
+  promptAgentName = agentName;
 
-  const promptUrl = buildPromptUrl({
-    origin,
-    scopes: promptScopes,
-    reason: promptReason,
-    tools: promptTools,
-    agentOrigins: promptAgentOrigins,
-    sessionContext: promptSessionContext,
-    agentName,
-    backendTag,
-    denyRemembered: promptDenyRemembered,
-  });
+  const promptUrl = currentPromptUrl();
   console.log('[Permissions] Opening permission prompt for', origin);
 
   return new Promise((resolve) => {
-    registerPromptResolver(resolve, signal);
+    registerPromptResolver(resolve, signal, denyRemembered);
 
     const createPromise = browserAPI.windows.create({
       url: promptUrl,
@@ -909,7 +954,9 @@ export function handlePermissionPromptResponse(response: PermissionPromptResult)
   promptTools = [];
   promptAgentOrigins = [];
   promptReason = undefined;
-  promptDenyRemembered = false;
+  promptReasonFromSite = false;
+  promptRememberedCount = 0;
+  promptAgentName = null;
   promptSessionContext = undefined;
   promptBackendTag = undefined;
 }
@@ -940,6 +987,7 @@ export async function requestPermissions(
   signal?: AbortSignal,
 ): Promise<PermissionGrantResult> {
   const { scopes, reason, tools } = options;
+  const reasonFromSite = options.reasonFromHarbor !== true;
 
   // agents:crossOrigin is granted per target site, so a request for it has
   // to say which sites. The other scopes are checked as before.
@@ -978,7 +1026,7 @@ export async function requestPermissions(
       const missingTools = tools.filter((t) => !status.allowedTools?.includes(t));
       if (missingTools.length > 0) {
         // Need to prompt for additional tools
-        const promptResult = await showPermissionPrompt(origin, ['mcp:tools.call'], reason, missingTools, undefined, undefined, signal);
+        const promptResult = await showPermissionPrompt(origin, ['mcp:tools.call'], reason, missingTools, undefined, undefined, signal, { reasonFromSite });
         if (promptResult.granted && promptResult.grantType) {
           return grantPermissions(origin, [], promptResult.grantType, tabId, promptResult.allowedTools, promptResult.backendTag);
         }
@@ -1006,8 +1054,9 @@ export async function requestPermissions(
     undefined,
     missingTargets.length > 0 ? missingTargets : undefined,
     signal,
-    // A refusal here is stored (denyPermissions below), so the prompt says "Deny".
-    { denyRemembered: true },
+    // A refusal here is stored (denyPermissions below), so the prompt says
+    // "Deny". The reason is the page's own unless Harbor supplied it.
+    { denyRemembered: true, reasonFromSite },
   );
 
   if (promptResult.granted && promptResult.grantType) {

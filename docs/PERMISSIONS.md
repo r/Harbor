@@ -140,7 +140,8 @@ When the engine asks, the person answers in Harbor's permission prompt, with a d
 
 - Temporary access lasts ten minutes. Harbor restricts it to the requesting tab when the request carries a tab ID. If concurrent requests from the same origin share a prompt, each requesting tab receives its own grant.
 - Ongoing access lasts until the person revokes the site in the sidebar.
-- A prompt from `agent.requestPermissions()` refuses with **Deny**, which is remembered until revoked. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat), and `agent.requestPermissions()`'s follow-up prompt for extra tools, refuse with **Not now**: it refuses that one request and stores nothing, so the next one asks again. If both kinds of request share one prompt, it says **Deny**, and the refusal is stored for the `agent.requestPermissions()` request.
+- A prompt from `agent.requestPermissions()` refuses with **Deny**, which is remembered until revoked. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat), and `agent.requestPermissions()`'s follow-up prompt for extra tools, refuse with **Not now**: it refuses that one request and stores nothing, so the next one asks again. If both kinds of request share one prompt, it says **Deny** while an `agent.requestPermissions()` request is still waiting, and the refusal is stored for that request; if that request gives up first (its page times out or closes), the open prompt switches to **Not now**.
+- The prompt shows a reason under **Stated reason from** the site only when the site gave it, in `agent.requestPermissions()`. A prompt the engine raises shows Harbor's own description of the call instead, under **Request from** the site (it may quote the site, such as an agent task), or no reason at all. The engine's own decision trace ("matched rule r1") is never shown as the reason.
 
 Persisting a grant only after repeated trusted use, and a separate session-length grant, are designed but not built.
 
@@ -815,12 +816,12 @@ Your agent, the built-in model's settings and developer tools are under **Settin
 
 When a site asks for something you haven't decided on, Harbor opens a prompt that shows:
 
-- the site asking, and its **reason** in its own words (treat it as the site's claim, not Harbor's);
+- the site asking, and its **reason** in its own words (treat it as the site's claim, not Harbor's), or, when Harbor asked on its own, Harbor's description of the request;
 - each capability it wants, with what it means and how risky it is;
 - for tools, which tools; for an agent, which sites it covers;
 - separate actions to deny the request, allow it temporarily, or let the site use the requested capabilities without asking.
 
-The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again. When the prompt says **Not now** instead, Harbor asked because of a rule or a watchdog restriction, not the site's own request, and nothing is remembered: you'll be asked again next time.
+The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again. When the prompt says **Not now** instead, Harbor asked on its own, because the site tried to do something rather than asking for permission first, and nothing is remembered: you'll be asked again next time.
 
 ## Why did Harbor decide that?
 

@@ -92,6 +92,17 @@ describe('permissions.request', () => {
     expect(requestPermissions).not.toHaveBeenCalled();
   });
 
+  it("passes on that Harbor wrote the reason, and nothing else claims it", async () => {
+    vi.mocked(requestPermissions).mockResolvedValue({ granted: false, scopes: {} as never, allowedTools: [] });
+    await route('permissions.request', {
+      origin: ORIGIN, tabId: 3, scopes: ['model:prompt'], reason: 'the page wants to use the Prompt API', reasonFromHarbor: true,
+    });
+    expect(vi.mocked(requestPermissions).mock.calls.at(-1)![1]).toMatchObject({ reasonFromHarbor: true });
+
+    await route('permissions.request', { origin: ORIGIN, tabId: 3, scopes: ['model:prompt'], reason: 'x', reasonFromHarbor: 'yes' });
+    expect(vi.mocked(requestPermissions).mock.calls.at(-1)![1]).not.toHaveProperty('reasonFromHarbor');
+  });
+
   it('rejects the retired address-bar scopes without prompting', async () => {
     // Harbor has no address-bar feature, so these scopes would grant nothing.
     for (const scope of ['addressBar:suggest', 'addressBar:context', 'addressBar:history', 'addressBar:execute']) {

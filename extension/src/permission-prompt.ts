@@ -35,6 +35,9 @@ const params = new URLSearchParams(window.location.search);
 const origin = params.get('origin') || 'Unknown';
 const scopesParam = params.get('scopes') || '';
 const reason = params.get('reason') || '';
+// Present only when the reason is the site's own words (agent.requestPermissions()).
+// Otherwise it's Harbor's description of the request.
+const reasonFromSite = params.get('reasonFrom') === 'site';
 const toolsParam = params.get('tools') || '';
 const agentOriginsParam = params.get('agentOrigins') || '';
 const sessionName = params.get('sessionName') || '';
@@ -120,7 +123,7 @@ if (reason) {
   const reasonLabel = document.getElementById('reason-label');
   if (reasonContainer && reasonEl && reasonLabel) {
     reasonContainer.hidden = false;
-    reasonLabel.textContent = `Stated reason from ${site}`;
+    reasonLabel.textContent = reasonFromSite ? `Stated reason from ${site}` : `Request from ${site}`;
     reasonEl.textContent = reason;
   }
 }

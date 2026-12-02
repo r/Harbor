@@ -95,7 +95,7 @@ When you visit a website that uses the Web Agent API, it may request permissions
    - **Allow for 10 minutes** — Temporary permission, for the requesting tab
    - **Allow these permissions for this site without asking** — Lasts until you revoke it in the sidebar
    - **Deny** — Refuse, and remember it, so the site doesn't keep asking
-   - **Not now** — Shown instead of Deny when Harbor asked because of a rule or a watchdog restriction. Refuses this request only; nothing is remembered
+   - **Not now** — Shown instead of Deny when Harbor asked on its own, when the site tried to do something rather than asking for permission first. Refuses this request only; nothing is remembered
 
 ### In the Sidebar
 
