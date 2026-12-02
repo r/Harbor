@@ -78,6 +78,11 @@ export interface PermissionStatus {
 export interface RequestPermissionsOptions {
   scopes: PermissionScope[];
   reason?: string;
+  /**
+   * `reason` is Harbor's own text, not the site's (LanguageModel.create()'s
+   * consent step). The prompt then doesn't present it as the site's words.
+   */
+  reasonFromHarbor?: boolean;
   tools?: string[];
 }
 

@@ -181,7 +181,9 @@ This is the biggest design and security lift. Don't conflate it with anything el
 - A separate API surface (`harbor.driver.*`) that can drive any tab while the mode is active.
 - This is best built as a **separate extension** that depends on Harbor, so the regular Harbor extension's security boundary stays narrow.
 
-### Phase E — Non-browser consumers (the SDK lane)
+### Phase E — Non-browser consumers (the client lane)
+
+This lane is for native and server apps. Web pages don't need a library: they call the standards (`LanguageModel`, `document.modelContext`) and Harbor's experimental Agent API (`window.agent`) directly.
 
 - Local WebSocket on `bridge-rs` with a pairing handshake.
 - `@harbor/client` npm package with the same shape as the page-facing API where it makes sense.

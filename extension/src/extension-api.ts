@@ -349,6 +349,10 @@ async function handlePermissionsRequest(payload: unknown, signal?: AbortSignal):
       {
         scopes: scopes as PermissionScope[],
         reason: reason as string | undefined,
+        // Only ever narrows attribution: true stops the prompt calling the
+        // reason the site's. Set by Harbor's own ensureConsent, never by
+        // the page (handlePermissionsRequest builds its payload by field).
+        ...(p.reasonFromHarbor === true ? { reasonFromHarbor: true } : {}),
         tools: tools as string[] | undefined,
       },
       readTabId(p),

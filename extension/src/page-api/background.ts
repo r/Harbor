@@ -69,6 +69,7 @@ import {
 } from './handlers';
 import { browserAPI } from '../browser-compat';
 import { withMcpToolHints, withToolHints } from './tool-hints';
+import { toolId } from './tool-id';
 
 const PORT_NAME = 'harbor-page-api';
 
@@ -327,12 +328,10 @@ async function handleAgentRun(
       // same gate as its page tools, so they're left out here.
       tools = (toolsResult.tools || []).filter(t => !t.serverId.startsWith('site:'));
 
-      // Offer only the tools the site was granted. No allowlist means no tools.
-      const permissions = await getPermissions(ctx.origin, ctx.tabId);
-      tools = tools.filter(t =>
-        permissions.allowedTools.includes(t.name) ||
-        permissions.allowedTools.includes(`${t.serverId}/${t.name}`)
-      );
+      // Offer only the tools the site was granted, each named `serverId/name`.
+      // No allowlist means no tools.
+      const allowed = new Set((await getPermissions(ctx.origin, ctx.tabId)).allowedTools);
+      tools = tools.filter(t => allowed.has(toolId(t.serverId, t.name)));
     }
 
     // The calling page's own tools (document.modelContext). They need no

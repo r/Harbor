@@ -91,10 +91,11 @@ When you visit a website that uses the Web Agent API, it may request permissions
    - `mcp:tools.list` — Let your agent see your installed tools for this site
    - `mcp:tools.call` — Let your agent use your installed tools for this site
    - `browser:activeTab.read` — Read the current page
-3. **Grant or Deny**:
-   - **Allow Once** — Temporary permission (expires when you close the tab)
-   - **Always Allow** — Persistent permission for this site
-   - **Deny** — Block the request
+3. **Allow or refuse**:
+   - **Allow for 10 minutes** — Temporary permission, for the requesting tab
+   - **Allow these permissions for this site without asking** — Lasts until you revoke it in the sidebar
+   - **Deny** — Refuse, and remember it, so the site doesn't keep asking
+   - **Not now** — Shown instead of Deny when Harbor asked on its own, when the site tried to do something rather than asking for permission first. Refuses this request only; nothing is remembered
 
 ### In the Sidebar
 

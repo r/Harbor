@@ -25,6 +25,7 @@ import { initOutsideAgentsSection } from './sidebar-outside-agents';
 import { initAgentTurnsSection } from './sidebar-agent-turns';
 import { AgentFormState } from './agent-form-state';
 import { buildAgentPresetDocsHint } from './agent-preset-docs-hint';
+import { toolDisplayName } from './page-api/tool-id';
 
 type SecretDecl = { name: string; label: string; type?: 'text' | 'password' };
 
@@ -1738,7 +1739,7 @@ function renderPermissions(permissions: PermissionStatusEntry[]): void {
     let toolsHtml = '';
     if (perm.allowedTools && perm.allowedTools.length > 0) {
       const toolBadges = perm.allowedTools.map((tool) => {
-        const toolName = tool.split('/')[1] || tool;
+        const toolName = toolDisplayName(tool);
         return `<span class="permission-tool-badge">${escapeHtml(toolName)}</span>`;
       }).join('');
 

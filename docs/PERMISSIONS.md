@@ -134,7 +134,9 @@ When the engine asks, the person answers in Harbor's permission prompt, with a d
 
 - Temporary access lasts ten minutes. Harbor restricts it to the requesting tab when the request carries a tab ID. If concurrent requests from the same origin share a prompt, each requesting tab receives its own grant.
 - Ongoing access lasts until the person revokes the site in the sidebar.
-- *Deny* is remembered until revoked when the prompt came from `agent.requestPermissions()`. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat) stores only a grant; denying it refuses that one call and stores nothing.
+- A prompt from `agent.requestPermissions()` refuses with **Deny**, which is remembered until revoked. A prompt the engine raises on its own (an `ask` rule, a watchdog restriction, a page's chat), and `agent.requestPermissions()`'s follow-up prompt for extra tools, refuse with **Not now**: it refuses that one request and stores nothing, so the next one asks again. If both kinds of request share one prompt, it says **Deny** while an `agent.requestPermissions()` request is still waiting, and the refusal is stored for that request; if that request gives up first (its page times out or closes), the open prompt switches to **Not now**.
+- A shared prompt shows only what its waiting requests ask for. When one gives up, the open prompt is refreshed without its scopes, tools, sites and reason, and an answer grants none of that request's tools or sites even if it arrives before the refresh; when none is left, the prompt closes.
+- The prompt shows a reason under **Stated reason from** the site only when the site gave it, in `agent.requestPermissions()`. A prompt the engine raises shows Harbor's own description of the call instead, under **Request from** the site (it may quote the site, such as an agent task), or no reason at all. The engine's own decision trace ("matched rule r1") is never shown as the reason.
 
 Persisting a grant only after repeated trusted use, and a separate session-length grant, are designed but not built.
 
@@ -390,7 +392,7 @@ For page calls, Harbor enforces `deny` (safety floor, policy rules, a denied ori
 
 The engine treats a write that can't be undone as needing a preview even when the origin holds a grant. Navigating the active tab (`browser.write.navigate`) doesn't count as one: it's reversible, since the person can navigate back. So once a site holds `browser:navigate`, later calls go through without another prompt. An "Allow once" grant covers only the tab that granted it, for ten minutes; another tab on the same site is asked again. If that tab also chooses Allow once, both tabs keep their grants, each running out ten minutes after its own answer (`policy/once-grants.ts`).
 
-A site's tool allowlist is deny-by-default: a site with no allowlist may call no tools.
+A site's tool allowlist is deny-by-default: a site with no allowlist may call no tools. It names each tool as `serverId/toolName`, the form a site passes in `requestPermissions({ tools })`; a bare tool name grants nothing, and `requestPermissions` drops it before asking. Harbor checks the allowlist when `agent.run` picks the tools to offer, and again for each call.
 
 If you're building a page, open Harbor's sidebar's **Activity** section to see every decision for your origin and the reason for it.
 
@@ -806,12 +808,12 @@ Your agent, the built-in model's settings and developer tools are under **Settin
 
 When a site asks for something you haven't decided on, Harbor opens a prompt that shows:
 
-- the site asking, and its **reason** in its own words (treat it as the site's claim, not Harbor's);
+- the site asking, and its **reason** in its own words (treat it as the site's claim, not Harbor's), or, when Harbor asked on its own, Harbor's description of the request;
 - each capability it wants, with what it means and how risky it is;
 - for tools, which tools; for an agent, which sites it covers;
 - separate actions to deny the request, allow it temporarily, or let the site use the requested capabilities without asking.
 
-The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again.
+The primary action grants ten minutes of access. Ongoing access lasts until you revoke it in **Site permissions**. **Deny** is remembered, so the site doesn't keep asking; revoke it to be asked again. When the prompt says **Not now** instead, Harbor asked on its own, because the site tried to do something rather than asking for permission first, and nothing is remembered: you'll be asked again next time.
 
 ## Why did Harbor decide that?
 

@@ -17,6 +17,7 @@ import type { LabelSet } from '../../policy/labels';
 import { showPermissionPrompt } from '../../policy/permissions';
 import { grantPermissions } from '../../policy/permissions';
 import { Audit } from '../../policy/audit';
+import { toolId } from '../../page-api/tool-id';
 
 const DEBUG = false;
 
@@ -169,8 +170,13 @@ export async function checkAction(
     return denialFor(decision);
   }
 
-  const promptReason = options.reason ?? decision.reason;
-  const promptTools = options.resource?.tool ? [options.resource.tool] : undefined;
+  // Harbor's description of the call. The decision's own reason is the
+  // engine's trace ("matched rule r1"), not something to show a person.
+  const promptReason = options.reason;
+  // The prompt grants tools by identity, `serverId/name`, as the allowlist stores them.
+  const promptTools = options.resource?.tool && options.resource.server
+    ? [toolId(options.resource.server, options.resource.tool)]
+    : undefined;
   const promptResult = await showPermissionPrompt(ctx.origin, [scopeForPrompt], promptReason, promptTools);
 
   if (promptResult.granted && promptResult.grantType) {

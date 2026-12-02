@@ -27,6 +27,7 @@ import type { TypedAction } from './actions';
 import { onceGrantLive } from './once-grants';
 import type { OriginGrantOutcome, OriginGrantResolver, PolicyResource } from './engine';
 import type { PermissionScope } from '../agents/types';
+import { toolId } from '../page-api/tool-id';
 
 // =============================================================================
 // Storage shape (matches the legacy `permissions.ts` layout)
@@ -145,10 +146,11 @@ export async function lookupOriginGrant(
 
   const now = Date.now();
 
-  // Tool-call short-circuit: if the tool isn't in the allowlist, we don't
-  // grant regardless of the umbrella `mcp:tools.call` scope.
+  // Tool-call short-circuit: if the tool isn't in the allowlist, as
+  // `serverId/name`, we don't grant regardless of the umbrella
+  // `mcp:tools.call` scope. A call that names no server matches nothing.
   if (action === 'tool.call' && resource?.tool) {
-    if (!stored.allowedTools.includes(resource.tool)) {
+    if (!resource.server || !stored.allowedTools.includes(toolId(resource.server, resource.tool))) {
       // If `mcp:tools.call` is denied at the origin, surface that;
       // otherwise just say "no opinion" so the engine continues to ask.
       const callScope = stored.scopes['mcp:tools.call'];
