@@ -152,7 +152,7 @@ Harbor decides whether a site may use the person's agent. It doesn't decide how 
 ### 6. Fit with other agent-side work
 
 - **One loop, two backends.** Harbor has more than one `agent.run` implementation today, and consolidating them is planned. The consolidated loop should sit behind a backend interface: run a task with this origin's allowed tools, stream events, honour a cancel signal. The built-in model loop is one backend, and ACP is the second. The grant checks, the feature flag and event delivery to the page stay outside both backends, so they apply to every run.
-- **The Harbor SDK** doesn't change. Pages see the same Web Agent API whichever backend runs.
+- **The page API** doesn't change. Pages see the same `LanguageModel`, `document.modelContext` and `window.agent` whichever backend runs.
 - **Agent-to-company protocols** such as the Personal Agent Protocol are a different layer: how the user's agent reaches a company. ACP is how Harbor reaches the user's agent. Nothing here depends on them.
 
 ## Build plan, after approval
