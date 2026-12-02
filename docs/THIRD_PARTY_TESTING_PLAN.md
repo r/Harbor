@@ -103,7 +103,7 @@ mock.agent.runOutput = 'Task done';
 // Now app code that uses LanguageModel / window.agent runs against mocks
 ```
 
-**Out of scope for v1:** Full fidelity for every API (e.g. browser tabs, BYOC, multi-agent). Focus on the most common paths: permissions, text session, tools list/call, `agent.run`.
+**Out of scope for v1:** Full fidelity for every API (e.g. browser tabs, BYOC). Focus on the most common paths: permissions, text session, tools list/call, `agent.run`.
 
 ---
 
