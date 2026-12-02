@@ -124,6 +124,15 @@ describe('agent.run asks the model whether it needs tools before offering them',
     expect(JSON.stringify(chats[0].messages)).toContain('Always check the clock.');
   });
 
+  it("sends the deciding turn with the page's origin and tab, and the run's signal and label flow", async () => {
+    await run([CLOCK], call => (call === 1 ? { content: 'NO' } : { content: 'Topeka.' }));
+    const [decide, answer] = mocks.harborRequest.mock.calls.filter(([m]) => m === 'llm.chat');
+    expect(decide[1]).toMatchObject({ origin: 'https://site.example', tabId: 3 });
+    expect(decide[2].signal).toBeInstanceOf(AbortSignal);
+    expect(decide[2].labelFlow).toBeInstanceOf(LabelFlow);
+    expect(decide[2].labelFlow).toBe(answer[2].labelFlow);
+  });
+
   it('makes no deciding call when the run has no tools', async () => {
     const { chats } = await run([], () => ({ content: 'Topeka.' }));
     expect(chats).toHaveLength(1);

@@ -1,5 +1,6 @@
 import { LabelFlow } from '../../policy/label-flow';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isToolDecisionTurn } from './tool-decision-turn';
 
 const mocks = vi.hoisted(() => ({
   harborRequest: vi.fn(), hasPermission: vi.fn(), getFeatureFlags: vi.fn(),
@@ -71,7 +72,7 @@ describe('agent.run receiving boundary', () => {
     await run();
     expect(mocks.harborRequest).toHaveBeenCalledWith('mcp.listTools',
       { origin: 'https://example.test', tabId: 1 }, expect.anything());
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools).toHaveLength(1);
     expect(modelCall?.[1].tools[0].name).toBe('clock_time');
   });
@@ -84,7 +85,7 @@ describe('agent.run receiving boundary', () => {
     });
     await run();
     expect(mocks.pageToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['page_example_test_go_to']);
   });
 
@@ -97,7 +98,7 @@ describe('agent.run receiving boundary', () => {
       ],
     });
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools.map((t: { description: string }) => t.description)).toEqual([
       'From example.test: Where the reader is. The site says this tool only reads, changing nothing.',
       'From example.test: Scroll to an anchor',
@@ -109,7 +110,7 @@ describe('agent.run receiving boundary', () => {
     mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
     await run();
     expect(mocks.siteToolsForAgent).toHaveBeenCalledWith('https://example.test', 1);
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name)).toEqual(['site_example_test_shop_search']);
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search');
   });
@@ -120,7 +121,7 @@ describe('agent.run receiving boundary', () => {
       inputSchema: { type: 'object' }, outputSchema: { type: 'object' }, annotations: { readOnlyHint: true, openWorldHint: false },
     }]);
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools[0].description).toBe('From example.test: Search. The site says this tool only reads, changing nothing; stays within the site.');
     expect(Object.keys(modelCall?.[1].tools[0]).sort()).toEqual(['description', 'input_schema', 'name']);
   });
@@ -132,7 +133,7 @@ describe('agent.run receiving boundary', () => {
       : { content: 'ok' });
     mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
     await run();
-    const modelCall = mocks.harborRequest.mock.calls.find(([method]) => method === 'llm.chat');
+    const modelCall = mocks.harborRequest.mock.calls.find(([method, payload]) => method === 'llm.chat' && !isToolDecisionTurn(payload));
     expect(modelCall?.[1].tools.map((t: { name: string }) => t.name).sort()).toEqual(['clock_time', 'site_example_test_shop_search']);
   });
 

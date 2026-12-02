@@ -267,7 +267,7 @@ agent.run()
 **Purpose**: Allow the person's agent, while working for this origin, to see the person's installed MCP tools. The origin itself never gets this list; only the agent does, inside `agent.run()`.
 
 **Capabilities Granted**:
-- The built-in `agent.run()` lists the person's installed MCP tools and offers them to the model
+- The built-in `agent.run()` lists the person's installed MCP tools and offers them to the model, unless the model first says, with no tools offered, that the task needs none
 - Read tool names, descriptions, and input schemas (seen by the agent, not the page)
 
 **User-Facing Description**: "Let your agent see your installed tools for this site"

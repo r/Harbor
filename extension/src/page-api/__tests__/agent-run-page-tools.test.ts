@@ -1,5 +1,6 @@
 import { LabelFlow } from '../../policy/label-flow';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { isToolDecisionTurn, NEEDS_TOOLS } from './tool-decision-turn';
 
 // Harbor's built-in agent.run loop calls the page's own tools
 // (document.modelContext) as `page:<host>/<tool>`. They need no MCP grant:
@@ -49,6 +50,7 @@ async function run(tools: unknown[], modelTurn: (call: number) => unknown, maxTo
   const mcpCalls: unknown[] = [];
   mocks.harborRequest.mockImplementation(async (method: string, payload: ChatPayload) => {
     if (method === 'llm.chat') {
+      if (isToolDecisionTurn(payload)) return NEEDS_TOOLS;
       chats.push(structuredClone(payload));
       return modelTurn(++chatCalls);
     }
