@@ -254,6 +254,19 @@ describe('agent.run receiving boundary', () => {
     ]);
   });
 
+  it("sends Harbor's default system prompt when the page sends none, with no tools offered", async () => {
+    let first: Array<{ role: string; content: string }> | undefined;
+    mocks.harborRequest.mockImplementation(async (method, params) => {
+      if (method === 'mcp.listTools') return { tools: [] };
+      first ??= structuredClone(params.messages);
+      return { content: 'Topeka.' };
+    });
+    await receive({ id: 'default-prompt', type: 'agent.run', origin: 'https://example.test',
+      payload: { task: "What's the capital of Kansas?" } });
+    expect(first?.[0].role).toBe('system');
+    expect(first?.[0].content).toMatch(/^You are a helpful assistant\. Answer directly from your own knowledge whenever you can\. Call a tool only when/);
+  });
+
   it("sends the page's own system prompt in place of Harbor's default", async () => {
     let first: Array<{ role: string; content: string }> | undefined;
     mocks.harborRequest.mockImplementation(async (method, params) => {

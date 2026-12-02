@@ -96,8 +96,10 @@ async function promptRevoked(origin: string, tabId: number | undefined, emit: (e
  * calling. Measured against "You are a helpful assistant that can use tools
  * to help users." on llama3.2, qwen2.5:3b, qwen3-coder:30b and gpt-oss:20b,
  * it called a tool exactly when the task needed one as often or more on
- * each, with no extra model call. A tool-less deciding turn before the loop
- * was tried and dropped: it cost a call and lost tool tasks on larger models.
+ * each, with no extra model call. Tool-less turns that decide before the
+ * loop were tried and dropped: each added model calls, a YES/NO turn lost
+ * tool tasks on the small models, and an "answer, or ask for tools" turn
+ * lost them on the larger ones.
  */
 const DEFAULT_SYSTEM_PROMPT = 'You are a helpful assistant. Answer directly from your own knowledge whenever you can. '
   + "Call a tool only when the request needs something you can't know or do yourself, such as the current date or time, "
