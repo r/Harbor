@@ -1,16 +1,17 @@
 // A page's own tools, entirely through the WebMCP draft's surface
-// (document.modelContext.registerTool/getTools/executeTool — HBR-180), with
-// no Harbor permission and no round trip through the background: a page
+// (document.modelContext.registerTool/getTools/executeTool), with no
+// Harbor permission and no round trip through the background: a page
 // registers a tool, lists it, and calls it directly. This is the
-// replacement for `window.agent.tools.list()`/`call()`, which HBR-183
-// removes with no alias; this test also checks that the removal landed,
-// along with the removal of `window.agent.agents` entirely. It also
-// drives the page through a real back/forward-cache Back round, checking
-// that the page's tools resync and that Harbor's own background still
-// answers for real afterward.
+// replacement for the removed `window.agent.tools.list()`/`call()`, with
+// no alias; this test also checks that the removal landed, along with
+// the removal of `window.agent.agents` entirely. It also drives the
+// page through a real back/forward-cache Back round, checking that the
+// page's tools resync and that Harbor's own background still answers
+// for real afterward.
 //
-// Needs no model, no bridge and no MCP server — LanguageModel.availability()
-// never refuses, so it answers without either.
+// Needs no model, no bridge and no MCP server — agent.mcp.discover()
+// only reads the page's own declared MCP servers, so it answers
+// without either.
 //
 // Requires: the Firefox extension built (npm run build from extension/).
 //
@@ -218,30 +219,38 @@ try {
   console.log('PASS: the page\'s own tool resynced and answered after the bfcache restore.');
 
   // The restored page's port to Harbor's background must still answer for
-  // real, not just pass by returning a permission denial (see
-  // docs/agent-workflow.md's "Known pitfalls" on tests passing without
-  // Harbor actually answering). LanguageModel.availability() never
-  // refuses on a missing permission, so a real resolved value here shows
-  // the round trip to the background survived the restore.
+  // real, not just pass by returning a success that was actually
+  // produced by swallowing a failure (see docs/agent-workflow.md's
+  // "Known pitfalls" on tests passing without Harbor actually
+  // answering). LanguageModel.availability() looks like that kind of
+  // check, but isn't one: its page-side wrapper catches every
+  // sendRequest failure, including a dead port's eventual request
+  // timeout, and resolves 'unavailable' regardless — so it would pass
+  // here even if the restore left the port broken.
+  // agent.mcp.discover() needs no model, no bridge and no permission
+  // (its handler only reads this page's own <link rel="mcp-server">
+  // tags — see extension/src/agents/handlers/mcp-website.ts), and its
+  // page-side wrapper does not catch a failed sendRequest, so a dead
+  // port surfaces here as a real rejection instead of a quiet pass.
   await restored(`
-    window.__e2eAvailability = null;
+    window.__e2eDiscover = null;
     (async () => {
-      try { window.__e2eAvailability = { ok: true, result: await LanguageModel.availability() }; }
-      catch (e) { window.__e2eAvailability = { ok: false, error: e.message }; }
+      try { window.__e2eDiscover = { ok: true, result: await window.agent.mcp.discover() }; }
+      catch (e) { window.__e2eDiscover = { ok: false, error: e.message }; }
     })();
     true
   `);
-  let availabilityState = null;
-  for (let i = 0; i < 50 && availabilityState === null; i++) {
-    const raw = await restored('JSON.stringify(window.__e2eAvailability)');
-    if (raw !== 'null') availabilityState = JSON.parse(raw);
+  let discoverState = null;
+  for (let i = 0; i < 50 && discoverState === null; i++) {
+    const raw = await restored('JSON.stringify(window.__e2eDiscover)');
+    if (raw !== 'null') discoverState = JSON.parse(raw);
     else await sleep(100);
   }
-  assert.equal(availabilityState.ok, true,
-    `LanguageModel.availability() must resolve, not reject, after the bfcache restore: ${JSON.stringify(availabilityState)}`);
-  assert.ok(['available', 'unavailable'].includes(availabilityState.result),
-    `LanguageModel.availability() must give a real answer after restore, not a permission denial: ${JSON.stringify(availabilityState)}`);
-  console.log(`PASS: LanguageModel.availability() answered '${availabilityState.result}' after the bfcache restore — a real Harbor answer, not a permission denial.`);
+  assert.equal(discoverState.ok, true,
+    `agent.mcp.discover() must resolve, not reject, after the bfcache restore — the port to Harbor's background must still be alive: ${JSON.stringify(discoverState)}`);
+  assert.deepEqual(discoverState.result, [],
+    `agent.mcp.discover() must give a real answer after restore: ${JSON.stringify(discoverState)}`);
+  console.log('PASS: agent.mcp.discover() answered for real after the bfcache restore — the port to Harbor\'s background survived.');
 
   console.log('\nPASS: a page\'s own tools work entirely through document.modelContext (registerTool/getTools/executeTool), with no Harbor permission.');
 } catch (error) {
