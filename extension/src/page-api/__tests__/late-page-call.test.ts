@@ -213,6 +213,18 @@ describe('creating a session the page gave up on', () => {
   });
 });
 
+describe('a browser session the site holds no grant for', () => {
+  it('is refused before Harbor checks or records it, and no session is made', async () => {
+    const page = connectPort(`${ORIGIN}/page`);
+    const reply = await page.reply(page.send('agent.sessions.create', { capabilities: { browser: ['read'] } }));
+    expect(reply.ok).toBe(false);
+    expect(reply.error?.code).toBe('ERR_PERMISSION_DENIED');
+    expect(showPermissionPrompt).not.toHaveBeenCalled();
+    const listed = await page.request('agent.sessions.list', {});
+    expect(listed.result).toEqual([]);
+  });
+});
+
 describe("a streaming prompt whose caller's signal aborted", () => {
   it('never reaches the model', async () => {
     await loadRules([{ id: 'confirm', effect: 'ask', principal: { origin: '*' }, action: 'model.prompt.local' }]);

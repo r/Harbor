@@ -174,6 +174,13 @@ describe('creating an explicit session with browser capabilities', () => {
     expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.create');
   });
 
+  it('refuses a browser capability it does not know, without a permission lookup', async () => {
+    mocks.hasPermission.mockResolvedValue(true);
+    const res = await handleSessionsCreate(ctx('agent.sessions.create', { capabilities: { browser: ['bogus'] } }));
+    expect(res).toMatchObject({ ok: false, error: { code: 'ERR_INVALID_REQUEST', message: 'Unknown browser capability: bogus' } });
+    expect(mocks.harborRequest.mock.calls.map(([method]) => method)).not.toContain('session.create');
+  });
+
   it('creates a session requesting browser access the origin has granted', async () => {
     mocks.hasPermission.mockResolvedValue(true);
     const res = await handleSessionsCreate(ctx('agent.sessions.create', { capabilities: { browser: ['read', 'interact'] } }));

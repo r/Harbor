@@ -53,7 +53,13 @@ export async function handleSessionsCreate(ctx: RequestContext): HandlerResponse
     requiredScopes.push('model:prompt');
   }
   for (const access of options.capabilities.browser ?? []) {
-    requiredScopes.push(BROWSER_CAPABILITY_SCOPES[access]);
+    // The payload comes from the page, so a value outside the three is
+    // possible; refuse it rather than look up a grant for nothing.
+    const scope = Object.hasOwn(BROWSER_CAPABILITY_SCOPES, access) ? BROWSER_CAPABILITY_SCOPES[access] : undefined;
+    if (!scope) {
+      return errorResponse(ctx.id, 'ERR_INVALID_REQUEST', `Unknown browser capability: ${String(access)}`);
+    }
+    requiredScopes.push(scope);
   }
 
   // A switch of the person's agent while this runs (including during

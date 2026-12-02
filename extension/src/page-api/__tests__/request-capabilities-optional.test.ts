@@ -149,6 +149,18 @@ describe('agent.requestCapabilities with optional capabilities', () => {
     expect(created(requests).browser).toEqual(['screenshot']);
   });
 
+  it('keeps read access alongside a screenshot when the site asks for both', async () => {
+    const { agent, requests } = loadPage(harborHolding({
+      'browser:activeTab.read': 'granted-always',
+      'browser:activeTab.screenshot': 'granted-always',
+    }));
+    await agent.requestCapabilities({
+      require: [{ action: 'model.prompt.local' }],
+      optional: [{ action: 'browser.read.activeTab' }, { action: 'browser.read.screenshot' }],
+    });
+    expect(created(requests).browser).toEqual(['read', 'screenshot']);
+  });
+
   it("doesn't look up grants when nothing is optional", async () => {
     const { agent, requests } = loadPage(harborHolding({}));
     await agent.requestCapabilities({ require: [{ action: 'model.prompt.local' }] });
