@@ -332,7 +332,7 @@ export function ruleMatches(rule: CompiledRule, input: RuleMatchInput): boolean 
  *
  * Recognized patterns:
  *
- *   - `Tool(server/tool)`              → `tool.call` on that tool, split at the first `/`
+ *   - `Tool(server/tool)`               →`tool.call` on that tool, split at the first `/`
  *   - `Tool(server/*)`, `Tool(server)`  → any tool from that server (server may be a glob)
  *   - `Tool(*)`                         → any tool call
  *   - `Tool(*:remote_write)`            → any tool with the remote_write tag

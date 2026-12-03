@@ -61,6 +61,22 @@ describe('compileDocument', () => {
     expect(rules.length).toBe(2);
   });
 
+  it('a deny rule in a policy file names a dotted tool on a page server, and malformed Tool() rules are dropped', () => {
+    const doc: PolicyDocument = {
+      version: 2,
+      deny: ['Tool(page:example.com/cart.add)', 'Tool(page:example.com/)', 'Tool(*:)'],
+    };
+    const rules = __testing.compileDocument(doc, 'managed');
+    expect(rules.length).toBe(1);
+    const call = (tool: string): RuleMatchInput => ({
+      principal: { origin: 'https://example.com' },
+      action: 'tool.call',
+      resource: { server: 'page:example.com', tool },
+    });
+    expect(ruleMatches(rules[0], call('cart.add'))).toBe(true);
+    expect(ruleMatches(rules[0], call('cart.remove'))).toBe(false);
+  });
+
   it('orders rules deny → ask → preview → allow → typed', () => {
     const doc: PolicyDocument = {
       version: 2,
