@@ -378,22 +378,26 @@ export function parseDSLString(input: string, baseEffect: RuleEffect, idHint: st
 function parseToolDSL(id: string, effect: RuleEffect, principal: Principal, arg: string): Rule | null {
   // arg forms:
   //   *            → all tool calls
-  //   *:tag        → any tool with this tag (tag is word characters only)
+  //   *:tag        → any tool with this tag (letters, digits, "_" and "-")
   //   server/tool  → one tool, by its identity (`tool-id.ts`), split at the first "/"
   //   server/*     → all tools from server
   //   server       → all tools from server; server may be a glob, like page:*
   //
   // Tool names may contain "." and "/", and server IDs contain "." and ":"
   // (page:example.com), so "/" is the only separator that works for both.
+  // A malformed argument returns null, so the store warns and drops the rule
+  // rather than keeping one that silently matches nothing.
   if (arg === '*' || arg === '') {
     return { id, effect, principal, action: 'tool.call' };
   }
-  const tag = /^\*:(\w+)$/.exec(arg);
-  if (tag) {
+  if (arg.startsWith('*:')) {
+    const tag = /^\*:([\w-]+)$/.exec(arg);
+    if (!tag) return null;
     return { id, effect, principal, action: 'tool.call', resource: { server: '*', toolTags: [tag[1]] } };
   }
   if (arg.includes('/')) {
-    const parts = parseToolId(arg);
+    const slash = arg.indexOf('/');
+    const parts = parseToolId(`${arg.slice(0, slash).trim()}/${arg.slice(slash + 1).trim()}`);
     if (!parts) return null;
     return {
       id,
@@ -402,6 +406,12 @@ function parseToolDSL(id: string, effect: RuleEffect, principal: Principal, arg:
       action: 'tool.call',
       resource: { server: parts.serverId, tool: parts.name },
     };
+  }
+  if (arg.includes('.') && !arg.includes(':')) {
+    // Most likely the old Tool(server.tool) form, which now names a server.
+    console.warn(
+      `[Harbor Policy] Tool(${arg}) names every tool on a server called "${arg}". To name one tool, write Tool(server/tool).`,
+    );
   }
   return {
     id,

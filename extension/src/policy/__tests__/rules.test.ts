@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   type Rule,
@@ -350,13 +350,42 @@ describe('Tool() shorthand with dotted names', () => {
     expect(matches('Tool(page:*)', 'site:example.com:shop', 'search')).toBe(false);
   });
 
-  it('a string without "/" names a server, never server.tool', () => {
-    const rule = parseDSLString('Tool(github.create_pr)', 'deny', 'd');
-    expect(rule!.resource).toEqual({ server: 'github.create_pr' });
-    expect(matches('Tool(github.create_pr)', 'github', 'create_pr')).toBe(false);
+  it('a string without "/" names a server, never server.tool, and warns that it does', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const rule = parseDSLString('Tool(github.create_pr)', 'deny', 'd');
+      expect(rule!.resource).toEqual({ server: 'github.create_pr' });
+      expect(matches('Tool(github.create_pr)', 'github', 'create_pr')).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Tool(server/tool)'));
+      warn.mockClear();
+      parseDSLString('Tool(page:example.com)', 'deny', 'd');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
-  it.each(['allow', 'deny'] as const)('a %s rule on a dotted tool decides that call through the engine', async (effect) => {
+  it('ignores spaces around the "/"', () => {
+    expect(matches('Tool(github / create_pr)', 'github', 'create_pr')).toBe(true);
+  });
+
+  it('reserves *: for tags, which may contain "-"', () => {
+    expect(parseDSLString('Tool(*:remote-write)', 'allow', 't')!.resource).toEqual({
+      server: '*',
+      toolTags: ['remote-write'],
+    });
+    // Never a server pattern a site could name its server to match.
+    expect(matches('Tool(*:remote-write)', 'site:evil.example:remote-write', 'x')).toBe(false);
+  });
+
+  it.each(['Tool(*:)', 'Tool(*:a b)', 'Tool(server/)', 'Tool(/tool)', 'Tool(/)'])(
+    '%s is refused rather than kept as a rule that matches nothing',
+    (dsl) => {
+      expect(parseDSLString(dsl, 'deny', 'd')).toBeNull();
+    },
+  );
+
+  it.each(['allow', 'deny'] as const)('%s rule on a dotted tool decides that call through the engine', async (effect) => {
     const { evaluate } = await import('../engine');
     const { Policy } = await import('../store');
     const rule = parseDSLString('Tool(page:example.com/cart.add)', effect, 'e2e')!;

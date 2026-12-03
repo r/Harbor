@@ -234,7 +234,7 @@ The document type also declares `pinnedManifests` and `trustedPublishers`, but n
 | `Browser.Write(*)` | `{action: "browser.write.interact"}` (clicks and fills only) |
 | `Browser.Write(*.example.com)` | `{action: ["browser.write.interact", "browser.write.navigate", "browser.write.tabsCreate"], resource: {host: "*.example.com"}}` |
 
-`Tool(...)` names a tool by its ID, `server/tool`, split at the first `/`. Tool names may contain `.` and `/`, and server IDs contain `.` and `:`, so `/` is the only separator. An argument without a `/` names a server: `Tool(github.create_issue)` means a server called `github.create_issue`, not that tool. `*:<tag>` is the one tag form.
+`Tool(...)` names a tool by its ID, `server/tool`, split at the first `/`. Tool names may contain `.` and `/`, and server IDs contain `.` and `:`, so `/` is the only separator. An argument without a `/` names a server: `Tool(github.create_issue)` means a server called `github.create_issue`, not that tool, and Harbor logs a warning when it loads one like it. `*:<tag>` is the one tag form; a tag is letters, digits, `_` and `-`. Harbor drops a malformed `Tool(...)` rule, such as `Tool(github/)` or `Tool(*:)`, with a warning in the console.
 
 `Egress` takes `local`, `same_origin`, `cross_origin`, `first_party` or `third_party`. Short strings apply to every origin; write a typed rule to scope one to a site.
 
