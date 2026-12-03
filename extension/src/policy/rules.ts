@@ -10,7 +10,7 @@
  *
  *   - **Typed JSON**, the canonical form. Stored in `harbor-policy.json`,
  *     emitted by the sidebar editor, evaluated as-is by the engine.
- *   - **String DSL**, syntactic sugar like `Tool(github.create_pr)` or
+ *   - **String DSL**, syntactic sugar like `Tool(github/create_pr)` or
  *     `Egress(cross_origin)`. Compiled into typed rules on load.
  *
  * See `docs/PERMISSIONS.md` (Part 1: How it works → "The policy file") for
@@ -20,6 +20,7 @@
 import type { TypedAction } from './actions';
 import { getActionMeta, isTypedAction, listTypedActions } from './actions';
 import type { DataLabel } from './labels';
+import { parseToolId } from '../page-api/tool-id';
 
 // =============================================================================
 // Rule effect
@@ -331,8 +332,8 @@ export function ruleMatches(rule: CompiledRule, input: RuleMatchInput): boolean 
  *
  * Recognized patterns:
  *
- *   - `Tool(server.tool)`              → `tool.call` on that server/tool
- *   - `Tool(server.*)`                  → any tool from that server
+ *   - `Tool(server/tool)`               →`tool.call` on that tool, split at the first `/`
+ *   - `Tool(server/*)`, `Tool(server)`  → any tool from that server (server may be a glob)
  *   - `Tool(*)`                         → any tool call
  *   - `Tool(*:remote_write)`            → any tool with the remote_write tag
  *   - `Read(*)`                         → any read effect
@@ -374,39 +375,43 @@ export function parseDSLString(input: string, baseEffect: RuleEffect, idHint: st
   return null;
 }
 
-function parseToolDSL(id: string, effect: RuleEffect, principal: Principal, arg: string): Rule {
+function parseToolDSL(id: string, effect: RuleEffect, principal: Principal, arg: string): Rule | null {
   // arg forms:
-  //   *           → all tool calls
-  //   server.tool → specific server.tool
-  //   server.*    → all tools from server
-  //   *:tag       → any tool with this tag
+  //   *            → all tool calls
+  //   *:tag        → any tool with this tag (letters, digits, "_" and "-")
+  //   server/tool  → one tool, by its identity (`tool-id.ts`), split at the first "/"
+  //   server/*     → all tools from server
+  //   server       → all tools from server; server may be a glob, like page:*
+  //
+  // Tool names may contain "." and "/", and server IDs contain "." and ":"
+  // (page:example.com), so "/" is the only separator that works for both.
+  // A malformed argument returns null, so the store warns and drops the rule
+  // rather than keeping one that silently matches nothing.
   if (arg === '*' || arg === '') {
     return { id, effect, principal, action: 'tool.call' };
   }
-  if (arg.includes(':')) {
-    const [serverPart, tag] = arg.split(':', 2);
+  if (arg.startsWith('*:')) {
+    const tag = /^\*:([\w-]+)$/.exec(arg);
+    if (!tag) return null;
+    return { id, effect, principal, action: 'tool.call', resource: { server: '*', toolTags: [tag[1]] } };
+  }
+  if (arg.includes('/')) {
+    const slash = arg.indexOf('/');
+    const parts = parseToolId(`${arg.slice(0, slash).trim()}/${arg.slice(slash + 1).trim()}`);
+    if (!parts) return null;
     return {
       id,
       effect,
       principal,
       action: 'tool.call',
-      resource: {
-        server: serverPart === '*' ? '*' : serverPart,
-        toolTags: tag ? [tag] : undefined,
-      },
+      resource: { server: parts.serverId, tool: parts.name },
     };
   }
-  if (arg.includes('.')) {
-    const dot = arg.lastIndexOf('.');
-    const server = arg.slice(0, dot);
-    const tool = arg.slice(dot + 1);
-    return {
-      id,
-      effect,
-      principal,
-      action: 'tool.call',
-      resource: { server, tool },
-    };
+  if (arg.includes('.') && !arg.includes(':')) {
+    // Most likely the old Tool(server.tool) form, which now names a server.
+    console.warn(
+      `[Harbor Policy] Tool(${arg}) names every tool on a server called "${arg}". To name one tool, write Tool(server/tool).`,
+    );
   }
   return {
     id,

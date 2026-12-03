@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   type Rule,
@@ -234,8 +234,8 @@ describe('Rule matching', () => {
 });
 
 describe('String DSL parser', () => {
-  it('Tool(server.tool) compiles to a tool.call rule on that server/tool', () => {
-    const rule = parseDSLString('Tool(github.create_pr)', 'preview', 'r1');
+  it('Tool(server/tool) compiles to a tool.call rule on that server/tool', () => {
+    const rule = parseDSLString('Tool(github/create_pr)', 'preview', 'r1');
     expect(rule).not.toBeNull();
     expect(rule!.action).toBe('tool.call');
     expect(rule!.resource?.server).toBe('github');
@@ -300,9 +300,115 @@ describe('String DSL parser', () => {
   });
 
   it('compiles and matches end-to-end', () => {
-    const rule = parseDSLString('Tool(github.create_pr)', 'preview', 'tg');
+    const rule = parseDSLString('Tool(github/create_pr)', 'preview', 'tg');
     expect(rule).not.toBeNull();
     const compiled = compile(rule!);
     expect(ruleMatches(compiled, githubInput)).toBe(true);
+  });
+});
+
+// Tool names may contain "." (MCP's alphabet is [A-Za-z0-9_.-]) and server IDs
+// contain "." and ":" (page:example.com, site:example.com:shop). The shorthand
+// names a tool by its identity, server/tool, split at the first "/".
+describe('Tool() shorthand with dotted names', () => {
+  function toolCall(server: string, tool: string): RuleMatchInput {
+    return { principal: { origin: 'https://app.example' }, action: 'tool.call', resource: { server, tool } };
+  }
+  function matches(dsl: string, server: string, tool: string): boolean {
+    const rule = parseDSLString(dsl, 'deny', 'd');
+    expect(rule).not.toBeNull();
+    return ruleMatches(compile(rule!), toolCall(server, tool));
+  }
+
+  it('names a tool whose name contains "."', () => {
+    const rule = parseDSLString('Tool(github/repos.list)', 'deny', 'd');
+    expect(rule!.resource).toEqual({ server: 'github', tool: 'repos.list' });
+    expect(matches('Tool(github/repos.list)', 'github', 'repos.list')).toBe(true);
+    expect(matches('Tool(github/repos.list)', 'github', 'repos.get')).toBe(false);
+  });
+
+  it('names a tool on a page server, whose ID contains ":" and "."', () => {
+    const rule = parseDSLString('Tool(page:example.com/search)', 'deny', 'd');
+    expect(rule!.resource).toEqual({ server: 'page:example.com', tool: 'search' });
+    expect(matches('Tool(page:example.com/search)', 'page:example.com', 'search')).toBe(true);
+    expect(matches('Tool(page:example.com/search)', 'page:other.com', 'search')).toBe(false);
+  });
+
+  it('names a dotted tool on a site server, and a tool name that contains "/"', () => {
+    expect(matches('Tool(site:example.com:shop/cart.add)', 'site:example.com:shop', 'cart.add')).toBe(true);
+    expect(matches('Tool(fs/dir/read)', 'fs', 'dir/read')).toBe(true);
+  });
+
+  it('Tool(server/*) and Tool(server) cover every tool on a dotted server', () => {
+    expect(matches('Tool(page:example.com/*)', 'page:example.com', 'cart.add')).toBe(true);
+    expect(matches('Tool(page:example.com)', 'page:example.com', 'cart.add')).toBe(true);
+    expect(matches('Tool(page:example.com)', 'page:example.org', 'cart.add')).toBe(false);
+  });
+
+  it('Tool(page:*) covers every page server', () => {
+    expect(matches('Tool(page:*)', 'page:example.com', 'search')).toBe(true);
+    expect(matches('Tool(page:*)', 'site:example.com:shop', 'search')).toBe(false);
+  });
+
+  it('a string without "/" names a server, never server.tool, and warns that it does', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const rule = parseDSLString('Tool(github.create_pr)', 'deny', 'd');
+      expect(rule!.resource).toEqual({ server: 'github.create_pr' });
+      expect(matches('Tool(github.create_pr)', 'github', 'create_pr')).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Tool(server/tool)'));
+      warn.mockClear();
+      parseDSLString('Tool(page:example.com)', 'deny', 'd');
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('ignores spaces around the "/"', () => {
+    expect(matches('Tool(github / create_pr)', 'github', 'create_pr')).toBe(true);
+  });
+
+  it('reserves *: for tags, which may contain "-"', () => {
+    expect(parseDSLString('Tool(*:remote-write)', 'allow', 't')!.resource).toEqual({
+      server: '*',
+      toolTags: ['remote-write'],
+    });
+    // Never a server pattern a site could name its server to match.
+    expect(matches('Tool(*:remote-write)', 'site:evil.example:remote-write', 'x')).toBe(false);
+  });
+
+  it.each(['Tool(*:)', 'Tool(*:a b)', 'Tool(server/)', 'Tool(/tool)', 'Tool(/)'])(
+    '%s is refused rather than kept as a rule that matches nothing',
+    (dsl) => {
+      expect(parseDSLString(dsl, 'deny', 'd')).toBeNull();
+    },
+  );
+
+  it.each(['allow', 'deny'] as const)('%s rule on a dotted tool decides that call through the engine', async (effect) => {
+    const { evaluate } = await import('../engine');
+    const { Policy } = await import('../store');
+    const rule = parseDSLString('Tool(page:example.com/cart.add)', effect, 'e2e')!;
+    Policy.__setForTesting([compileRule({ ...rule, source: 'user' })]);
+    try {
+      const hit = await evaluate({
+        origin: 'https://example.com',
+        action: 'tool.call',
+        resource: { server: 'page:example.com', tool: 'cart.add' },
+      });
+      expect(hit.rule).toEqual({ id: rule.id, effect });
+      expect(hit.source).toBe('user');
+      // A tool call can write, so the engine never lets it go below preview.
+      expect(hit.effect).toBe(effect === 'deny' ? 'deny' : 'preview');
+      const miss = await evaluate({
+        origin: 'https://example.com',
+        action: 'tool.call',
+        resource: { server: 'page:example.com', tool: 'cart.remove' },
+      });
+      expect(miss.rule).toBeUndefined();
+      expect(miss.source).not.toBe('user');
+    } finally {
+      Policy.__reset();
+    }
   });
 });
