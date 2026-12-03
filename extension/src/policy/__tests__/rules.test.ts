@@ -367,13 +367,16 @@ describe('Tool() shorthand with dotted names', () => {
         action: 'tool.call',
         resource: { server: 'page:example.com', tool: 'cart.add' },
       });
-      expect(hit.effect).toBe(effect);
+      expect(hit.rule).toEqual({ id: rule.id, effect });
       expect(hit.source).toBe('user');
+      // A tool call can write, so the engine never lets it go below preview.
+      expect(hit.effect).toBe(effect === 'deny' ? 'deny' : 'preview');
       const miss = await evaluate({
         origin: 'https://example.com',
         action: 'tool.call',
         resource: { server: 'page:example.com', tool: 'cart.remove' },
       });
+      expect(miss.rule).toBeUndefined();
       expect(miss.source).not.toBe('user');
     } finally {
       Policy.__reset();

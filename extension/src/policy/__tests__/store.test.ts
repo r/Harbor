@@ -19,8 +19,8 @@ describe('compileDocument', () => {
   it('compiles a typed document with allow/ask/deny arrays into rules', () => {
     const doc: PolicyDocument = {
       version: 2,
-      allow: ['Tool(github.list_repos)'],
-      ask: ['Tool(github.create_pr)'],
+      allow: ['Tool(github/list_repos)'],
+      ask: ['Tool(github/create_pr)'],
       deny: ['Egress(third_party)'],
     };
     const rules = __testing.compileDocument(doc, 'user');
@@ -55,7 +55,7 @@ describe('compileDocument', () => {
   it('skips DSL strings it cannot parse but keeps the others', () => {
     const doc: PolicyDocument = {
       version: 2,
-      allow: ['Tool(github.list_repos)', 'NotARealForm(xyz)', 'Tool(*)'],
+      allow: ['Tool(github/list_repos)', 'NotARealForm(xyz)', 'Tool(*)'],
     };
     const rules = __testing.compileDocument(doc, 'user');
     expect(rules.length).toBe(2);
@@ -64,8 +64,8 @@ describe('compileDocument', () => {
   it('orders rules deny → ask → preview → allow → typed', () => {
     const doc: PolicyDocument = {
       version: 2,
-      allow: ['Tool(github.list_repos)'],
-      ask: ['Tool(github.create_pr)'],
+      allow: ['Tool(github/list_repos)'],
+      ask: ['Tool(github/create_pr)'],
       deny: ['Egress(third_party)'],
       preview: ['Browser.Write(*)'],
       rules: [
@@ -90,7 +90,7 @@ describe('Policy.load', () => {
     const doc: PolicyDocument = {
       version: 2,
       title: 'My policy',
-      allow: ['Tool(github.list_repos)'],
+      allow: ['Tool(github/list_repos)'],
     };
     storage.local.data['harbor_policy_v2'] = doc;
     await Policy.load();
@@ -111,7 +111,7 @@ describe('Policy.load', () => {
     } satisfies PolicyDocument;
     storage.local.data['harbor_policy_v2'] = {
       version: 2,
-      allow: ['Tool(github.list_repos)'],
+      allow: ['Tool(github/list_repos)'],
     } satisfies PolicyDocument;
 
     await Policy.load();
@@ -126,7 +126,7 @@ describe('Policy.load', () => {
     const doc: PolicyDocument = {
       version: 2,
       deny: ['Egress(third_party)'],
-      allow: ['Tool(github.list_repos)'],
+      allow: ['Tool(github/list_repos)'],
     };
 
     storage.managed.data['policy'] = doc;
@@ -183,7 +183,7 @@ describe('End-to-end: stored document → matched rule', () => {
   it('an `allow` rule for a specific tool overrides the default', async () => {
     storage.local.data['harbor_policy_v2'] = {
       version: 2,
-      allow: ['Tool(github.list_repos)'],
+      allow: ['Tool(github/list_repos)'],
     } satisfies PolicyDocument;
     await Policy.load();
 
@@ -211,7 +211,7 @@ describe('saveUserPolicy', () => {
   it('round-trips a valid document through storage', async () => {
     const doc: PolicyDocument = {
       version: 2,
-      allow: ['Tool(github.list_repos)'],
+      allow: ['Tool(github/list_repos)'],
     };
     await saveUserPolicy(doc);
     expect(storage.local.data['harbor_policy_v2']).toEqual(doc);

@@ -131,7 +131,7 @@ export async function saveUserPolicy(doc: PolicyDocument): Promise<void> {
 
 /**
  * Compile a "convenience array" entry to a typed rule. The entry may be
- * a string DSL form (`Tool(github.create_pr)`) or already a typed rule.
+ * a string DSL form (`Tool(github/create_pr)`) or already a typed rule.
  */
 function compileShorthand(
   entry: string | Rule,
