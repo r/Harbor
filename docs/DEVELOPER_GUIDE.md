@@ -341,7 +341,7 @@ console.log('Content:', tab.text.slice(0, 500));
 
 Run an autonomous agent task with access to tools. Returns an async iterator of events.
 
-**Built-in Tool Router:** The agent automatically analyzes your task and selects only relevant tools based on keywords. For example, mentioning "GitHub" or "repo" will only present GitHub-related tools to the LLM. This dramatically improves performance with local models.
+The agent is offered every tool the site may use: the installed tools it was granted, plus the site's own tools. A page can't narrow that list for a single run.
 
 **Requires:** `model:tools` permission, plus `mcp:tools.list` and `mcp:tools.call` for tool access
 
@@ -349,11 +349,8 @@ Run an autonomous agent task with access to tools. Returns an async iterator of 
 ```typescript
 agent.run(options: {
   task: string;
-  tools?: string[];        // Override: only allow these tools
-  useAllTools?: boolean;   // Disable router, use all tools
-  requireCitations?: boolean;
   maxToolCalls?: number;   // Default: 5
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }): AsyncIterable<RunEvent>
 ```
 
@@ -396,24 +393,17 @@ for await (const event of window.agent.run({
   }
 }
 
-// With specific tools only
+// With a smaller tool-call budget
 for await (const event of window.agent.run({
   task: 'Save a note about this meeting',
-  tools: ['memory-server/save_memory'],
   maxToolCalls: 3
 })) {
   // handle events...
 }
 
-// With abort signal
-const controller = new AbortController();
-setTimeout(() => controller.abort(), 30000);
-
-for await (const event of window.agent.run({
-  task: 'Research this topic',
-  signal: controller.signal
-})) {
-  // handle events...
+// To stop a run, leave the loop; Harbor cancels it
+for await (const event of window.agent.run({ task: 'Research this topic' })) {
+  if (event.type === 'final' || userCancelled) break;
 }
 ```
 
@@ -780,20 +770,6 @@ The Chat Orchestrator is the agent loop that connects LLMs to MCP tools.
 4. **Feed Results**: Send tool results back to LLM
 5. **Repeat**: Continue until LLM produces final response
 
-### Tool Router
-
-The built-in tool router intelligently selects which servers to use based on keywords in the user's message:
-
-| Keywords | Servers Selected |
-|----------|-----------------|
-| github, repo, commit, PR | github |
-| file, folder, directory | filesystem |
-| remember, memory, recall | memory |
-| slack, channel, message | slack |
-| database, SQL, query | database, postgres, mysql |
-
-This reduces cognitive load on local LLMs by only presenting relevant tools.
-
 ### Orchestration API
 
 ```typescript
@@ -1007,11 +983,8 @@ interface ActiveTabReadability {
 
 interface AgentRunOptions {
   task: string;
-  tools?: string[];
-  useAllTools?: boolean;
-  requireCitations?: boolean;
   maxToolCalls?: number;
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }
 
 type RunEvent =

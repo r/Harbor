@@ -267,12 +267,12 @@ A page never calls an installed tool directly. Ask the agent to, inside
 
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call']
+  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],  // the installed tools this site may have the agent use
 });
 
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
-  tools: ['time-wasm/time.now'],
   maxToolCalls: 5
 })) {
   if (event.type === 'final') {
@@ -333,8 +333,7 @@ Ask your agent to use it, inside `agent.run()`:
 
 ```javascript
 for await (const event of window.agent.run({
-  task: 'Process this: hello world',
-  tools: ['my-tool/my_tool'],
+  task: 'Process this with my_tool: hello world',
 })) {
   if (event.type === 'final') console.log(event.output);
 }

@@ -130,7 +130,6 @@ document.getElementById("ask").onclick = async () =&gt; {
 
 for await (const ev of agent.run({
   task: "Find recent press on AI safety",
-  tools: ["brave-search/search", "memory/save"],
   maxToolCalls: 10,
 })) {
   if (ev.type === "thinking")  console.log(ev.content);

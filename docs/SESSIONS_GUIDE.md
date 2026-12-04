@@ -123,7 +123,7 @@ console.log('Browser read:', session.capabilities.browser.readActiveTab);
 const response = await session.prompt('What should I research?');
 
 // To use tools, ask the person's agent instead of this session:
-// for await (const event of agent.run({ task: '…', tools: [...] })) { … }
+// for await (const event of agent.run({ task: '…' })) { … }
 
 // Clean up
 await session.terminate();
@@ -172,7 +172,6 @@ agent, with its own `maxToolCalls` limiting the run.
 ```javascript
 for await (const event of agent.run({
   task: 'Find the latest AI developments and save a note about them',
-  tools: ['brave-search/search', 'memory-server/save_memory'],
   maxToolCalls: 5  // Prevent runaway tool loops
 })) {
   if (event.type === 'final') console.log(event.output);

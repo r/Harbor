@@ -105,7 +105,7 @@ function documentedUses(): Use[] {
     const rel = relative(REPO, file);
     for (const m of text.matchAll(/(?:interface|dictionary)\s+AgentRunOptions\s*\{/g)) {
       const body = braced(text, m.index! + m[0].length - 1);
-      if (body !== null) uses.push({ file: rel, where: 'AgentRunOptions', keys: keysOf(body.replace(/\b(?:required|sequence<\w+>|DOMString|boolean|unsigned long|AbortSignal)\s+(\w+)\s*;/g, '$1:')) });
+      if (body !== null) uses.push({ file: rel, where: 'AgentRunOptions', keys: keysOf(body.replace(/\b(?:required\s+)?(?:sequence<\w+>|DOMString|boolean|unsigned long|AbortSignal)\s+(\w+)\s*;/g, '$1:')) });
     }
     for (const m of text.matchAll(/agent\.run\(\s*\{/g)) {
       const body = braced(text, m.index! + m[0].length - 1);

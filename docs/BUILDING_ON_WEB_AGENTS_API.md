@@ -254,9 +254,6 @@ The model can call tools to complete a task. Requires `toolCalling` feature flag
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
   maxToolCalls: 5,
-  tools: ['time-wasm/*'],   // optional filter
-  useAllTools: false,       // true = disable smart tool routing
-  provider: 'openai',
   systemPrompt: 'You are a helpful assistant.'
 })) {
   switch (event.type) {

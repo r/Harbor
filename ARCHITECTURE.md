@@ -357,7 +357,7 @@ Web Page                    Extension                    Bridge                 
 ```
 Web Page                    Extension                    Bridge                 MCP Server
    │                           │                           │                        │
-   │ agent.run({ task, tools })│                           │                        │
+   │ agent.run({ task })       │                           │                        │
    ├──────────────────────────►│                           │                        │
    │                           │ ① Check permission        │                        │
    │                           │ ② host_call_tool          │                        │
@@ -381,8 +381,8 @@ User: "Find my recent GitHub PRs and summarize them"
 ┌─────────────────────────────────────────────────────────────────┐
 │                      Chat Orchestrator                           │
 │                                                                  │
-│  1. Tool Router analyzes task → selects "github" server         │
-│  2. Collect tools from github server only                       │
+│  1. Collect every tool the site may use                         │
+│  2. Offer them all; nothing picks tools per task                │
 │  3. Send to LLM with tool definitions                           │
 │  4. LLM returns: call github/list_prs                           │
 │  5. Execute tool → get results                                  │
@@ -402,7 +402,7 @@ User: "Find my recent GitHub PRs and summarize them"
 ```
 Web Page                    Extension                   WASM/JS Runtime
    │                           │                              │
-   │ agent.run({ task: '…', tools: ['time/now'] })             │
+   │ agent.run({ task: 'What time is it?' })                   │
    ├──────────────────────────►│                              │
    │                           │ ① Check permission           │
    │                           │ ② Route to runtime           │

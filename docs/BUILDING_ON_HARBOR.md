@@ -50,6 +50,8 @@ await window.agent.requestPermissions({
     'mcp:tools.list', 'mcp:tools.call',
     'browser:activeTab.read'
   ],
+  // The installed tools the agent may use for this site
+  tools: ['memory/save', 'memory/search', 'brave-search/search'],
   reason: 'Hermes needs to act on your behalf'
 });
 
@@ -66,7 +68,6 @@ const session = await window.agent.sessions.create({
 let answer = '';
 for await (const ev of window.agent.run({
   task: 'What did I look at this morning that mentioned the new chip launch?',
-  tools: ['memory/save', 'memory/search', 'brave-search/search'],
   maxToolCalls: 20,
 })) {
   if (ev.type === 'final') answer = ev.output;

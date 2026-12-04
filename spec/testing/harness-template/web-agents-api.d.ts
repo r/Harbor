@@ -152,11 +152,7 @@ interface ToolCancelEventInit extends EventInit {
 
 interface AgentRunOptions {
   task: string;
-  tools?: string[];
-  useAllTools?: boolean;
   maxToolCalls?: number;
-  signal?: AbortSignal;
-  provider?: string;
   systemPrompt?: string;
 }
 
