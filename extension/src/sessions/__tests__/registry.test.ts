@@ -95,6 +95,8 @@ describe('listSessions', () => {
     expect(ids({ origin: A, activeOnly: true })).toEqual([a2]);
     // 'explicit' is the only session type the registry produces.
     expect(ids({ type: 'explicit' })).toEqual([a1, b1, a2]);
+    // The type arrives untyped from runtime messages; an unknown type matches nothing.
+    expect(ids({ type: 'implicit' as never })).toEqual([]);
   });
 
   it('returns summaries, not the sessions themselves', () => {

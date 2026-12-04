@@ -77,7 +77,6 @@ class SessionRegistryImpl {
       capabilities,
       name: request.name,
       reason: request.reason,
-      history: [],
       options: request.options || {},
       usage: {
         promptCount: 0,
@@ -193,8 +192,6 @@ class SessionRegistryImpl {
     const session = this.sessions.get(sessionId);
     if (!session) return;
 
-    session.history.push({ role: 'user', content: userMessage });
-    session.history.push({ role: 'assistant', content: assistantMessage });
     session.usage.promptCount++;
     session.lastActiveAt = Date.now();
 
@@ -224,10 +221,6 @@ class SessionRegistryImpl {
     console.log('[SessionRegistry] Terminated session:', sessionId);
     return true;
   }
-
-  // ===========================================================================
-  // Capability Checking
-  // ===========================================================================
 
   // ===========================================================================
   // Event System
@@ -322,7 +315,6 @@ class SessionRegistryImpl {
       usage: session.usage,
     };
   }
-
 }
 
 // =============================================================================
