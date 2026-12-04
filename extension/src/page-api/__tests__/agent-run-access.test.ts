@@ -191,6 +191,69 @@ describe('agent.run receiving boundary', () => {
     }));
   });
 
+  // The model's turns in order: what each llm.chat call offered, by model-safe name.
+  const offeredPerTurn = () => mocks.harborRequest.mock.calls
+    .filter(([m]) => m === 'llm.chat')
+    .map(([, p]) => (p.tools ?? []).map((t: { name: string }) => t.name).sort());
+  const callsThen = (...names: string[]) => {
+    let turn = 0;
+    return () => {
+      const name = names[turn++];
+      return name
+        ? { content: '', choices: [{ message: { role: 'assistant', content: '', tool_calls: [{ id: `c${turn}`, function: { name, arguments: '{}' } }] } }] }
+        : { content: 'Done.' };
+    };
+  };
+
+  it('stops offering an installed tool once the allowlist drops it mid-run, and won\'t call it', async () => {
+    let allowedTools = ['clock/time', 'files/read'];
+    mocks.getPermissions.mockImplementation(async () => ({ scopes: {}, allowedTools }));
+    const reply = callsThen('clock_time', 'files_read');
+    mocks.harborRequest.mockImplementation(async (method) => {
+      if (method === 'mcp.listTools') return { tools: [{ serverId: 'clock', name: 'time' }, { serverId: 'files', name: 'read' }] };
+      if (method === 'mcp.callTool') { allowedTools = ['clock/time']; return { result: 'Noon' }; }
+      return reply();
+    });
+    await run();
+    expect(offeredPerTurn()).toEqual([['clock_time', 'files_read'], ['clock_time'], ['clock_time']]);
+    const toolCalls = mocks.harborRequest.mock.calls.filter(([m]) => m === 'mcp.callTool').map(([, p]) => p.toolName);
+    expect(toolCalls).toEqual(['time']);
+  });
+
+  it('stops offering installed tools once mcp:tools.list is gone mid-run', async () => {
+    let listGranted = true;
+    mocks.hasPermission.mockImplementation(async (_origin, scope) => scope !== 'mcp:tools.list' || listGranted);
+    const reply = callsThen('clock_time');
+    mocks.harborRequest.mockImplementation(async (method) => {
+      if (method === 'mcp.listTools') return { tools: [{ serverId: 'clock', name: 'time' }] };
+      if (method === 'mcp.callTool') { listGranted = false; return { result: 'Noon' }; }
+      return reply();
+    });
+    await run();
+    expect(offeredPerTurn()).toEqual([['clock_time'], []]);
+  });
+
+  it('offers no tools at all, the site\'s own included, once model:tools is gone mid-run', async () => {
+    let toolsGranted = true;
+    mocks.hasPermission.mockImplementation(async (_origin, scope) => scope !== 'model:tools' || toolsGranted);
+    mocks.pageToolsForAgent.mockResolvedValue({
+      serverId: 'page:example.test', generation: 3,
+      tools: [{ name: 'go_to', description: 'Scroll', inputSchema: { type: 'object' } }],
+    });
+    const reply = callsThen('clock_time', 'page_example_test_go_to');
+    mocks.harborRequest.mockImplementation(async (method) => {
+      if (method === 'mcp.listTools') return { tools: [{ serverId: 'clock', name: 'time' }] };
+      if (method === 'mcp.callTool') { toolsGranted = false; return { result: 'Noon' }; }
+      return reply();
+    });
+    await run();
+    const turns = offeredPerTurn();
+    expect(turns[0]).toEqual(['clock_time', 'page_example_test_go_to']);
+    expect(turns.slice(1).every(t => t.length === 0)).toBe(true);
+    const secondTurn = mocks.harborRequest.mock.calls.filter(([m]) => m === 'llm.chat')[1];
+    expect(secondTurn[1].tools).toBeUndefined();
+  });
+
   it('ends with a coded error event when the model call fails', async () => {
     mocks.harborRequest.mockImplementation(async (method) => {
       if (method === 'mcp.listTools') return { tools: [] };
