@@ -1778,6 +1778,12 @@ mod message_tests {
             .collect()
         );
 
+        // Local types first, in a fixed order, then remote instances; instances by ID.
+        assert_eq!(
+            model_sources(Some(&cfg)).into_iter().map(|s| s.prefix).collect::<Vec<_>>(),
+            ["home-ollama", "my-ollama", "llamafile", "studio-box", "openai-main", "work-openai"].map(String::from).to_vec()
+        );
+
         // Picking a listed model runs it on the instance it came from.
         for source in model_sources(Some(&cfg)) {
             let routed = try_route_model(Some(&cfg), &format!("{}:m", source.prefix)).unwrap();
