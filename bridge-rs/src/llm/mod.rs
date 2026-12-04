@@ -118,47 +118,44 @@ struct ModelSource {
 }
 
 /// Where `list_models` looks for models.
+///
+/// Each enabled instance is listed under its own ID, so picking one of its
+/// models runs it on that instance. A local type with no configured instance
+/// is listed under the type, at its default server. Remote instances need an
+/// API key. Apple Intelligence is listed separately.
 fn model_sources(cfg: Option<&LlmConfig>) -> Vec<ModelSource> {
+    let mut instances: Vec<&ProviderInstance> = cfg.map_or_else(Vec::new, |c| c.providers.values().collect());
+    instances.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let source = |instance: &ProviderInstance| ModelSource {
+        prefix: instance.id.clone(),
+        provider_type: instance.provider_type.clone(),
+        backend: provider_backend(cfg, &instance.id),
+    };
+
     let mut sources = Vec::new();
 
-    // Check local providers first (Ollama, Llamafile, LM Studio)
-    for provider in LOCAL_LIST_TYPES {
-        let backend = provider_backend(cfg, provider);
-        if backend.turned_off {
-            continue;
+    // Local providers first (Ollama, llamafile, LM Studio).
+    for provider_type in LOCAL_LIST_TYPES {
+        let of_type: Vec<_> = instances.iter().filter(|i| i.provider_type == provider_type).collect();
+        if of_type.is_empty() {
+            sources.push(ModelSource {
+                prefix: provider_type.to_string(),
+                provider_type: provider_type.to_string(),
+                backend: provider_backend(cfg, provider_type),
+            });
         }
-        sources.push(ModelSource {
-            prefix: provider.to_string(),
-            provider_type: provider.to_string(),
-            backend,
-        });
+        sources.extend(of_type.into_iter().filter(|i| i.enabled).map(|i| source(i)));
     }
 
-    // Check remote providers if configured
-    if let Some(config) = cfg {
-        for settings in config.providers.values() {
-            let provider_type = &settings.provider_type;
-            if LOCAL_LIST_TYPES.contains(&provider_type.as_str()) {
-                continue;
-            }
-            if settings.enabled && settings.api_key.is_some() {
-                sources.push(ModelSource {
-                    prefix: provider_type.clone(),
-                    provider_type: provider_type.clone(),
-                    backend: Backend {
-                        provider: provider_type.clone(),
-                        config: Some(ProviderConfig {
-                            api_key: Some(settings.api_key.clone()),
-                            base_url: settings.base_url.clone(),
-                            ..Default::default()
-                        }),
-                        turned_off: false,
-                        name: settings.id.clone(),
-                    },
-                });
-            }
-        }
-    }
+    // Then remote providers that have a key.
+    sources.extend(
+        instances
+            .iter()
+            .filter(|i| !LOCAL_LIST_TYPES.contains(&i.provider_type.as_str()) && i.provider_type != "apple")
+            .filter(|i| i.enabled && i.api_key.is_some())
+            .map(|i| source(i)),
+    );
 
     sources
 }
@@ -178,8 +175,15 @@ pub async fn chat(params: serde_json::Value) -> Result<serde_json::Value, RpcErr
 }
 
 /// Run a prepared chat request.
+///
+/// The response names the provider the person picked. The model library names
+/// the client it ran on, which is `llamafile` for LM Studio.
 async fn complete_prepared(prepared: PreparedRequest) -> Result<ChatCompletion, RpcError> {
-    run_completion(prepared.request).await
+    let mut response = run_completion(prepared.request).await?;
+    if prepared.provider.is_some() {
+        response.provider = prepared.provider;
+    }
+    Ok(response)
 }
 
 /// Preserve explicit and configured choices before trying an on-device default.
@@ -278,9 +282,19 @@ fn prepare_for_model(
             stream: stream.then_some(true),
             ..Default::default()
         },
+        provider: picked_provider_type(cfg, &model),
         model,
-        provider: None,
     })
+}
+
+/// The type of the provider a Harbor model ID names: `lmstudio` for
+/// `lmstudio:qwen`, and the instance's type for `studio-box:qwen`.
+fn picked_provider_type(cfg: Option<&LlmConfig>, model: &str) -> Option<String> {
+    let (provider, _) = model.split_once(':')?;
+    let provider_type = cfg
+        .and_then(|c| c.get_instance(provider))
+        .map_or(provider, |instance| instance.provider_type.as_str());
+    Some(provider_type.to_string())
 }
 
 /// Where a Harbor model ID runs in the model library.
@@ -1207,11 +1221,13 @@ async fn stream_prepared(
     event_tx: mpsc::Sender<StreamEvent>,
 ) {
     let completion_request = prepared.request;
-    let model = completion_request.model.clone();
+    // Events name the model the person picked, not the routed library ID
+    // (`lmstudio:qwen`, not `llamafile:qwen`).
+    let model = prepared.model;
 
     // Apple's native helper returns a complete response. Emit its text and
     // tool calls together, followed by the normal terminal event.
-    if model.starts_with("apple:") {
+    if completion_request.model.starts_with("apple:") {
         match apple::complete(completion_request).await {
             Ok(response) => {
                 for event in apple_stream_events(request_id, response) {
