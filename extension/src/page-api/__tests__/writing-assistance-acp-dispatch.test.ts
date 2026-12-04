@@ -200,7 +200,7 @@ async function createInstance(port: ReturnType<typeof connectPort>, api = 'write
 }
 
 describe('writingAssistance on the ACP backend, through the real port', () => {
-  it('run() sends only the input to the agent and returns its reply', async () => {
+  it('run() sends the input to the agent and returns its reply', async () => {
     await setAgentBackend();
     await grantPrompting();
     let promptInput: unknown;
@@ -336,7 +336,7 @@ describe('ACP writing-assistance instance cleanup', () => {
     }
   });
 
-  it('switching the agent backend ends every live writing-assistance instance on the old agent', async () => {
+  it('switching the agent backend ends a live writing-assistance instance on the old agent', async () => {
     await setAgentBackend();
     await grantPrompting();
     const fakeBridge = registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
