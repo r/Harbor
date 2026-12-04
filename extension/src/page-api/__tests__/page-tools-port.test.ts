@@ -29,7 +29,6 @@ vi.mock('../../sessions', () => ({
   SessionRegistry: {
     subscribe: vi.fn(),
     createExplicitSession: vi.fn(),
-    createImplicitSession: vi.fn(),
     getSession: vi.fn(),
     getValidatedSession: vi.fn(),
     listSessions: vi.fn(() => []),

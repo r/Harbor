@@ -18,8 +18,12 @@ vi.mock('../../page-api/handlers/permission-handlers', () => ({
   getPermissions: mocks.getPermissions,
 }));
 
-import { handleSessionsCreate } from '../../page-api/handlers/session-handlers';
-import { SessionRegistry } from '../../sessions';
+type SessionsModule = typeof import('../../sessions');
+type PageSessionHandlers = typeof import('../../page-api/handlers/session-handlers');
+
+// Each test loads a fresh module graph, so it gets its own empty registry.
+let SessionRegistry: SessionsModule['SessionRegistry'];
+let handleSessionsCreate: PageSessionHandlers['handleSessionsCreate'];
 
 type Listener = (
   message: unknown,
@@ -31,22 +35,22 @@ const listeners: Listener[] = [];
 const ORIGIN = 'https://example.test';
 const SIDEBAR = { id: 'harbor-test', url: 'chrome-extension://harbor-test/sidebar.html' } as chrome.runtime.MessageSender;
 
-beforeAll(async () => {
+beforeAll(() => {
   const chrome = (globalThis as unknown as { chrome: { runtime: { onMessage: { addListener: (l: Listener) => void } } } }).chrome;
   chrome.runtime.onMessage.addListener = (l: Listener) => {
     listeners.push(l);
   };
-  const mod = await import('../session-handlers');
-  mod.registerSessionHandlers();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
   mocks.hasPermission.mockResolvedValue(true);
   mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: [] });
-  for (const s of SessionRegistry.listSessions()) {
-    SessionRegistry.destroySession(s.sessionId, s.origin);
-  }
+  vi.resetModules();
+  listeners.length = 0;
+  ({ SessionRegistry } = await import('../../sessions'));
+  ({ handleSessionsCreate } = await import('../../page-api/handlers/session-handlers'));
+  (await import('../session-handlers')).registerSessionHandlers();
 });
 
 /** Send a runtime message the way the sidebar does and await the response. */
