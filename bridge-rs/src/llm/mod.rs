@@ -153,7 +153,7 @@ fn model_sources(cfg: Option<&LlmConfig>) -> Vec<ModelSource> {
         instances
             .iter()
             .filter(|i| !LOCAL_LIST_TYPES.contains(&i.provider_type.as_str()) && i.provider_type != "apple")
-            .filter(|i| i.enabled && i.api_key.is_some())
+            .filter(|i| i.enabled && i.api_key.as_ref().is_some_and(|key| !key.trim().is_empty()))
             .map(|i| source(i)),
     );
 
@@ -1757,6 +1757,8 @@ mod message_tests {
         off.enabled = false;
         cfg.add_instance(off);
         cfg.add_instance(instance("keyless-anthropic", "anthropic", None, None));
+        // An empty key would make the library fall back to OPENAI_API_KEY.
+        cfg.add_instance(instance("blank-openai", "openai", Some("  "), None));
 
         let s = |v: &str| Some(v.to_string());
         let row = |t: &str, base: Option<String>, key: Option<String>| (t.to_string(), base, key);
