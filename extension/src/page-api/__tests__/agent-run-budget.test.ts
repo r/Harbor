@@ -13,7 +13,11 @@ vi.mock('../harbor-core', () => ({
   openPageToolEndpointForAcp: vi.fn(async () => null), closePageToolEndpoint: vi.fn(async () => {}),
   syncPageTools: vi.fn(), resolvePageToolResult: vi.fn(), forgetPageToolsForConnection: vi.fn(), forgetPageToolsInTab: vi.fn(),
   pageToolsForAgent: vi.fn(async () => null), harborRequest: mocks.harborRequest }));
-vi.mock('../handlers', () => ({ hasPermission: mocks.hasPermission }));
+// The site holds the installed clock tool for the whole run.
+vi.mock('../handlers', () => ({
+  hasPermission: mocks.hasPermission,
+  getPermissions: async () => ({ scopes: {}, allowedTools: ['clock/time'] }),
+}));
 
 import { builtinAgentBackend } from '../agent-backend';
 import type { StreamToken } from '../types';
