@@ -51,9 +51,17 @@ pub async fn register_tools(params: serde_json::Value) -> Result<serde_json::Val
         code: -32602,
         message: format!("Invalid params: {}", e),
     })?;
-    
+
+    // A tool's identity is `{server_id}/{tool}`, split at the first "/".
+    if params.server_id.contains('/') {
+        return Err(RpcError {
+            code: -32602,
+            message: format!("Server ID \"{}\" can't contain \"/\"", params.server_id),
+        });
+    }
+
     let mut registry = tool_registry().write().await;
-    
+
     for tool in params.tools {
         let full_name = format!("{}/{}", params.server_id, tool.name);
         registry.insert(full_name.clone(), RegisteredTool {

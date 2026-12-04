@@ -2,8 +2,9 @@
  * A tool's identity, the same on every path: `serverId/name`.
  *
  * Server IDs never contain `/` (`page:<host>`, `site:<host>:<slug>`, and
- * installed servers' IDs), so the identity splits at the first `/` and a tool
- * name may contain `/` itself. This is the form a site names tools in
+ * installed servers' IDs, which `addServer` and the bridge's
+ * `mcp.register_tools` refuse otherwise), so the identity splits at the first
+ * `/` and a tool name may contain `/` itself. This is the form a site names tools in
  * `agent.requestPermissions({ tools })`, and the form the allowlist stores.
  *
  * A model or an MCP client can't take that form as a tool name, so each path
@@ -20,6 +21,11 @@ export function parseToolId(id: string): { serverId: string; name: string } | nu
   const slash = id.indexOf('/');
   if (slash <= 0 || slash === id.length - 1) return null;
   return { serverId: id.slice(0, slash), name: id.slice(slash + 1) };
+}
+
+/** Why `serverId` can't name a server, or null if it can: it would break the split at the first `/`. */
+export function serverIdError(serverId: string): string | null {
+  return serverId.includes('/') ? `Server ID "${serverId}" can't contain "/"` : null;
 }
 
 /** The tool's own name, for display: everything after the server part. */
