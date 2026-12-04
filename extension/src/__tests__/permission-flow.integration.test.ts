@@ -8,8 +8,6 @@
  *   1. Create an explicit session.
  *   2. Run a typed-action request through the PolicyEngine.
  *   3. Confirm the audit log records the decision.
- *   4. Replay the decision using the simulator and confirm it produces
- *      a result.
  */
 
 import { describe, expect, it, beforeEach } from 'vitest';
@@ -23,7 +21,6 @@ import {
 import { Policy } from '../policy/store';
 import { compileRule, type Rule } from '../policy/rules';
 import { Audit } from '../policy/audit';
-import { simulate, replay } from '../policy/simulator';
 
 beforeEach(() => {
   Policy.__reset();
@@ -39,7 +36,7 @@ function loadRules(rules: Rule[]): void {
 }
 
 describe('permission flow integration', () => {
-  it('mints a session, evaluates an action, records audit, simulates replay', async () => {
+  it('mints a session, evaluates an action, records audit', async () => {
     const origin = 'https://flow.example';
 
     const created = SessionRegistry.createExplicitSession(origin, {
@@ -59,16 +56,11 @@ describe('permission flow integration', () => {
     const decision = await evaluate(request);
     expect(decision.effect).toBe('allow');
 
-    // Manually record the decision so the simulator's replay() has
-    // something to find. (In production the engine wrapper does this;
-    // calling evaluate() directly skips that step.)
+    // Record the decision as the engine wrapper does in production
+    // (calling evaluate() directly skips that step), then confirm the
+    // audit log holds it.
     const record = Audit.record(request, decision);
-    expect(record.id).toBeDefined();
-
-    // Replay the decision and verify the simulator finds the record and
-    // produces a result.
-    const replayResult = await replay(record.id, {});
-    expect(replayResult.decision.effect).toBeDefined();
+    expect(Audit.list().map((r) => r.id)).toContain(record.id);
   });
 
   it('honors a deny rule even when the user has otherwise allowed the action', async () => {
@@ -91,13 +83,4 @@ describe('permission flow integration', () => {
     expect(decision.errorCode).toBe('ERR_BLOCKED_BY_POLICY');
   });
 
-  it('routes simulator output for a fresh request through the engine', async () => {
-    const result = await simulate({
-      origin: 'https://sim.example',
-      action: 'model.prompt.local',
-    });
-    expect(result.decision.effect).toBeDefined();
-    // simulate() must not pollute the audit log.
-    expect(Audit.list().length).toBe(0);
-  });
 });

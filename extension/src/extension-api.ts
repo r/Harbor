@@ -19,7 +19,6 @@ import { isNativeBridgeReady } from './llm/native-bridge';
 import { getRuntimeCapabilities } from './llm/provider-registry';
 import { SessionRegistry } from './sessions';
 import type { CreateSessionOptions, SessionSummary } from './sessions';
-import { simulate, replay } from './policy/simulator';
 import type { LabelFlow } from './policy/label-flow';
 import { requireAction } from './agents/handlers/helpers';
 import type { RequestContext, ResponseSender } from './agents/handlers/router-types';
@@ -66,9 +65,6 @@ type MessageType =
   | 'session.list'
   | 'session.terminate'
   | 'session.recordUsage'
-  // Policy / audit
-  | 'policy.simulate'
-  | 'policy.replay'
   // System
   | 'system.getCapabilities'
   // Permissions (Harbor holds the only store)
@@ -769,12 +765,6 @@ export async function routeExtensionApiMessage(
     case 'session.recordUsage':
       return handleSessionRecordUsage(payload);
 
-    // Policy simulator (no caller yet; see docs/PERMISSIONS.md)
-    case 'policy.simulate':
-      return handlePolicySimulate(payload);
-    case 'policy.replay':
-      return handlePolicyReplay(payload);
-
     // Permissions (Harbor holds the only store)
     case 'permissions.check':
       return handlePermissionsCheck(payload);
@@ -787,42 +777,6 @@ export async function routeExtensionApiMessage(
 
     default:
       return failure(`Unknown message type: ${type}`);
-  }
-}
-
-// =============================================================================
-// Policy / audit handlers
-// =============================================================================
-
-/**
- * Run a hypothetical request through the engine without side effects.
- * Previews what would happen if a rule or the input's labels changed.
- */
-async function handlePolicySimulate(payload: unknown): Promise<ExtensionApiResponse> {
-  const input = (payload || {}) as Parameters<typeof simulate>[0];
-  try {
-    const result = await simulate(input);
-    return success(result);
-  } catch (e) {
-    return failure(e);
-  }
-}
-
-/**
- * Replay an audit record under modified context. Powers the "Why?"
- * deep-link in the activity feed.
- */
-async function handlePolicyReplay(payload: unknown): Promise<ExtensionApiResponse> {
-  const { recordId, modifications } = (payload || {}) as {
-    recordId?: string;
-    modifications?: Parameters<typeof replay>[1];
-  };
-  if (!recordId) return failure('Missing recordId');
-  try {
-    const result = await replay(recordId, modifications);
-    return success(result);
-  } catch (e) {
-    return failure(e);
   }
 }
 

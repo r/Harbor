@@ -328,7 +328,7 @@ The egress count takes only non-page fetches and third-party prompts. Page-owned
 
 The state only tightens: an origin never steps back down on its own. It clears when the extension restarts, since the counts live in memory. Nothing else resets an origin, and nothing shows an origin's state. The thresholds are `DEFAULT_THRESHOLDS` in `extension/src/policy/watchdog.ts`.
 
-## Audit, activity feed, and the decision simulator
+## Audit and activity feed
 
 Every PolicyEngine decision — whether it prompted, auto-allowed, denied, or downgraded — writes a record to a ring buffer (most recent ~5,000):
 
@@ -409,20 +409,6 @@ This is also what makes silent decisions visible. If the engine auto-allowed a t
 Above Harbor's decisions, the feed lists each turn a site ran on the person's own agent: the site, the API, the prompt, the agent's own tool calls and how the turn ended. Those tools are the agent's, not Harbor's, so no policy decision covers them; this list is how the person learns what the agent did when the page didn't show it. A turn that used tools and ended without the page getting its answer puts a count on Harbor's toolbar button. Opening the feed clears it, and the sidebar opens the feed by itself when there's such a turn. On Firefox, where the button opens the server directory, the directory says so and links to the sidebar. Harbor keeps the newest 200 turns. There's no way yet to clear them by hand. See `docs/ACP_BACKEND_DESIGN.md` section 3.
 
 **Not built yet:** filtering by time or site, and acting on a row (revoking that grant, or adding a rule from it). The **Site permissions** section's **Revoke** clears all of a site's grants.
-
-### Decision simulator
-
-Each audit row in the sidebar has a **"Why?"** affordance. The **"What if?"** simulator (`extension/src/policy/simulator.ts`) has no caller yet, so neither the sidebar nor anything else can run it.
-
-**Why?** explains the decision: which tier of the ladder fired, which rule matched (with its `id`), what labels were on the input and output, and what the resulting effect was. This is the answer to the legitimate user question "why did Harbor block this?" — and it's the answer to the developer's question "why is my site getting `ERR_BLOCKED_BY_POLICY`?"
-
-**What if?** is the simulator. It lets a developer replay the same decision against:
-
-- A modified action set (what if the origin had asked for `model.prompt.local` instead of `.remote`?)
-- A modified policy (what if I added this allow rule?)
-- A modified label set (what if the input wasn't tainted with `credentials`?)
-
-The simulator replays a decision against the engine and returns the simulated decision with its own trace. It swaps the live rules and resolvers while it runs, so a live decision made at the same moment could see the simulated ones; nothing calls it yet.
 
 ## Telemetry goals
 
@@ -661,7 +647,7 @@ mock.permissions.grantScopes(['model:prompt', 'mcp:tools.list']);
 mock.permissions.denyAll();
 ```
 
-The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or browser capability it lacks fails with `ERR_PERMISSION_DENIED`). `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, label or simulator control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
+The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or browser capability it lacks fails with `ERR_PERMISSION_DENIED`). `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, or label control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
 
 ---
 
@@ -683,7 +669,6 @@ extension/src/policy/
   manifest-trust.ts   # trustManifest; Publishers and Pins registries
   watchdog.ts         # Rolling stats, anomaly rules, containment
   audit.ts            # Ring-buffer audit log
-  simulator.ts        # Decision replay against modified context
   permissions.ts      # Origin grants and the permission prompt (showPermissionPrompt)
   backend-grant.ts    # Which backend a model grant was given for
 ```
@@ -867,7 +852,6 @@ The engine in Parts 1–3 supports more than the sidebar shows. These are design
 - **Audit record.** A single decision logged by the PolicyEngine, with full trace including matched rule, source, and labels.
 - **Containment.** A graduated reduction of a session's authority, walked by the Watchdog in response to bad behavior; see [The Watchdog](#the-watchdog).
 - **Data label.** A tag (`credentials`, `payments`, `identity`, `confidential`, `regulated`) attached to data flowing through the agent. Tracked through reads, prompts, and tool calls; checked at egress.
-- **Decision simulator.** A read-only replay of a recorded decision under different rules or labels, in `extension/src/policy/simulator.ts`, with no caller yet. The sidebar's **Why?** link shows the recorded trace, not a replay.
 - **Effect.** One of `metadata`, `read`, `egress`, `write`, `identity`, `destructive`. Drives default UX.
 - **Locality.** One of `local`, `same-origin`, `cross-origin`, `remote`. Drives egress treatment.
 - **Manifest provenance.** Whether an MCP manifest is trusted (bundled, locally installed, signed, or pinned in policy) — determines whether the engine honors its self-attested sensitivity claims.
