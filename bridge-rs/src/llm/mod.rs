@@ -89,51 +89,75 @@ pub async fn list_models() -> Result<serde_json::Value, RpcError> {
         }));
     }
 
-    // Check local providers first (Ollama, Llamafile, LM Studio)
-    let cfg = get_config();
-    for provider in &["ollama", "llamafile", "lmstudio"] {
-        let backend = provider_backend(cfg.as_ref(), provider);
-        if backend.turned_off {
-            continue;
-        }
-        if let Ok(models) = any_llm_list_models(&backend.provider, backend.config).await {
-            // Prefix model IDs with provider name for routing
+    for source in model_sources(get_config().as_ref()) {
+        if let Ok(models) = any_llm_list_models(&source.backend.provider, source.backend.config).await {
             for model in models {
                 all_models.push(serde_json::json!({
-                    "id": format!("{}:{}", provider, model.id),
-                    "provider": provider,
+                    "id": format!("{}:{}", source.prefix, model.id),
+                    "provider": source.provider_type,
                     "owned_by": model.owned_by,
                 }));
             }
         }
     }
 
-    // Check remote providers if configured
-    if let Some(config) = &cfg {
-        for (_instance_id, settings) in &config.providers {
-            // Use provider_type (e.g., "openai") not instance_id (e.g., "openai-3090e2")
-            let provider_type = &settings.provider_type;
-            if settings.enabled && settings.api_key.is_some() {
-                let provider_config = Some(ProviderConfig {
-                    api_key: Some(settings.api_key.clone()),
-                    base_url: settings.base_url.clone(),
-                    ..Default::default()
-                });
-                if let Ok(models) = any_llm_list_models(provider_type, provider_config).await {
-                    // Prefix model IDs with provider type for routing
-                    for model in models {
-                        all_models.push(serde_json::json!({
-                            "id": format!("{}:{}", provider_type, model.id),
-                            "provider": provider_type,
-                            "owned_by": model.owned_by,
-                        }));
-                    }
-                }
-            }
+    Ok(serde_json::json!({ "models": all_models }))
+}
+
+/// Local provider types, listed even when the person hasn't configured them.
+const LOCAL_LIST_TYPES: [&str; 3] = ["ollama", "llamafile", "lmstudio"];
+
+/// One place `list_models` asks for models.
+#[derive(Debug, Clone)]
+struct ModelSource {
+    /// Prefix for the listed model IDs, so picking one routes back here.
+    prefix: String,
+    /// The Harbor provider type, reported as the row's `provider`.
+    provider_type: String,
+    backend: Backend,
+}
+
+/// Where `list_models` looks for models.
+///
+/// Each enabled instance is listed under its own ID, so picking one of its
+/// models runs it on that instance. A local type with no configured instance
+/// is listed under the type, at its default server. Remote instances need an
+/// API key. Apple Intelligence is listed separately.
+fn model_sources(cfg: Option<&LlmConfig>) -> Vec<ModelSource> {
+    let mut instances: Vec<&ProviderInstance> = cfg.map_or_else(Vec::new, |c| c.providers.values().collect());
+    instances.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let source = |instance: &ProviderInstance| ModelSource {
+        prefix: instance.id.clone(),
+        provider_type: instance.provider_type.clone(),
+        backend: provider_backend(cfg, &instance.id),
+    };
+
+    let mut sources = Vec::new();
+
+    // Local providers first (Ollama, llamafile, LM Studio).
+    for provider_type in LOCAL_LIST_TYPES {
+        let of_type: Vec<_> = instances.iter().filter(|i| i.provider_type == provider_type).collect();
+        if of_type.is_empty() {
+            sources.push(ModelSource {
+                prefix: provider_type.to_string(),
+                provider_type: provider_type.to_string(),
+                backend: provider_backend(cfg, provider_type),
+            });
         }
+        sources.extend(of_type.into_iter().filter(|i| i.enabled).map(|i| source(i)));
     }
 
-    Ok(serde_json::json!({ "models": all_models }))
+    // Then remote providers that have a key.
+    sources.extend(
+        instances
+            .iter()
+            .filter(|i| !LOCAL_LIST_TYPES.contains(&i.provider_type.as_str()) && i.provider_type != "apple")
+            .filter(|i| i.enabled && i.api_key.as_ref().is_some_and(|key| !key.trim().is_empty()))
+            .map(|i| source(i)),
+    );
+
+    sources
 }
 
 /// Chat completion request.
@@ -143,11 +167,23 @@ pub async fn chat(params: serde_json::Value) -> Result<serde_json::Value, RpcErr
         message: format!("Invalid params: {}", e),
     })?;
 
-    let completion_request = prepare_completion_request(request, false).await?;
+    let prepared = prepare_completion_request(request, false).await?;
 
-    let response = run_completion(completion_request).await?;
+    let response = complete_prepared(prepared).await?;
 
     Ok(serde_json::to_value(response).unwrap())
+}
+
+/// Run a prepared chat request.
+///
+/// The response names the provider the person picked. The model library names
+/// the client it ran on, which is `llamafile` for LM Studio.
+async fn complete_prepared(prepared: PreparedRequest) -> Result<ChatCompletion, RpcError> {
+    let mut response = run_completion(prepared.request).await?;
+    if prepared.provider.is_some() {
+        response.provider = prepared.provider;
+    }
+    Ok(response)
 }
 
 /// Preserve explicit and configured choices before trying an on-device default.
@@ -179,17 +215,36 @@ async fn run_completion(request: CompletionRequest) -> Result<ChatCompletion, Rp
     })
 }
 
+/// A chat request ready for the model library, with what the person picked.
+struct PreparedRequest {
+    request: CompletionRequest,
+    /// The Harbor model ID the person picked, for example `lmstudio:qwen`.
+    model: String,
+    /// The picked provider's type, for example `lmstudio`. `None` when the
+    /// model ID names no provider.
+    provider: Option<String>,
+}
+
 /// Build the provider request used by chat and chat_stream.
 async fn prepare_completion_request(
     request: ChatRequest,
     stream: bool,
-) -> Result<CompletionRequest, RpcError> {
+) -> Result<PreparedRequest, RpcError> {
     // Use provided model or fall back to default
-    let model = resolve_model(request.model).await.ok_or_else(|| RpcError {
+    let model = resolve_model(request.model.clone()).await.ok_or_else(|| RpcError {
         code: -32602,
         message: "No model specified and no default model configured".to_string(),
     })?;
+    prepare_for_model(get_config().as_ref(), model, request, stream)
+}
 
+/// Build the provider request for a resolved Harbor model ID.
+fn prepare_for_model(
+    cfg: Option<&LlmConfig>,
+    model: String,
+    request: ChatRequest,
+    stream: bool,
+) -> Result<PreparedRequest, RpcError> {
     // Build messages, prepending system prompt if provided
     let mut messages: Vec<Message> = Vec::new();
 
@@ -213,19 +268,33 @@ async fn prepare_completion_request(
             .collect()
     });
 
-    let routed = try_route_model(get_config().as_ref(), &model)?;
+    let routed = try_route_model(cfg, &model)?;
 
-    Ok(CompletionRequest {
-        model: routed.model,
-        messages,
-        tools,
-        temperature: request.temperature,
-        max_tokens: request.max_tokens,
-        api_key: routed.api_key,
-        api_base: routed.api_base,
-        stream: stream.then_some(true),
-        ..Default::default()
+    Ok(PreparedRequest {
+        request: CompletionRequest {
+            model: routed.model,
+            messages,
+            tools,
+            temperature: request.temperature,
+            max_tokens: request.max_tokens,
+            api_key: routed.api_key,
+            api_base: routed.api_base,
+            stream: stream.then_some(true),
+            ..Default::default()
+        },
+        provider: picked_provider_type(cfg, &model),
+        model,
     })
+}
+
+/// The type of the provider a Harbor model ID names: `lmstudio` for
+/// `lmstudio:qwen`, and the instance's type for `studio-box:qwen`.
+fn picked_provider_type(cfg: Option<&LlmConfig>, model: &str) -> Option<String> {
+    let (provider, _) = model.split_once(':')?;
+    let provider_type = cfg
+        .and_then(|c| c.get_instance(provider))
+        .map_or(provider, |instance| instance.provider_type.as_str());
+    Some(provider_type.to_string())
 }
 
 /// Where a Harbor model ID runs in the model library.
@@ -1108,8 +1177,8 @@ pub async fn chat_stream(
     
     match request {
         Ok(request) => {
-            let completion_request = match prepare_completion_request(request, true).await {
-                Ok(request) => request,
+            let prepared = match prepare_completion_request(request, true).await {
+                Ok(prepared) => prepared,
                 Err(error) => {
                     let _ = event_tx.send(StreamEvent {
                         id: request_id,
@@ -1126,98 +1195,7 @@ pub async fn chat_stream(
                     return;
                 }
             };
-            let model = completion_request.model.clone();
-
-            // Apple's native helper returns a complete response. Emit its text and
-            // tool calls together, followed by the normal terminal event.
-            if model.starts_with("apple:") {
-                match apple::complete(completion_request).await {
-                    Ok(response) => {
-                        for event in apple_stream_events(request_id, response) {
-                            if event_tx.send(event).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        let _ = event_tx.send(StreamEvent {
-                            id: request_id,
-                            event_type: "error".to_string(),
-                            token: None,
-                            tool_calls: None,
-                            finish_reason: None,
-                            model: Some(model),
-                            error: Some(serde_json::json!({ "code": error.code, "message": error.message })),
-                        }).await;
-                    }
-                }
-                return;
-            }
-
-            // Try to create stream
-            match completion_stream(completion_request).await {
-                Ok(mut stream) => {
-                    while let Some(chunk_result) = stream.next().await {
-                        let event = match chunk_result {
-                            Ok(chunk) => {
-                                let content = chunk.choices.get(0)
-                                    .and_then(|c| c.delta.content.as_ref())
-                                    .cloned();
-                                
-                                let finish_reason = chunk.choices.get(0)
-                                    .and_then(|c| c.finish_reason.as_ref())
-                                    .map(|r| format!("{:?}", r));
-                                
-                                StreamEvent {
-                                    id: request_id.clone(),
-                                    event_type: if finish_reason.is_some() { "done".to_string() } else { "token".to_string() },
-                                    token: content,
-                                    tool_calls: None,
-                                    finish_reason,
-                                    model: Some(model.clone()),
-                                    error: None,
-                                }
-                            }
-                            Err(e) => {
-                                StreamEvent {
-                                    id: request_id.clone(),
-                                    event_type: "error".to_string(),
-                                    token: None,
-                                    tool_calls: None,
-                                    finish_reason: None,
-                                    model: Some(model.clone()),
-                                    error: Some(serde_json::json!({
-                                        "code": -32001,
-                                        "message": format!("Stream error: {}", e)
-                                    })),
-                                }
-                            }
-                        };
-                        
-                        let is_done = event.event_type == "done" || event.event_type == "error";
-                        if event_tx.send(event).await.is_err() {
-                            break; // Receiver dropped
-                        }
-                        if is_done {
-                            break;
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = event_tx.send(StreamEvent {
-                        id: request_id,
-                        event_type: "error".to_string(),
-                        token: None,
-                        tool_calls: None,
-                        finish_reason: None,
-                        model: Some(model),
-                        error: Some(serde_json::json!({
-                            "code": -32001,
-                            "message": format!("Failed to start stream: {}", e)
-                        })),
-                    }).await;
-                }
-            }
+            stream_prepared(request_id, prepared, event_tx).await;
         }
         Err(e) => {
             let _ = event_tx.send(StreamEvent {
@@ -1230,6 +1208,109 @@ pub async fn chat_stream(
                 error: Some(serde_json::json!({
                     "code": -32602,
                     "message": format!("Invalid params: {}", e)
+                })),
+            }).await;
+        }
+    }
+}
+
+/// Stream a prepared chat request's events to `event_tx`.
+async fn stream_prepared(
+    request_id: serde_json::Value,
+    prepared: PreparedRequest,
+    event_tx: mpsc::Sender<StreamEvent>,
+) {
+    let completion_request = prepared.request;
+    // Events name the model the person picked, not the routed library ID
+    // (`lmstudio:qwen`, not `llamafile:qwen`).
+    let model = prepared.model;
+
+    // Apple's native helper returns a complete response. Emit its text and
+    // tool calls together, followed by the normal terminal event.
+    if completion_request.model.starts_with("apple:") {
+        match apple::complete(completion_request).await {
+            Ok(response) => {
+                for event in apple_stream_events(request_id, response) {
+                    if event_tx.send(event).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = event_tx.send(StreamEvent {
+                    id: request_id,
+                    event_type: "error".to_string(),
+                    token: None,
+                    tool_calls: None,
+                    finish_reason: None,
+                    model: Some(model),
+                    error: Some(serde_json::json!({ "code": error.code, "message": error.message })),
+                }).await;
+            }
+        }
+        return;
+    }
+
+    // Try to create stream
+    match completion_stream(completion_request).await {
+        Ok(mut stream) => {
+            while let Some(chunk_result) = stream.next().await {
+                let event = match chunk_result {
+                    Ok(chunk) => {
+                        let content = chunk.choices.get(0)
+                            .and_then(|c| c.delta.content.as_ref())
+                            .cloned();
+                        
+                        let finish_reason = chunk.choices.get(0)
+                            .and_then(|c| c.finish_reason.as_ref())
+                            .map(|r| format!("{:?}", r));
+                        
+                        StreamEvent {
+                            id: request_id.clone(),
+                            event_type: if finish_reason.is_some() { "done".to_string() } else { "token".to_string() },
+                            token: content,
+                            tool_calls: None,
+                            finish_reason,
+                            model: Some(model.clone()),
+                            error: None,
+                        }
+                    }
+                    Err(e) => {
+                        StreamEvent {
+                            id: request_id.clone(),
+                            event_type: "error".to_string(),
+                            token: None,
+                            tool_calls: None,
+                            finish_reason: None,
+                            model: Some(model.clone()),
+                            error: Some(serde_json::json!({
+                                "code": -32001,
+                                "message": format!("Stream error: {}", e)
+                            })),
+                        }
+                    }
+                };
+                
+                let is_done = event.event_type == "done" || event.event_type == "error";
+                if event_tx.send(event).await.is_err() {
+                    break; // Receiver dropped
+                }
+                if is_done {
+                    break;
+                }
+            }
+        }
+        Err(e) => {
+            let _ = event_tx.send(StreamEvent {
+                id: request_id,
+                event_type: "error".to_string(),
+                token: None,
+                tool_calls: None,
+                finish_reason: None,
+                model: Some(model),
+                error: Some(serde_json::json!({
+                    "code": -32001,
+                    "message": format!("Failed to start stream: {}", e)
                 })),
             }).await;
         }
@@ -1313,7 +1394,7 @@ mod message_tests {
             for model in [None, Some("default".to_string())] {
                 let mut req = request();
                 req.model = model;
-                assert_eq!(prepare_completion_request(req, stream).await.unwrap().model, "ollama:next");
+                assert_eq!(prepare_completion_request(req, stream).await.unwrap().request.model, "ollama:next");
             }
         }
         let mut disabled = LlmConfig::default();
@@ -1509,6 +1590,27 @@ mod message_tests {
 
     /// Serve one OpenAI-compatible chat completion and return the raw request.
     async fn fake_openai_compatible_server() -> (String, tokio::task::JoinHandle<String>) {
+        let body = r#"{"id":"c1","object":"chat.completion","created":1,"model":"qwen","choices":[{"index":0,"message":{"role":"assistant","content":"hi from studio"},"finish_reason":"stop"}]}"#;
+        fake_server("application/json", body.to_string()).await
+    }
+
+    /// Serve one OpenAI-compatible streamed chat completion.
+    async fn fake_openai_compatible_stream_server() -> (String, tokio::task::JoinHandle<String>) {
+        let chunk = |delta: &str, finish: &str| {
+            format!(
+                r#"data: {{"id":"c1","object":"chat.completion.chunk","created":1,"model":"qwen","choices":[{{"index":0,"delta":{delta},"finish_reason":{finish}}}]}}"#
+            )
+        };
+        let body = format!(
+            "{}\n\n{}\n\ndata: [DONE]\n\n",
+            chunk(r#"{"role":"assistant","content":"hi"}"#, "null"),
+            chunk("{}", r#""stop""#),
+        );
+        fake_server("text/event-stream", body).await
+    }
+
+    /// Serve one HTTP response and return the raw request.
+    async fn fake_server(content_type: &'static str, body: String) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -1537,9 +1639,9 @@ mod message_tests {
                     break;
                 }
             }
-            let body = r#"{"id":"c1","object":"chat.completion","created":1,"model":"qwen","choices":[{"index":0,"message":{"role":"assistant","content":"hi from studio"},"finish_reason":"stop"}]}"#;
             let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                "HTTP/1.1 200 OK\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                content_type,
                 body.len(),
                 body
             );
@@ -1626,6 +1728,140 @@ mod message_tests {
         assert_eq!(backend.config.and_then(|c| c.base_url).as_deref(), Some("http://10.0.0.5:11434"));
     }
 
+    /// `prefix → (type, base URL, API key)` for each model source.
+    fn source_map(cfg: Option<&LlmConfig>) -> std::collections::BTreeMap<String, (String, Option<String>, Option<String>)> {
+        let sources = model_sources(cfg);
+        let map: std::collections::BTreeMap<_, _> = sources
+            .iter()
+            .map(|s| {
+                let config = s.backend.config.clone().unwrap_or_default();
+                (
+                    s.prefix.clone(),
+                    (s.provider_type.clone(), config.base_url, config.api_key.flatten()),
+                )
+            })
+            .collect();
+        assert_eq!(map.len(), sources.len(), "duplicate prefixes: {:?}", sources.iter().map(|s| &s.prefix).collect::<Vec<_>>());
+        map
+    }
+
+    #[test]
+    fn model_list_offers_each_enabled_instance_under_its_own_id() {
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
+        cfg.add_instance(instance("home-ollama", "ollama", None, Some("http://10.0.0.6:11434")));
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1")));
+        cfg.add_instance(instance("openai-main", "openai", Some("sk-main"), None));
+        cfg.add_instance(instance("work-openai", "openai", Some("sk-work"), Some("https://work.example/v1")));
+        let mut off = instance("old-openai", "openai", Some("sk-old"), None);
+        off.enabled = false;
+        cfg.add_instance(off);
+        cfg.add_instance(instance("keyless-anthropic", "anthropic", None, None));
+        // An empty key would make the library fall back to OPENAI_API_KEY.
+        cfg.add_instance(instance("blank-openai", "openai", Some("  "), None));
+
+        let s = |v: &str| Some(v.to_string());
+        let row = |t: &str, base: Option<String>, key: Option<String>| (t.to_string(), base, key);
+        assert_eq!(
+            source_map(Some(&cfg)),
+            [
+                ("home-ollama", row("ollama", s("http://10.0.0.6:11434"), None)),
+                // No llamafile instance is configured: its default server, under the type.
+                ("llamafile", row("llamafile", None, None)),
+                ("my-ollama", row("ollama", s("http://10.0.0.5:11434"), None)),
+                ("openai-main", row("openai", None, s("sk-main"))),
+                ("studio-box", row("lmstudio", s("http://studio.local:1234/v1"), None)),
+                ("work-openai", row("openai", s("https://work.example/v1"), s("sk-work"))),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+        );
+
+        // Local types first, in a fixed order, then remote instances; instances by ID.
+        assert_eq!(
+            model_sources(Some(&cfg)).into_iter().map(|s| s.prefix).collect::<Vec<_>>(),
+            ["home-ollama", "my-ollama", "llamafile", "studio-box", "openai-main", "work-openai"].map(String::from).to_vec()
+        );
+
+        // Picking a listed model runs it on the instance it came from.
+        for source in model_sources(Some(&cfg)) {
+            let routed = try_route_model(Some(&cfg), &format!("{}:m", source.prefix)).unwrap();
+            let config = source.backend.config.unwrap_or_default();
+            assert_eq!(routed.api_base, config.base_url, "{}", source.prefix);
+            assert_eq!(routed.api_key, config.api_key.flatten(), "{}", source.prefix);
+        }
+    }
+
+    #[test]
+    fn model_list_without_configuration_lists_the_local_defaults() {
+        let expected: Vec<String> = ["llamafile", "lmstudio", "ollama"].map(String::from).to_vec();
+        assert_eq!(source_map(None).into_keys().collect::<Vec<_>>(), expected);
+        assert_eq!(source_map(Some(&LlmConfig::default())).into_keys().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn model_list_leaves_out_a_turned_off_local_instance() {
+        let mut cfg = LlmConfig::default();
+        let mut studio = instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1"));
+        studio.enabled = false;
+        cfg.add_instance(studio);
+        // Neither the instance nor LM Studio's default server.
+        assert_eq!(
+            source_map(Some(&cfg)).into_keys().collect::<Vec<_>>(),
+            ["llamafile", "ollama"].map(String::from).to_vec()
+        );
+    }
+
+    fn user_request() -> ChatRequest {
+        serde_json::from_value(serde_json::json!({
+            "messages": [{ "role": "user", "content": "hello" }]
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn lm_studio_chat_response_names_lm_studio_not_its_client() {
+        for model in ["lmstudio:qwen", "studio-box:qwen"] {
+            let (base_url, server) = fake_openai_compatible_server().await;
+            let mut cfg = LlmConfig::default();
+            cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
+
+            let prepared = prepare_for_model(Some(&cfg), model.to_string(), user_request(), false).unwrap();
+            let response = complete_prepared(prepared).await.expect("chat should complete");
+            server.await.unwrap();
+
+            assert_eq!(response.provider.as_deref(), Some("lmstudio"), "{model}");
+            assert_eq!(serde_json::to_value(&response).unwrap()["provider"], "lmstudio", "{model}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lm_studio_stream_events_name_the_picked_model() {
+        let (base_url, server) = fake_openai_compatible_stream_server().await;
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
+
+        let prepared = prepare_for_model(Some(&cfg), "lmstudio:qwen".to_string(), user_request(), true).unwrap();
+        let (tx, mut rx) = mpsc::channel(16);
+        stream_prepared(serde_json::json!("s1"), prepared, tx).await;
+        server.await.unwrap();
+
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        assert_eq!(
+            events.iter().map(|e| e.event_type.as_str()).collect::<Vec<_>>(),
+            ["token", "done"],
+            "{events:?}"
+        );
+        assert_eq!(events[0].token.as_deref(), Some("hi"));
+        for event in &events {
+            assert_eq!(event.model.as_deref(), Some("lmstudio:qwen"), "{event:?}");
+        }
+    }
+
     #[test]
     fn lm_studio_is_a_supported_provider_type() {
         let types = supported_provider_types();
@@ -1651,7 +1887,7 @@ mod message_tests {
 
     #[tokio::test]
     async fn streaming_request_prepends_system_prompt() {
-        let prepared = prepare_completion_request(request(), true).await.unwrap();
+        let prepared = prepare_completion_request(request(), true).await.unwrap().request;
         assert!(matches!(prepared.messages[0].role, MessageRole::System));
         assert_eq!(
             serde_json::to_value(&prepared.messages[0]).unwrap()["content"],
@@ -1661,7 +1897,7 @@ mod message_tests {
 
     #[tokio::test]
     async fn streaming_request_keeps_tool_definitions() {
-        let prepared = prepare_completion_request(request(), true).await.unwrap();
+        let prepared = prepare_completion_request(request(), true).await.unwrap().request;
         let tools = prepared.tools.expect("streaming tools kept");
         assert_eq!(tools[0].tool_type, "function");
         assert_eq!(tools[0].function.name, "time_now");
@@ -1671,8 +1907,8 @@ mod message_tests {
 
     #[tokio::test]
     async fn chat_modes_prepare_identical_options_and_tool_history() {
-        let chat = prepare_completion_request(request(), false).await.unwrap();
-        let mut stream = prepare_completion_request(request(), true).await.unwrap();
+        let chat = prepare_completion_request(request(), false).await.unwrap().request;
+        let mut stream = prepare_completion_request(request(), true).await.unwrap().request;
         assert_eq!(stream.stream, Some(true));
         assert_eq!(stream.temperature, Some(0.25));
         assert_eq!(stream.max_tokens, Some(32));
@@ -1697,7 +1933,7 @@ mod message_tests {
                 "messages": [{ "role": "user", "content": "hello" }]
             }))
             .unwrap();
-            let prepared = prepare_completion_request(request, stream).await.unwrap();
+            let prepared = prepare_completion_request(request, stream).await.unwrap().request;
             assert_eq!(prepared.messages.len(), 1);
             assert!(matches!(prepared.messages[0].role, MessageRole::User));
             assert!(prepared.tools.is_none());
