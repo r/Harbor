@@ -346,3 +346,39 @@ describe('names, provenance and audit on the endpoint', () => {
     expect(added).toEqual(['tool.call']);
   });
 });
+
+describe("an agent.run's endpoint, held to the site's model:tools grant", () => {
+  it('stops serving the tools when a one-time grant expires, without spending the budget', async () => {
+    syncPage();
+    const { grantPermissions } = await import('../../policy/permissions');
+    await grantPermissions(ORIGIN, ['model:tools'], 'granted-once', TAB, undefined, 'acp:agent-a');
+    const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB, { maxCalls: 1, toolsGrantAgentId: 'agent-a' }))!;
+    expect((await core.handlePageToolsHostRequest('page_tools.list', { endpointId }) as { tools: unknown[] }).tools).toHaveLength(2);
+
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 11 * 60 * 1000);
+    try {
+      expect(await core.handlePageToolsHostRequest('page_tools.list', { endpointId })).toEqual({ tools: [] });
+      const refused = await core.handlePageToolsHostRequest('page_tools.call', { endpointId, name: 'go_to', arguments: {} });
+      expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/model:tools/) }] });
+      expect(posted.some((m) => m.type === 'page_tools.call')).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+
+    // Granted again: the refused call spent none of the one-call budget.
+    await grantPermissions(ORIGIN, ['model:tools'], 'granted-always', TAB, undefined, 'acp:agent-a');
+    const call = core.handlePageToolsHostRequest('page_tools.call', { endpointId, name: 'go_to', arguments: {} });
+    await answerNextCall({ ok: true, result: 'ok' });
+    expect(await call).toMatchObject({ content: [{ type: 'text', text: 'ok' }] });
+    expect(await call).not.toHaveProperty('isError');
+  });
+
+  it("counts only a grant for the agent running it, not another agent's", async () => {
+    syncPage();
+    const { grantPermissions } = await import('../../policy/permissions');
+    await grantPermissions(ORIGIN, ['model:tools'], 'granted-always', TAB, undefined, 'acp:agent-b');
+    const { endpointId } = (await core.openPageToolEndpointForAcp(ORIGIN, TAB, { toolsGrantAgentId: 'agent-a' }))!;
+    expect(await core.handlePageToolsHostRequest('page_tools.list', { endpointId })).toEqual({ tools: [] });
+  });
+});
