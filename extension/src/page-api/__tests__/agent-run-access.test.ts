@@ -218,6 +218,10 @@ describe('agent.run receiving boundary', () => {
     expect(offeredPerTurn()).toEqual([['clock_time', 'files_read'], ['clock_time'], ['clock_time']]);
     const toolCalls = mocks.harborRequest.mock.calls.filter(([m]) => m === 'mcp.callTool').map(([, p]) => p.toolName);
     expect(toolCalls).toEqual(['time']);
+    const lastTurn = mocks.harborRequest.mock.calls.filter(([m]) => m === 'llm.chat').at(-1);
+    expect(lastTurn?.[1].messages.at(-1)).toEqual(expect.objectContaining({
+      role: 'tool', content: expect.stringContaining('No tool named files_read is available.'),
+    }));
   });
 
   it("stops offering installed tools once mcp:tools.list is gone mid-run, but keeps the site's own", async () => {
@@ -227,6 +231,7 @@ describe('agent.run receiving boundary', () => {
       serverId: 'page:example.test', generation: 3,
       tools: [{ name: 'go_to', description: 'Scroll', inputSchema: { type: 'object' } }],
     });
+    mocks.siteToolsForAgent.mockResolvedValue([{ serverId: 'site:example.test:shop', name: 'search', description: 'Search', inputSchema: { type: 'object' } }]);
     const reply = callsThen('clock_time');
     mocks.harborRequest.mockImplementation(async (method) => {
       if (method === 'mcp.listTools') return { tools: [{ serverId: 'clock', name: 'time' }] };
@@ -234,7 +239,10 @@ describe('agent.run receiving boundary', () => {
       return reply();
     });
     await run();
-    expect(offeredPerTurn()).toEqual([['clock_time', 'page_example_test_go_to'], ['page_example_test_go_to']]);
+    expect(offeredPerTurn()).toEqual([
+      ['clock_time', 'page_example_test_go_to', 'site_example_test_shop_search'],
+      ['page_example_test_go_to', 'site_example_test_shop_search'],
+    ]);
   });
 
   it('offers no tools at all, the site\'s own included, once model:tools is gone mid-run', async () => {
