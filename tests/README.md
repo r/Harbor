@@ -190,7 +190,7 @@ test.describe('My Feature', () => {
 
 ## CI/CD
 
-Tests run automatically on GitHub Actions. See `.github/workflows/test.yml`.
+No CI workflow runs these tests; the only GitHub Actions workflow deploys the Pages site.
 
 ## Troubleshooting
 

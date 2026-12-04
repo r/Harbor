@@ -142,11 +142,18 @@ try {
   // can run — no load-timing wait needed.
   const CHECKS = {
     hasHarborAPIs: inPage => inPage(`typeof window.LanguageModel !== 'undefined' && typeof window.agent !== 'undefined'`),
-    // The page's only chat UI is the button that calls agent.chat.open();
-    // its presence also shows the page's own script ran, not just Harbor's.
-    hasChatButton: async inPage =>
-      (await inPage(`typeof window.LanguageModel !== 'undefined' && typeof window.agent !== 'undefined'`)) &&
-      (await inPage(`document.querySelector('#chat-button') !== null`)),
+    // The chat button is in the static markup but starts hidden. The page's
+    // own script reveals it, about 300ms after DOMContentLoaded, only if it
+    // finds agent.chat.open, so a visible button shows that the page itself
+    // saw Harbor's API. Poll for up to 5 seconds.
+    hasChatButton: async inPage => {
+      if (!(await inPage(`typeof window.LanguageModel !== 'undefined' && typeof window.agent !== 'undefined'`))) return false;
+      for (let i = 0; i < 50; i++) {
+        if (await inPage(`!document.getElementById('chat-button')?.classList.contains('hidden')`)) return true;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return false;
+    },
   };
 
   for (const [i, route] of ROUTES.entries()) {
