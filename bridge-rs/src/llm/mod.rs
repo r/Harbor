@@ -1574,6 +1574,27 @@ mod message_tests {
 
     /// Serve one OpenAI-compatible chat completion and return the raw request.
     async fn fake_openai_compatible_server() -> (String, tokio::task::JoinHandle<String>) {
+        let body = r#"{"id":"c1","object":"chat.completion","created":1,"model":"qwen","choices":[{"index":0,"message":{"role":"assistant","content":"hi from studio"},"finish_reason":"stop"}]}"#;
+        fake_server("application/json", body.to_string()).await
+    }
+
+    /// Serve one OpenAI-compatible streamed chat completion.
+    async fn fake_openai_compatible_stream_server() -> (String, tokio::task::JoinHandle<String>) {
+        let chunk = |delta: &str, finish: &str| {
+            format!(
+                r#"data: {{"id":"c1","object":"chat.completion.chunk","created":1,"model":"qwen","choices":[{{"index":0,"delta":{delta},"finish_reason":{finish}}}]}}"#
+            )
+        };
+        let body = format!(
+            "{}\n\n{}\n\ndata: [DONE]\n\n",
+            chunk(r#"{"role":"assistant","content":"hi"}"#, "null"),
+            chunk("{}", r#""stop""#),
+        );
+        fake_server("text/event-stream", body).await
+    }
+
+    /// Serve one HTTP response and return the raw request.
+    async fn fake_server(content_type: &'static str, body: String) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -1602,9 +1623,9 @@ mod message_tests {
                     break;
                 }
             }
-            let body = r#"{"id":"c1","object":"chat.completion","created":1,"model":"qwen","choices":[{"index":0,"message":{"role":"assistant","content":"hi from studio"},"finish_reason":"stop"}]}"#;
             let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                "HTTP/1.1 200 OK\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                content_type,
                 body.len(),
                 body
             );
@@ -1689,6 +1710,132 @@ mod message_tests {
         let backend = provider_backend(Some(&cfg), "my-ollama");
         assert_eq!(backend.provider, "ollama");
         assert_eq!(backend.config.and_then(|c| c.base_url).as_deref(), Some("http://10.0.0.5:11434"));
+    }
+
+    /// `prefix → (type, base URL, API key)` for each model source.
+    fn source_map(cfg: Option<&LlmConfig>) -> std::collections::BTreeMap<String, (String, Option<String>, Option<String>)> {
+        let sources = model_sources(cfg);
+        let map: std::collections::BTreeMap<_, _> = sources
+            .iter()
+            .map(|s| {
+                let config = s.backend.config.clone().unwrap_or_default();
+                (
+                    s.prefix.clone(),
+                    (s.provider_type.clone(), config.base_url, config.api_key.flatten()),
+                )
+            })
+            .collect();
+        assert_eq!(map.len(), sources.len(), "duplicate prefixes: {:?}", sources.iter().map(|s| &s.prefix).collect::<Vec<_>>());
+        map
+    }
+
+    #[test]
+    fn model_list_offers_each_enabled_instance_under_its_own_id() {
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
+        cfg.add_instance(instance("home-ollama", "ollama", None, Some("http://10.0.0.6:11434")));
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1")));
+        cfg.add_instance(instance("openai-main", "openai", Some("sk-main"), None));
+        cfg.add_instance(instance("work-openai", "openai", Some("sk-work"), Some("https://work.example/v1")));
+        let mut off = instance("old-openai", "openai", Some("sk-old"), None);
+        off.enabled = false;
+        cfg.add_instance(off);
+        cfg.add_instance(instance("keyless-anthropic", "anthropic", None, None));
+
+        let s = |v: &str| Some(v.to_string());
+        let row = |t: &str, base: Option<String>, key: Option<String>| (t.to_string(), base, key);
+        assert_eq!(
+            source_map(Some(&cfg)),
+            [
+                ("home-ollama", row("ollama", s("http://10.0.0.6:11434"), None)),
+                // No llamafile instance is configured: its default server, under the type.
+                ("llamafile", row("llamafile", None, None)),
+                ("my-ollama", row("ollama", s("http://10.0.0.5:11434"), None)),
+                ("openai-main", row("openai", None, s("sk-main"))),
+                ("studio-box", row("lmstudio", s("http://studio.local:1234/v1"), None)),
+                ("work-openai", row("openai", s("https://work.example/v1"), s("sk-work"))),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+        );
+
+        // Picking a listed model runs it on the instance it came from.
+        for source in model_sources(Some(&cfg)) {
+            let routed = try_route_model(Some(&cfg), &format!("{}:m", source.prefix)).unwrap();
+            let config = source.backend.config.unwrap_or_default();
+            assert_eq!(routed.api_base, config.base_url, "{}", source.prefix);
+            assert_eq!(routed.api_key, config.api_key.flatten(), "{}", source.prefix);
+        }
+    }
+
+    #[test]
+    fn model_list_without_configuration_lists_the_local_defaults() {
+        let expected: Vec<String> = ["llamafile", "lmstudio", "ollama"].map(String::from).to_vec();
+        assert_eq!(source_map(None).into_keys().collect::<Vec<_>>(), expected);
+        assert_eq!(source_map(Some(&LlmConfig::default())).into_keys().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn model_list_leaves_out_a_turned_off_local_instance() {
+        let mut cfg = LlmConfig::default();
+        let mut studio = instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1"));
+        studio.enabled = false;
+        cfg.add_instance(studio);
+        // Neither the instance nor LM Studio's default server.
+        assert_eq!(
+            source_map(Some(&cfg)).into_keys().collect::<Vec<_>>(),
+            ["llamafile", "ollama"].map(String::from).to_vec()
+        );
+    }
+
+    fn user_request() -> ChatRequest {
+        serde_json::from_value(serde_json::json!({
+            "messages": [{ "role": "user", "content": "hello" }]
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn lm_studio_chat_response_names_lm_studio_not_its_client() {
+        for model in ["lmstudio:qwen", "studio-box:qwen"] {
+            let (base_url, server) = fake_openai_compatible_server().await;
+            let mut cfg = LlmConfig::default();
+            cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
+
+            let prepared = prepare_for_model(Some(&cfg), model.to_string(), user_request(), false).unwrap();
+            let response = complete_prepared(prepared).await.expect("chat should complete");
+            server.await.unwrap();
+
+            assert_eq!(response.provider.as_deref(), Some("lmstudio"), "{model}");
+            assert_eq!(serde_json::to_value(&response).unwrap()["provider"], "lmstudio", "{model}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lm_studio_stream_events_name_the_picked_model() {
+        let (base_url, server) = fake_openai_compatible_stream_server().await;
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
+
+        let prepared = prepare_for_model(Some(&cfg), "lmstudio:qwen".to_string(), user_request(), true).unwrap();
+        let (tx, mut rx) = mpsc::channel(16);
+        stream_prepared(serde_json::json!("s1"), prepared, tx).await;
+        server.await.unwrap();
+
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            events.push(event);
+        }
+        assert_eq!(
+            events.iter().map(|e| e.event_type.as_str()).collect::<Vec<_>>(),
+            ["token", "done"],
+            "{events:?}"
+        );
+        assert_eq!(events[0].token.as_deref(), Some("hi"));
+        for event in &events {
+            assert_eq!(event.model.as_deref(), Some("lmstudio:qwen"), "{event:?}");
+        }
     }
 
     #[test]
