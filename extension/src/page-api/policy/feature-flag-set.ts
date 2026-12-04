@@ -49,7 +49,9 @@ export const FEATURE_LABELS: Record<keyof FeatureFlags, string> = {
  * by this flag.
  */
 export function featuresForMessage(type: string): Array<keyof FeatureFlags> {
-  if (type.startsWith('languageModel.')) return ['textGeneration'];
+  // Summarizer/Writer/Rewriter/Proofreader (writing-assistance-handlers.ts)
+  // run on the same backend LanguageModel does, and follow the same flag.
+  if (type.startsWith('languageModel.') || type.startsWith('writingAssistance.')) return ['textGeneration'];
   if (type === 'agent.run') return ['toolCalling'];
   // agent.mcp.register follows Tool Access — discover and unregister
   // don't (HBR-134, D3).

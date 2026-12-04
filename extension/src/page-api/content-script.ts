@@ -234,6 +234,7 @@ window.addEventListener('message', async (event: MessageEvent) => {
   }
   const isStreamingRequest = requestType === 'session.promptStreaming'
     || requestType === 'languageModel.promptStreaming'
+    || requestType === 'writingAssistance.runStreaming'
     || requestType === 'agent.run';
 
   const port = getBackgroundPort();

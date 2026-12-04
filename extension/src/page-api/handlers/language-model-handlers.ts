@@ -192,13 +192,15 @@ function withResponseConstraint(messages: LanguageModelMessage[], schema: unknow
 // =============================================================================
 
 /**
- * Shared by the availability() handler and create()'s own step-3 check.
- * "available" requires one of: the person has selected an ACP agent, or
- * the bridge is ready AND at least one model is configured — the bridge
- * being merely *reachable* isn't enough, since it can be up with no
- * model set up yet.
+ * Shared by the availability() handler and create()'s own step-3 check —
+ * and, identically, by writing-assistance-handlers.ts's own
+ * availability()/create() for Summarizer/Writer/Rewriter/Proofreader, which
+ * run on the same backend. "available" requires one of: the person has
+ * selected an ACP agent, or the bridge is ready AND at least one model is
+ * configured — the bridge being merely *reachable* isn't enough, since it
+ * can be up with no model set up yet.
  */
-async function checkAvailability(): Promise<'available' | 'unavailable'> {
+export async function checkAvailability(): Promise<'available' | 'unavailable'> {
   // Bridge+model first, agent setting only as a fallback — not just
   // because it's the common case, but because create()'s own step-3
   // check reuses this, and reading the agent backend setting here (when
