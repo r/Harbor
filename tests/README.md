@@ -59,7 +59,7 @@ It needs the network and a live third-party site, so it is run by hand and is no
 ```
 tests/
 ├── e2e/                    # End-to-end browser tests (Playwright)
-│   ├── fixtures/           # Test fixtures (extension loading, native bridge, etc.)
+│   ├── fixtures/           # Playwright fixtures (plain Firefox, native bridge, demo server)
 │   ├── specs/              # Test specifications
 │   │   ├── extension-load.spec.ts
 │   │   ├── native-bridge.spec.ts
@@ -89,7 +89,7 @@ npm run test:setup
 ```
 
 This will:
-- Build the extension (`extension/dist/`)
+- Build the extension (`extension/dist-firefox/`)
 - Build the native bridge (`bridge-rs/target/release/harbor-bridge`)
 - Install the native messaging manifest
 
@@ -121,7 +121,7 @@ cargo test --manifest-path bridge-rs/Cargo.toml
 
 ### E2E Tests
 
-E2E tests use Playwright to automate Firefox with the extension installed.
+The Playwright specs drive a plain Firefox with no extension: Playwright can't load Harbor into a Firefox it drives. They cover the demo pages against page-boundary API fakes, and the native bridge install. Tests that need Harbor itself launch Firefox with the built extension and drive it over the remote debugging protocol: `npm run test:browser`, `npm run test:demo-pages` and the other `test-*.mjs` scripts in `tests/e2e`.
 
 ```bash
 # Run all e2e tests
@@ -137,7 +137,7 @@ npm run test:e2e:debug
 cd tests/e2e && npx playwright test specs/extension-load.spec.ts
 
 # Run tests matching a pattern
-cd tests/e2e && npx playwright test -g "extension loads"
+cd tests/e2e && npx playwright test -g "native bridge"
 ```
 
 ### Viewing Test Reports
@@ -171,8 +171,8 @@ describe('myFunction', () => {
 import { test, expect } from '../fixtures/index.js';
 
 test.describe('My Feature', () => {
-  test('should work correctly', async ({ extensionContext, demoServer }) => {
-    const page = await extensionContext.newPage();
+  test('should work correctly', async ({ browserContext, demoServer }) => {
+    const page = await browserContext.newPage();
     await page.goto(`${demoServer.url}/web-agents/my-demo/`);
     
     // Test assertions
@@ -183,9 +183,8 @@ test.describe('My Feature', () => {
 
 ### Available Fixtures
 
-- `extensionContext` - Browser context with Harbor loaded
-- `extensionId` - Harbor extension UUID
-- `sidebarPage` - Harbor sidebar page (already open)
+- `browserContext` - Plain Firefox browser context, without Harbor
+- `bridgeInstalled` - Whether the native bridge binary and manifest are installed
 - `nativeBridge` - Running native bridge process
 - `demoServer` - Local HTTP server serving demo files
 
@@ -198,7 +197,7 @@ Tests run automatically on GitHub Actions. See `.github/workflows/test.yml`.
 ### Extension not loading
 
 1. Make sure the extension is built: `npm run build`
-2. Check that `extension/dist/manifest.json` exists
+2. Check that `extension/dist-firefox/manifest.json` exists
 
 ### Native bridge errors
 
@@ -214,6 +213,5 @@ Tests run automatically on GitHub Actions. See `.github/workflows/test.yml`.
 
 ### Firefox profile issues
 
-- Each test run creates a fresh Firefox profile
-- Profiles are cleaned up automatically
-- If issues persist, manually clear `/tmp/harbor-test-*` directories
+- Each run creates a fresh temporary Firefox profile and removes it afterwards
+- After a run that was killed, check for a leftover test Firefox and stop only that process, not your own Firefox

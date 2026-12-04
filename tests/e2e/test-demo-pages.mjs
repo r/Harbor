@@ -1,20 +1,10 @@
 // Harbor actually reaches the real demo pages: window.agent and
 // LanguageModel are injected on each one, not just that the page loads.
 //
-// This replaces tests/e2e/specs/demos/demo-pages.spec.ts (HBR-122), which
-// only ever checked that a page's body was visible. Playwright can't show
-// more than that here: specs/demos used a plain `browserContext` fixture
-// that never loaded the extension at all, and the only fixture that tries
-// (fixtures/webext-firefox.ts) launches a second, disconnected Firefox via
-// web-ext that Playwright's own context never touches — by its own
-// comments, Playwright can't navigate a moz-extension:// URL either, so
-// there's no way to confirm the extension it spawned is the one a
-// Playwright-driven page would see.
-//
-// This instead drives one real Firefox tab through the same launchFirefox
-// + RDP pattern as test-mcp-discover.mjs and test-language-model.mjs, which
-// do show Harbor's real handlers answering, and navigates it across each
-// demo route in turn.
+// Playwright can't load Harbor into a Firefox it drives, so this launches
+// Firefox with the built extension through the same launchFirefox + RDP
+// pattern as test-mcp-discover.mjs and test-language-model.mjs, and
+// navigates one tab across each demo route in turn.
 //
 // Requires: the Firefox extension built (npm run build from extension/).
 //
