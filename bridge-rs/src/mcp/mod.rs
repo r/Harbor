@@ -249,3 +249,34 @@ pub async fn submit_call_result(params: serde_json::Value) -> Result<serde_json:
     
     Ok(serde_json::json!({ "ok": true }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A tool's identity is `{server_id}/{tool}`, split at the first "/", so a
+    // server ID containing "/" would make its tools parse as another server's.
+    #[tokio::test]
+    async fn register_tools_refuses_a_server_id_containing_a_slash() {
+        let err = register_tools(serde_json::json!({
+            "server_id": "acme/tools",
+            "tools": [{ "name": "search" }],
+        }))
+        .await
+        .expect_err("a server ID with \"/\" must be refused");
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("can't contain \"/\""), "message: {}", err.message);
+        assert!(!tool_registry().read().await.contains_key("acme/tools/search"));
+    }
+
+    #[tokio::test]
+    async fn register_tools_accepts_a_server_id_without_a_slash() {
+        register_tools(serde_json::json!({
+            "server_id": "hbr190-acme-tools",
+            "tools": [{ "name": "search" }],
+        }))
+        .await
+        .expect("a plain server ID registers");
+        assert!(tool_registry().read().await.contains_key("hbr190-acme-tools/search"));
+    }
+}
