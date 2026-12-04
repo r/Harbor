@@ -169,7 +169,9 @@ Each unit ends with tests and a working check. Red tests come first, at the real
 | 3b | `LanguageModel` sessions on the ACP backend: create, prompt, stream, destroy, ignored sampling options. | Extension | vitest against a fake agent |
 | 4 | Permission requests: show the agent's own question to the person and pass the answer back unchanged. | Extension | vitest; manual check in Firefox |
 | 5 | Sidebar Agent setting, the three presets (start commands only), consent prompt names the agent and says it gets the agent's powers. | Extension | Firefox, with each of the three agents |
-| 6 | End-to-end demos: a demo page's `agent.run` and a `LanguageModel` session run on goose, on Claude Code and on Codex in Firefox. The demo page shows which agent answered. | tests/e2e, demo | e2e per agent, each skipped when that agent isn't installed, and recorded as skipped; a recorded demo with each |
+| 6 | End-to-end demos: a demo page's `agent.run` and a `LanguageModel` session run on goose, on Claude Code and on Codex in Firefox. The page can't tell which agent answered (decision 11), so the test checks that on the bridge side. | tests/e2e, demo | e2e per agent, each skipped when that agent isn't installed, and recorded as skipped; a recorded demo with each |
+
+Unit 6 is `tests/e2e/test-acp-demo.mjs --agent <goose|claude-code|codex>`, on the `demo/web-agents/page-tools/` page. Each call's prompt carries a random code that the reply must contain. While each call runs, the test checks that the selected agent's process, and no other agent's, is running under the bridge that the test's Firefox started. A page can't ask which agent answered (decision 11), so this check happens on the bridge side. `npm run test:acp-demos` in `tests/e2e/` runs all three and reports passed, skipped and failed agents separately. An agent that isn't configured or installed exits 77 and counts as skipped, never passed. An installed agent whose start fails is a failure. `--record <dir>` saves screenshots of the sidebar and the page, then joins them into `<dir>/<agent>.mp4` when ffmpeg is installed.
 
 Later, as separate work: Harbor and page tools offered to the agent; session reuse; v2.
 
@@ -198,4 +200,4 @@ Proposed, and open to the maintainer's review on this proposal:
 14. **Backend choice.** One global setting in the sidebar, not per site.
 15. **Working directory.** An empty directory per origin.
 16. **`LanguageModel` on the ACP backend ignores `samplingMode`.** A page gets no signal that its option was dropped. The alternative is to report the backend, or which options apply, to the page, which would change the page-API contract.
-17. **Positioning.** Once each agent works end to end, `docs/POSITIONING.md` can name it as tested. Today it names goose as the first target only. That copy change waits until the end-to-end unit is done.
+17. **Positioning** (decided 2026-12-04). `docs/POSITIONING.md` names goose, Claude Code and Codex as tested end to end in Firefox, now that unit 6's test passes on each.

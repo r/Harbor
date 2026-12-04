@@ -111,7 +111,7 @@
           <div class="step-title">Detect Web Agent API</div>
           <div class="step-description">Check if the Web Agent API is available in the page</div>
           <pre class="step-code"><span class="comment">// Check for Web Agent API availability</span>
-<span class="keyword">if</span> (window.<span class="property">ai</span> && window.<span class="property">agent</span>) {
+<span class="keyword">if</span> (<span class="string">'LanguageModel'</span> <span class="keyword">in</span> self && window.<span class="property">agent</span>) {
   console.<span class="method">log</span>(<span class="string">'Web Agent API is ready!'</span>);
 }</pre>
         </div>
