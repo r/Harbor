@@ -89,51 +89,78 @@ pub async fn list_models() -> Result<serde_json::Value, RpcError> {
         }));
     }
 
-    // Check local providers first (Ollama, Llamafile, LM Studio)
-    let cfg = get_config();
-    for provider in &["ollama", "llamafile", "lmstudio"] {
-        let backend = provider_backend(cfg.as_ref(), provider);
-        if backend.turned_off {
-            continue;
-        }
-        if let Ok(models) = any_llm_list_models(&backend.provider, backend.config).await {
-            // Prefix model IDs with provider name for routing
+    for source in model_sources(get_config().as_ref()) {
+        if let Ok(models) = any_llm_list_models(&source.backend.provider, source.backend.config).await {
             for model in models {
                 all_models.push(serde_json::json!({
-                    "id": format!("{}:{}", provider, model.id),
-                    "provider": provider,
+                    "id": format!("{}:{}", source.prefix, model.id),
+                    "provider": source.provider_type,
                     "owned_by": model.owned_by,
                 }));
             }
         }
     }
 
+    Ok(serde_json::json!({ "models": all_models }))
+}
+
+/// Local provider types, listed even when the person hasn't configured them.
+const LOCAL_LIST_TYPES: [&str; 3] = ["ollama", "llamafile", "lmstudio"];
+
+/// One place `list_models` asks for models.
+#[derive(Debug, Clone)]
+struct ModelSource {
+    /// Prefix for the listed model IDs, so picking one routes back here.
+    prefix: String,
+    /// The Harbor provider type, reported as the row's `provider`.
+    provider_type: String,
+    backend: Backend,
+}
+
+/// Where `list_models` looks for models.
+fn model_sources(cfg: Option<&LlmConfig>) -> Vec<ModelSource> {
+    let mut sources = Vec::new();
+
+    // Check local providers first (Ollama, Llamafile, LM Studio)
+    for provider in LOCAL_LIST_TYPES {
+        let backend = provider_backend(cfg, provider);
+        if backend.turned_off {
+            continue;
+        }
+        sources.push(ModelSource {
+            prefix: provider.to_string(),
+            provider_type: provider.to_string(),
+            backend,
+        });
+    }
+
     // Check remote providers if configured
-    if let Some(config) = &cfg {
-        for (_instance_id, settings) in &config.providers {
-            // Use provider_type (e.g., "openai") not instance_id (e.g., "openai-3090e2")
+    if let Some(config) = cfg {
+        for settings in config.providers.values() {
             let provider_type = &settings.provider_type;
+            if LOCAL_LIST_TYPES.contains(&provider_type.as_str()) {
+                continue;
+            }
             if settings.enabled && settings.api_key.is_some() {
-                let provider_config = Some(ProviderConfig {
-                    api_key: Some(settings.api_key.clone()),
-                    base_url: settings.base_url.clone(),
-                    ..Default::default()
+                sources.push(ModelSource {
+                    prefix: provider_type.clone(),
+                    provider_type: provider_type.clone(),
+                    backend: Backend {
+                        provider: provider_type.clone(),
+                        config: Some(ProviderConfig {
+                            api_key: Some(settings.api_key.clone()),
+                            base_url: settings.base_url.clone(),
+                            ..Default::default()
+                        }),
+                        turned_off: false,
+                        name: settings.id.clone(),
+                    },
                 });
-                if let Ok(models) = any_llm_list_models(provider_type, provider_config).await {
-                    // Prefix model IDs with provider type for routing
-                    for model in models {
-                        all_models.push(serde_json::json!({
-                            "id": format!("{}:{}", provider_type, model.id),
-                            "provider": provider_type,
-                            "owned_by": model.owned_by,
-                        }));
-                    }
-                }
             }
         }
     }
 
-    Ok(serde_json::json!({ "models": all_models }))
+    sources
 }
 
 /// Chat completion request.
@@ -143,11 +170,16 @@ pub async fn chat(params: serde_json::Value) -> Result<serde_json::Value, RpcErr
         message: format!("Invalid params: {}", e),
     })?;
 
-    let completion_request = prepare_completion_request(request, false).await?;
+    let prepared = prepare_completion_request(request, false).await?;
 
-    let response = run_completion(completion_request).await?;
+    let response = complete_prepared(prepared).await?;
 
     Ok(serde_json::to_value(response).unwrap())
+}
+
+/// Run a prepared chat request.
+async fn complete_prepared(prepared: PreparedRequest) -> Result<ChatCompletion, RpcError> {
+    run_completion(prepared.request).await
 }
 
 /// Preserve explicit and configured choices before trying an on-device default.
@@ -179,17 +211,36 @@ async fn run_completion(request: CompletionRequest) -> Result<ChatCompletion, Rp
     })
 }
 
+/// A chat request ready for the model library, with what the person picked.
+struct PreparedRequest {
+    request: CompletionRequest,
+    /// The Harbor model ID the person picked, for example `lmstudio:qwen`.
+    model: String,
+    /// The picked provider's type, for example `lmstudio`. `None` when the
+    /// model ID names no provider.
+    provider: Option<String>,
+}
+
 /// Build the provider request used by chat and chat_stream.
 async fn prepare_completion_request(
     request: ChatRequest,
     stream: bool,
-) -> Result<CompletionRequest, RpcError> {
+) -> Result<PreparedRequest, RpcError> {
     // Use provided model or fall back to default
-    let model = resolve_model(request.model).await.ok_or_else(|| RpcError {
+    let model = resolve_model(request.model.clone()).await.ok_or_else(|| RpcError {
         code: -32602,
         message: "No model specified and no default model configured".to_string(),
     })?;
+    prepare_for_model(get_config().as_ref(), model, request, stream)
+}
 
+/// Build the provider request for a resolved Harbor model ID.
+fn prepare_for_model(
+    cfg: Option<&LlmConfig>,
+    model: String,
+    request: ChatRequest,
+    stream: bool,
+) -> Result<PreparedRequest, RpcError> {
     // Build messages, prepending system prompt if provided
     let mut messages: Vec<Message> = Vec::new();
 
@@ -213,18 +264,22 @@ async fn prepare_completion_request(
             .collect()
     });
 
-    let routed = try_route_model(get_config().as_ref(), &model)?;
+    let routed = try_route_model(cfg, &model)?;
 
-    Ok(CompletionRequest {
-        model: routed.model,
-        messages,
-        tools,
-        temperature: request.temperature,
-        max_tokens: request.max_tokens,
-        api_key: routed.api_key,
-        api_base: routed.api_base,
-        stream: stream.then_some(true),
-        ..Default::default()
+    Ok(PreparedRequest {
+        request: CompletionRequest {
+            model: routed.model,
+            messages,
+            tools,
+            temperature: request.temperature,
+            max_tokens: request.max_tokens,
+            api_key: routed.api_key,
+            api_base: routed.api_base,
+            stream: stream.then_some(true),
+            ..Default::default()
+        },
+        model,
+        provider: None,
     })
 }
 
@@ -1108,8 +1163,8 @@ pub async fn chat_stream(
     
     match request {
         Ok(request) => {
-            let completion_request = match prepare_completion_request(request, true).await {
-                Ok(request) => request,
+            let prepared = match prepare_completion_request(request, true).await {
+                Ok(prepared) => prepared,
                 Err(error) => {
                     let _ = event_tx.send(StreamEvent {
                         id: request_id,
@@ -1126,98 +1181,7 @@ pub async fn chat_stream(
                     return;
                 }
             };
-            let model = completion_request.model.clone();
-
-            // Apple's native helper returns a complete response. Emit its text and
-            // tool calls together, followed by the normal terminal event.
-            if model.starts_with("apple:") {
-                match apple::complete(completion_request).await {
-                    Ok(response) => {
-                        for event in apple_stream_events(request_id, response) {
-                            if event_tx.send(event).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        let _ = event_tx.send(StreamEvent {
-                            id: request_id,
-                            event_type: "error".to_string(),
-                            token: None,
-                            tool_calls: None,
-                            finish_reason: None,
-                            model: Some(model),
-                            error: Some(serde_json::json!({ "code": error.code, "message": error.message })),
-                        }).await;
-                    }
-                }
-                return;
-            }
-
-            // Try to create stream
-            match completion_stream(completion_request).await {
-                Ok(mut stream) => {
-                    while let Some(chunk_result) = stream.next().await {
-                        let event = match chunk_result {
-                            Ok(chunk) => {
-                                let content = chunk.choices.get(0)
-                                    .and_then(|c| c.delta.content.as_ref())
-                                    .cloned();
-                                
-                                let finish_reason = chunk.choices.get(0)
-                                    .and_then(|c| c.finish_reason.as_ref())
-                                    .map(|r| format!("{:?}", r));
-                                
-                                StreamEvent {
-                                    id: request_id.clone(),
-                                    event_type: if finish_reason.is_some() { "done".to_string() } else { "token".to_string() },
-                                    token: content,
-                                    tool_calls: None,
-                                    finish_reason,
-                                    model: Some(model.clone()),
-                                    error: None,
-                                }
-                            }
-                            Err(e) => {
-                                StreamEvent {
-                                    id: request_id.clone(),
-                                    event_type: "error".to_string(),
-                                    token: None,
-                                    tool_calls: None,
-                                    finish_reason: None,
-                                    model: Some(model.clone()),
-                                    error: Some(serde_json::json!({
-                                        "code": -32001,
-                                        "message": format!("Stream error: {}", e)
-                                    })),
-                                }
-                            }
-                        };
-                        
-                        let is_done = event.event_type == "done" || event.event_type == "error";
-                        if event_tx.send(event).await.is_err() {
-                            break; // Receiver dropped
-                        }
-                        if is_done {
-                            break;
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = event_tx.send(StreamEvent {
-                        id: request_id,
-                        event_type: "error".to_string(),
-                        token: None,
-                        tool_calls: None,
-                        finish_reason: None,
-                        model: Some(model),
-                        error: Some(serde_json::json!({
-                            "code": -32001,
-                            "message": format!("Failed to start stream: {}", e)
-                        })),
-                    }).await;
-                }
-            }
+            stream_prepared(request_id, prepared, event_tx).await;
         }
         Err(e) => {
             let _ = event_tx.send(StreamEvent {
@@ -1230,6 +1194,107 @@ pub async fn chat_stream(
                 error: Some(serde_json::json!({
                     "code": -32602,
                     "message": format!("Invalid params: {}", e)
+                })),
+            }).await;
+        }
+    }
+}
+
+/// Stream a prepared chat request's events to `event_tx`.
+async fn stream_prepared(
+    request_id: serde_json::Value,
+    prepared: PreparedRequest,
+    event_tx: mpsc::Sender<StreamEvent>,
+) {
+    let completion_request = prepared.request;
+    let model = completion_request.model.clone();
+
+    // Apple's native helper returns a complete response. Emit its text and
+    // tool calls together, followed by the normal terminal event.
+    if model.starts_with("apple:") {
+        match apple::complete(completion_request).await {
+            Ok(response) => {
+                for event in apple_stream_events(request_id, response) {
+                    if event_tx.send(event).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = event_tx.send(StreamEvent {
+                    id: request_id,
+                    event_type: "error".to_string(),
+                    token: None,
+                    tool_calls: None,
+                    finish_reason: None,
+                    model: Some(model),
+                    error: Some(serde_json::json!({ "code": error.code, "message": error.message })),
+                }).await;
+            }
+        }
+        return;
+    }
+
+    // Try to create stream
+    match completion_stream(completion_request).await {
+        Ok(mut stream) => {
+            while let Some(chunk_result) = stream.next().await {
+                let event = match chunk_result {
+                    Ok(chunk) => {
+                        let content = chunk.choices.get(0)
+                            .and_then(|c| c.delta.content.as_ref())
+                            .cloned();
+                        
+                        let finish_reason = chunk.choices.get(0)
+                            .and_then(|c| c.finish_reason.as_ref())
+                            .map(|r| format!("{:?}", r));
+                        
+                        StreamEvent {
+                            id: request_id.clone(),
+                            event_type: if finish_reason.is_some() { "done".to_string() } else { "token".to_string() },
+                            token: content,
+                            tool_calls: None,
+                            finish_reason,
+                            model: Some(model.clone()),
+                            error: None,
+                        }
+                    }
+                    Err(e) => {
+                        StreamEvent {
+                            id: request_id.clone(),
+                            event_type: "error".to_string(),
+                            token: None,
+                            tool_calls: None,
+                            finish_reason: None,
+                            model: Some(model.clone()),
+                            error: Some(serde_json::json!({
+                                "code": -32001,
+                                "message": format!("Stream error: {}", e)
+                            })),
+                        }
+                    }
+                };
+                
+                let is_done = event.event_type == "done" || event.event_type == "error";
+                if event_tx.send(event).await.is_err() {
+                    break; // Receiver dropped
+                }
+                if is_done {
+                    break;
+                }
+            }
+        }
+        Err(e) => {
+            let _ = event_tx.send(StreamEvent {
+                id: request_id,
+                event_type: "error".to_string(),
+                token: None,
+                tool_calls: None,
+                finish_reason: None,
+                model: Some(model),
+                error: Some(serde_json::json!({
+                    "code": -32001,
+                    "message": format!("Failed to start stream: {}", e)
                 })),
             }).await;
         }
@@ -1313,7 +1378,7 @@ mod message_tests {
             for model in [None, Some("default".to_string())] {
                 let mut req = request();
                 req.model = model;
-                assert_eq!(prepare_completion_request(req, stream).await.unwrap().model, "ollama:next");
+                assert_eq!(prepare_completion_request(req, stream).await.unwrap().request.model, "ollama:next");
             }
         }
         let mut disabled = LlmConfig::default();
@@ -1651,7 +1716,7 @@ mod message_tests {
 
     #[tokio::test]
     async fn streaming_request_prepends_system_prompt() {
-        let prepared = prepare_completion_request(request(), true).await.unwrap();
+        let prepared = prepare_completion_request(request(), true).await.unwrap().request;
         assert!(matches!(prepared.messages[0].role, MessageRole::System));
         assert_eq!(
             serde_json::to_value(&prepared.messages[0]).unwrap()["content"],
@@ -1661,7 +1726,7 @@ mod message_tests {
 
     #[tokio::test]
     async fn streaming_request_keeps_tool_definitions() {
-        let prepared = prepare_completion_request(request(), true).await.unwrap();
+        let prepared = prepare_completion_request(request(), true).await.unwrap().request;
         let tools = prepared.tools.expect("streaming tools kept");
         assert_eq!(tools[0].tool_type, "function");
         assert_eq!(tools[0].function.name, "time_now");
@@ -1671,8 +1736,8 @@ mod message_tests {
 
     #[tokio::test]
     async fn chat_modes_prepare_identical_options_and_tool_history() {
-        let chat = prepare_completion_request(request(), false).await.unwrap();
-        let mut stream = prepare_completion_request(request(), true).await.unwrap();
+        let chat = prepare_completion_request(request(), false).await.unwrap().request;
+        let mut stream = prepare_completion_request(request(), true).await.unwrap().request;
         assert_eq!(stream.stream, Some(true));
         assert_eq!(stream.temperature, Some(0.25));
         assert_eq!(stream.max_tokens, Some(32));
@@ -1697,7 +1762,7 @@ mod message_tests {
                 "messages": [{ "role": "user", "content": "hello" }]
             }))
             .unwrap();
-            let prepared = prepare_completion_request(request, stream).await.unwrap();
+            let prepared = prepare_completion_request(request, stream).await.unwrap().request;
             assert_eq!(prepared.messages.len(), 1);
             assert!(matches!(prepared.messages[0].role, MessageRole::User));
             assert!(prepared.tools.is_none());
