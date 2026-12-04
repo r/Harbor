@@ -327,9 +327,10 @@ export class AcpAgentBackend implements AgentBackend {
 
         // Everything the site offers (its page's tools and its registered
         // servers' tools), through the bridge's MCP endpoint
-        // (docs/PAGE_TOOLS_FOR_AGENTS.md §5), held to this run's tool budget.
-        // Closed in the `finally` below, however the run ends.
-        const pageEndpoint = await openPageToolEndpointForAcp(origin, tabId, { maxCalls: req.maxToolCalls, labelFlow });
+        // (docs/PAGE_TOOLS_FOR_AGENTS.md §5), held to this run's tool budget
+        // and, on every listing and call, to the site's model:tools grant for
+        // this agent. Closed in the `finally` below, however the run ends.
+        const pageEndpoint = await openPageToolEndpointForAcp(origin, tabId, { maxCalls: req.maxToolCalls, labelFlow, toolsGrantAgentId: this.agentId });
         if (pageEndpoint) pageEndpointId = pageEndpoint.endpointId;
         const initialized = await initializeAcpSession(ctx, cwd, requestAbort.signal, pageEndpoint ? [pageEndpoint] : []);
         if (!initialized.ok) {
