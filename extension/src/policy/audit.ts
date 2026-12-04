@@ -6,7 +6,7 @@
  *
  *   - The sidebar's activity feed.
  *   - The watchdog's rolling-stats analyzer.
- *   - The decision simulator's "Why?" trace surface.
+ *   - The sidebar's "Why?" trace.
  *   - Local-first telemetry (the data summarized in `docs/PERMISSIONS.md`'s
  *     "Telemetry goals" section).
  *
@@ -25,7 +25,7 @@ import type { PolicyDecision, PolicyRequest, TraceStep } from './engine';
 // =============================================================================
 
 export interface AuditRecord {
-  /** Stable id for the record (used by the simulator). */
+  /** Stable id for the record. */
   id: string;
   /** When the decision was made. */
   timestamp: number;
@@ -194,11 +194,6 @@ class AuditLog {
       out = out.slice(-filters.limit);
     }
     return out;
-  }
-
-  /** Look up a record by id (for the simulator's replay). */
-  get(id: string): AuditRecord | undefined {
-    return this.buffer.find((r) => r.id === id);
   }
 
   /** Subscribe to new records. Returns an unsubscribe function. */

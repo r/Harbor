@@ -158,8 +158,8 @@ const availability = await LanguageModel.availability();
 > **Canonical reference:** [`docs/PERMISSIONS.md`](./PERMISSIONS.md). The
 > short version below is the surface a page author needs; the deeper
 > design (typed actions, the policy ladder,
-> information-flow labels, watchdog containment, the audit log, the
-> decision simulator) lives in that document.
+> information-flow labels, watchdog containment, the audit log) lives
+> in that document.
 
 All API calls go through a single chokepoint — the **PolicyEngine** —
 which evaluates each call against a tiered ladder of checks. The

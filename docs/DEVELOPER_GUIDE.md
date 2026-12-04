@@ -443,11 +443,9 @@ extension code.
    capability), its limits (TTL), its history, and its usage. The
    engine checks origin grants, not sessions. Tool budgets live on
    `agent.run()`'s own `maxToolCalls`, not on a session.
-5. **Audit + simulator.** Every decision lands in
+5. **Audit.** Every decision lands in
    `extension/src/policy/audit.ts` and shows up in the sidebar's
-   Activity panel, with a "Why?" trace. The decision simulator
-   (`extension/src/policy/simulator.ts`) replays a recorded decision
-   under changed rules or labels.
+   Activity panel, with a "Why?" trace.
 6. **Per-origin grants** remain a first-class concept and are
    resolved at Tier 8 (`extension/src/policy/origin-grants.ts`).
    `requestPermissions` on the page side maps to this tier.
