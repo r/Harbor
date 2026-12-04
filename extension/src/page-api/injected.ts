@@ -1161,6 +1161,11 @@ class LanguageModelImpl extends EventTarget {
   }
 
   static async availability(options: LanguageModelCreateCoreOptions = {}): Promise<Availability> {
+    // WebIDL converts `null` (not just `undefined`) to an empty dictionary
+    // for `optional dictionary = {}` — the `= {}` parameter default below
+    // only catches `undefined`, so an explicit `null` needs its own
+    // normalization here.
+    options = options ?? {};
     if (unsupportedOptionsReason(options) !== null) return 'unavailable';
     try {
       return await sendRequest<Availability>('languageModel.availability');
@@ -1170,6 +1175,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   static async create(options: LanguageModelCreateOptions = {}): Promise<LanguageModelImpl> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (options.signal?.aborted) throw options.signal.reason;
     const initialPrompts = normalizeMessages(options.initialPrompts);
     validatePlacement(initialPrompts, { allowPrefix: false, allowSystemAtStart: true });
@@ -1255,12 +1262,21 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async measureContextUsage(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<number> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
+    // No round trip here (unlike prompt()/promptStreaming()/append()), so
+    // there's nothing to cancel mid-call — but the Prompt API's IDL still
+    // allows a signal on this call, and an already-aborted one should
+    // reject with its reason rather than silently estimating anyway.
+    if (options.signal?.aborted) throw options.signal.reason;
     const added = normalizeInput(input);
     return estimateContextUsage([...this.#history, ...added]);
   }
 
   async prompt(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<string> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
@@ -1300,6 +1316,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   promptStreaming(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): ReadableStream<string> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) {
       return new ReadableStream<string>({ start: (controller) => controller.error(this.#destroyedReason) });
     }
@@ -1413,6 +1431,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async append(input: LanguageModelPrompt, options: { signal?: AbortSignal } = {}): Promise<undefined> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
@@ -1430,6 +1450,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async clone(options: { signal?: AbortSignal } = {}): Promise<LanguageModelImpl> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const { signal, settle } = this.#trackedSignal(options.signal);
@@ -1684,6 +1706,11 @@ function isProofreaderUnsupported(api: WritingAssistanceApiName, normalized: Nor
 }
 
 async function waAvailability(api: WritingAssistanceApiName, options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+  // WebIDL converts `null` (not just `undefined`) to an empty dictionary
+  // for `optional dictionary = {}` — the `= {}` parameter default only
+  // catches `undefined`, so an explicit `null` needs its own
+  // normalization here, the same as LanguageModel.availability() above.
+  options = options ?? {};
   let normalized: NormalizedWAOptions;
   try {
     normalized = normalizeWAOptions(api, options);
@@ -1703,6 +1730,8 @@ async function waCreate<T>(
   options: WritingAssistanceCreateOptions,
   construct: (id: string, normalized: NormalizedWAOptions) => T,
 ): Promise<T> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
   if (options.signal?.aborted) throw options.signal.reason;
   const normalized = normalizeWAOptions(api, options);
   if (isProofreaderUnsupported(api, normalized)) {
@@ -1756,6 +1785,8 @@ function waTrackedSignal(state: WAInstanceState, external?: AbortSignal): { sign
  * returns whatever it gets back; each class's own method does the casting.
  */
 async function waRun(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<unknown> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
   const state = waState.get(instance)!;
   if (state.destroyed) throw state.destroyedReason;
   if (options.signal?.aborted) throw options.signal.reason;
@@ -1774,6 +1805,8 @@ async function waRun(instance: object, input: unknown, options: WritingAssistanc
 
 /** summarizeStreaming()/writeStreaming()/rewriteStreaming(): a ReadableStream<string> of plain text deltas. Proofreader has no streaming call in the spec. */
 function waRunStreaming(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
   const state = waState.get(instance)!;
   if (state.destroyed) {
     return new ReadableStream<string>({ start: (controller) => controller.error(state.destroyedReason) });
@@ -1851,6 +1884,8 @@ function waRunStreaming(instance: object, input: unknown, options: WritingAssist
 
 /** chars/4 of `input` plus this call's own `context` — the same rough estimate LanguageModelImpl's `estimateContextUsage` uses. */
 async function waMeasureInputUsage(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
   const state = waState.get(instance)!;
   if (state.destroyed) throw state.destroyedReason;
   if (typeof input !== 'string') throw new TypeError('input must be a string');
@@ -2042,6 +2077,11 @@ class ProofreaderImpl extends EventTarget {
   // budget to measure against. ProofreaderProofreadOptions has only
   // `signal`, no `context` (unlike the other three's call options).
   async proofread(input: unknown, options: ProofreaderProofreadOptions = {}): Promise<ProofreadResult> {
+    // See waAvailability()'s own comment: `null` needs the same
+    // normalization — read here, before waRun(), since this wraps
+    // `options.signal` into a brand new options object rather than
+    // passing `options` itself through.
+    options = options ?? {};
     return waRun(this, input, { signal: options.signal }) as Promise<ProofreadResult>;
   }
 

@@ -214,7 +214,7 @@ describe('Summarizer IDL surface', () => {
     const summarizing = instance.summarize('x');
     await tick();
     instance.destroy();
-    await summarizing.catch((e) => expect(e.name).toBe('AbortError'));
+    await expect(summarizing).rejects.toMatchObject({ name: 'AbortError' });
     await expect(instance.summarize('y')).rejects.toThrow(/AbortError|destroyed/);
   });
 
@@ -228,7 +228,131 @@ describe('Summarizer IDL surface', () => {
   });
 });
 
+describe('create(): monitor and signal, shared by all four classes', () => {
+  it('calls monitor with an EventTarget, synchronously available before create() resolves', async () => {
+    const p = page();
+    let monitorTarget;
+    const creating = p.window.Summarizer.create({ monitor: (m) => { monitorTarget = m; } });
+    await tick();
+    expect(monitorTarget).toBeInstanceOf(p.window.EventTarget ?? EventTarget);
+    expect(typeof monitorTarget.addEventListener).toBe('function');
+    const req = p.lastRequest('writingAssistance.create');
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    await creating;
+  });
+
+  it('create() rejects an already-aborted signal with its reason, without sending a request', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before creating');
+    controller.abort(reason);
+    await expect(window.Writer.create({ signal: controller.signal })).rejects.toBe(reason);
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('aborting create()\'s own signal mid-call rejects it', async () => {
+    const { window } = page();
+    const controller = new AbortController();
+    const creating = window.Rewriter.create({ signal: controller.signal });
+    await tick();
+    const reason = new DOMException('cancelled', 'AbortError');
+    controller.abort(reason);
+    await expect(creating).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('aborting the signal after create() resolves destroys the instance', async () => {
+    const p = page();
+    const controller = new AbortController();
+    const creating = p.window.Summarizer.create({ signal: controller.signal });
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    const instance = await creating;
+
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(instance.summarize('x')).rejects.toThrow(/AbortError|destroyed/);
+  });
+});
+
+describe('signal on summarize()/write()/rewrite() and their streaming equivalents', () => {
+  const cases = [
+    ['Summarizer', 'summarize', 'summarizeStreaming'],
+    ['Writer', 'write', 'writeStreaming'],
+    ['Rewriter', 'rewrite', 'rewriteStreaming'],
+  ];
+
+  it.each(cases)('%s.%s() rejects an already-aborted signal without sending a request', async (ctorName, method) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before calling');
+    controller.abort(reason);
+    await expect(instance[method]('x', { signal: controller.signal })).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it.each(cases)('%s.%s() aborting mid-call rejects it', async (ctorName, method) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    const controller = new AbortController();
+    const calling = instance[method]('x', { signal: controller.signal });
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(calling).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it.each(cases)('%s.%s() rejects an already-aborted signal without sending a request', async (ctorName, _method, streamingMethod) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before streaming');
+    controller.abort(reason);
+    const reader = instance[streamingMethod]('x', { signal: controller.signal }).getReader();
+    await expect(reader.read()).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it.each(cases)('%s.%s() aborting mid-stream rejects the next read', async (ctorName, _method, streamingMethod) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    const controller = new AbortController();
+    const reader = instance[streamingMethod]('x', { signal: controller.signal }).getReader();
+    const reading = reader.read();
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
 describe('Writer and Rewriter', () => {
+  it.each(['Writer', 'Rewriter'])('%s has exactly the IDL-declared instance members', (ctorName) => {
+    const { window } = page();
+    const verb = ctorName === 'Writer' ? 'write' : 'rewrite';
+    const proto = Object.getOwnPropertyNames(window[ctorName].prototype).filter((k) => k !== 'constructor');
+    expect(proto.sort()).toEqual([
+      'destroy', 'expectedContextLanguages', 'expectedInputLanguages', 'format', 'inputQuota',
+      'length', 'measureInputUsage', 'outputLanguage', 'sharedContext', 'tone', verb, `${verb}Streaming`,
+    ].sort());
+  });
+
+  it.each(['Writer', 'Rewriter'])('%s.inputQuota is Infinity, following LanguageModel.contextWindow', async (ctorName) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    expect(instance.inputQuota).toBe(Infinity);
+  });
+
+  it.each(['Writer', 'Rewriter'])('%s.measureInputUsage() estimates usage without a round trip', async (ctorName) => {
+    const p = page();
+    const instance = await mkInstance(p, p.window[ctorName]);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const usage = await instance.measureInputUsage('abcd', { context: 'ab' });
+    expect(usage).toBeGreaterThan(0);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
   it('Writer defaults tone to "neutral", and write() round-trips', async () => {
     const p = page();
     const instance = await mkInstance(p, p.window.Writer);
@@ -279,7 +403,38 @@ describe('Writer and Rewriter', () => {
     await tick();
     const id = p.lastRequest('writingAssistance.runStreaming').id;
     p.deliver({ streamEvent: { id, event: { type: 'error', error: { code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' } }, done: true } });
-    await next.catch((e) => expect(e).toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' }));
+    await expect(next).rejects.toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' });
+  });
+
+  it('streaming works for Summarizer: tokens arrive, then the stream ends', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Summarizer);
+    const iterator = instance.summarizeStreaming('a long article')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: 'In' } } });
+    expect(await first).toEqual({ done: false, value: 'In' });
+    const second = iterator.next();
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: ' summary' } } });
+    expect(await second).toEqual({ done: false, value: ' summary' });
+    const third = iterator.next();
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await third).toEqual({ done: true, value: undefined });
+  });
+
+  it('streaming works for Rewriter: tokens arrive, then the stream ends', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Rewriter);
+    const iterator = instance.rewriteStreaming('make this formal')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: 'Dear' } } });
+    expect(await first).toEqual({ done: false, value: 'Dear' });
+    const second = iterator.next();
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await second).toEqual({ done: true, value: undefined });
   });
 });
 
@@ -341,14 +496,12 @@ describe('Proofreader', () => {
 
   it('create() throws NotSupportedError when includeCorrectionTypes is true', async () => {
     const { window } = page();
-    const rejection = window.Proofreader.create({ includeCorrectionTypes: true });
-    await rejection.catch((e) => expect(e.name).toBe('NotSupportedError'));
+    await expect(window.Proofreader.create({ includeCorrectionTypes: true })).rejects.toMatchObject({ name: 'NotSupportedError' });
   });
 
   it('create() throws NotSupportedError when includeCorrectionExplanations is true', async () => {
     const { window } = page();
-    const rejection = window.Proofreader.create({ includeCorrectionExplanations: true });
-    await rejection.catch((e) => expect(e.name).toBe('NotSupportedError'));
+    await expect(window.Proofreader.create({ includeCorrectionExplanations: true })).rejects.toMatchObject({ name: 'NotSupportedError' });
   });
 
   it('availability() reports "unavailable" for the same options, without a round trip', async () => {
@@ -390,6 +543,79 @@ describe('Proofreader', () => {
     const reason = new DOMException('cancelled', 'AbortError');
     controller.abort(reason);
     await expect(proofreading).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('proofread(input, null) sends the request rather than throwing', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Proofreader);
+    const proofreading = instance.proofread('text', null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req).toBeTruthy();
+    const result = { correctedInput: 'text', corrections: [] };
+    p.deliver({ response: { id: req.id, ok: true, result } });
+    await expect(proofreading).resolves.toEqual(result);
+  });
+});
+
+// WebIDL converts `null` (not just an omitted argument) to an empty
+// dictionary for `optional dictionary = {}` — a page that explicitly
+// passes `null` must get the same behaviour as passing nothing at all,
+// not a TypeError from a parameter default that only fires on
+// `undefined`. Exercised once per entry point shared across all four
+// classes (create/availability/the per-call options), using Summarizer as
+// the representative instance — the underlying normalization
+// (`options ?? {}`) is the same shared code for all four (injected.ts's
+// waAvailability/waCreate/waRun/waRunStreaming/waMeasureInputUsage), and
+// proofread(input, null) above already covers Proofreader's own
+// non-shared wrapper around waRun.
+describe('a null options argument is treated as {}, not a TypeError, across all four classes', () => {
+  it('availability(null) behaves like availability(): it reaches the real round trip rather than being forced unavailable', async () => {
+    const p = page();
+    const checking = p.window.Summarizer.availability(null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.availability');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: 'available' } });
+    await expect(checking).resolves.toBe('available');
+  });
+
+  it('create(null) behaves like create() rather than throwing', async () => {
+    const p = page();
+    const creating = p.window.Summarizer.create(null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    await expect(creating).resolves.toBeTruthy();
+  });
+
+  it('summarize(input, null) sends the request rather than throwing', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Summarizer);
+    const summarizing = instance.summarize('x', null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: 'a summary' } });
+    await expect(summarizing).resolves.toBe('a summary');
+  });
+
+  it('summarizeStreaming(input, null) streams rather than throwing', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Summarizer);
+    const reader = instance.summarizeStreaming('x', null).getReader();
+    const first = reader.read();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: 'hi' } } });
+    expect(await first).toEqual({ done: false, value: 'hi' });
+  });
+
+  it('measureInputUsage(input, null) estimates usage rather than throwing', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Summarizer);
+    await expect(instance.measureInputUsage('x', null)).resolves.toBeGreaterThan(0);
   });
 });
 

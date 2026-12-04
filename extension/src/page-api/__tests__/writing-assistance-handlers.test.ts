@@ -1,11 +1,15 @@
 /**
  * Handler-level coverage for writing-assistance-handlers.ts: create()'s
- * consent path, statelessness on both backends (no history accumulates
- * across calls, unlike LanguageModel), the backend choice, Proofreader's
- * correction-type/explanation refusal, and destroy() cleanup. Driven
- * through the exported handlers with `harborRequest` and the ACP module
- * mocked — not through routeMessage/the generic router, so each assertion
- * is about this file's own behaviour, not the policy gate's (that's
+ * consent path, each call's own statelessness (unlike LanguageModel, no
+ * earlier call's input/output is folded into a later one — on the
+ * built-in model this means no history at all; on the person's own agent,
+ * the agent keeps its own session/conversation the way any ACP session
+ * does, but each call is still phrased to it as an independent task, not
+ * a continuation), the backend choice, Proofreader's correction-type/
+ * explanation refusal, and destroy() cleanup. Driven through the exported
+ * handlers with `harborRequest` and the ACP module mocked — not through
+ * routeMessage/the generic router, so each assertion is about this file's
+ * own behaviour, not the policy gate's (that's
  * writing-assistance-real-dispatch.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -169,6 +173,7 @@ describe('Proofreader correction-type/explanation refusal', () => {
     vi.mocked(harborRequest).mockClear();
     const res = await handleWritingAssistanceAvailability(ctx('writingAssistance.availability', { api: 'proofreader', includeCorrectionTypes: true }));
     expect((res as { ok: boolean; result?: string }).result).toBe('unavailable');
+    expect(harborRequest).not.toHaveBeenCalled();
   });
 
   it('creates normally when both flags are left false', async () => {
@@ -195,7 +200,7 @@ describe('statelessness: no history accumulates across calls', () => {
     expect(llm.calls[0].messages[0].content).toBe(llm.calls[1].messages[0].content);
   });
 
-  it('on an ACP instance, each call is sent as independent text — a second call carries nothing from the first', async () => {
+  it('on an ACP instance, each call is sent to the agent as just that call\'s own input — not literally stateless (the agent keeps its own session/conversation), but phrased as an independent task each time, with no earlier input folded in', async () => {
     backend.setting = { type: 'acp', agentId: 'agent-1' };
     const { sessionId } = (await create('writer')).result!;
     await run('writer', sessionId, 'first task');
