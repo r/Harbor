@@ -91,11 +91,11 @@ function processTable() {
     .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
 }
 const isBridge = p => /harbor-bridge/.test(p.command);
-// The test's Firefox is the one started with a debugger server after this
-// test began. Only a bridge whose parent is that Firefox counts, never one
-// started meanwhile by the person's own Firefox or another test run.
-const isTestFirefox = p => /firefox/i.test(p.command) && /-start-debugger-server/.test(p.command);
-const firefoxesBefore = new Set(processTable().filter(isTestFirefox).map(p => p.pid));
+// web-ext (fx-runner) spawns the test's Firefox directly from this node
+// process, so only a bridge whose parent is a Firefox child of this process
+// counts: never one started by the person's own Firefox or by another test
+// run, even one that overlaps this one.
+const isTestFirefox = p => p.ppid === process.pid && /firefox/i.test(p.command);
 
 /**
  * Samples the process tree every 200 ms until stopped, counting only agent
@@ -122,7 +122,7 @@ function agentsUnderOurBridge() {
   const table = processTable();
   const children = new Map();
   for (const p of table) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p]);
-  const testFirefoxes = new Set(table.filter(p => isTestFirefox(p) && !firefoxesBefore.has(p.pid)).map(p => p.pid));
+  const testFirefoxes = new Set(table.filter(isTestFirefox).map(p => p.pid));
   const ours = table.filter(p => isBridge(p) && testFirefoxes.has(p.ppid));
   const processes = [];
   const stack = ours.flatMap(b => children.get(b.pid) ?? []);
