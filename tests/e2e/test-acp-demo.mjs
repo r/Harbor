@@ -3,9 +3,9 @@
 // Claude Code or Codex in Firefox (step 6 of docs/ACP_BACKEND_DESIGN.md).
 //
 // Drives the real extension in a fresh Firefox profile. Selects the agent
-// in the sidebar (Settings -> Your agent), then runs both calls from the
-// existing demo/web-agents/page-tools/ page's own script, as a site's code
-// would. That page has no Ask button: people ask their own agent.
+// in the sidebar (Settings -> Your agent), then injects both calls into the
+// existing demo/web-agents/page-tools/ page and runs them there, as a site's
+// own code would. That page has no Ask button: people ask their own agent.
 //
 // What counts as Harbor answering, not a permission denial or a silent
 // fallback:
@@ -13,12 +13,13 @@
 //     and the reply must contain it, so only a model that read this prompt
 //     can pass;
 //   - while each call is in flight, the agent's own process must be running
-//     under the bridge this Firefox started, and no other configured agent's
+//     under the bridge this test's Firefox started, and no other configured agent's
 //     process may be. A page can't ask which agent answered (design decision
 //     11), so the test checks the bridge side instead.
 //
 // A skip is not a pass. When the agent isn't configured in acp.json, or its
-// command isn't installed, this prints "SKIP: ..." and exits with
+// command isn't installed (an absolute path that doesn't exist, or a bare
+// command the bridge can't find), this prints "SKIP: ..." and exits with
 // EXIT_SKIP (77). run-acp-demos.mjs counts that separately.
 //
 // With --record <dir>, saves screenshots through Firefox's own devtools
@@ -81,7 +82,7 @@ if (path.isAbsolute(agentConfig.command) && !fsSync.existsSync(agentConfig.comma
   skip(`"${agentId}" is configured with ${agentConfig.command}, which isn't installed.`);
 }
 
-// --- Processes: which agent is running under the bridge this Firefox started.
+// --- Processes: which agent is running under the bridge this test's Firefox started.
 function processTable() {
   return execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' })
     .split('\n')
@@ -90,7 +91,11 @@ function processTable() {
     .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
 }
 const isBridge = p => /harbor-bridge/.test(p.command);
-const bridgesBefore = new Set(processTable().filter(isBridge).map(p => p.pid));
+// The test's Firefox is the one started with a debugger server after this
+// test began. Only a bridge whose parent is that Firefox counts, never one
+// started meanwhile by the person's own Firefox or another test run.
+const isTestFirefox = p => /firefox/i.test(p.command) && /-start-debugger-server/.test(p.command);
+const firefoxesBefore = new Set(processTable().filter(isTestFirefox).map(p => p.pid));
 
 /**
  * Samples the process tree every 200 ms until stopped, counting only agent
@@ -112,12 +117,13 @@ function watchAgents() {
   return { stop() { clearInterval(timer); sample(); return { agents, bridges }; } };
 }
 
-/** The configured agents running under a bridge started since this test began. */
+/** The configured agents running under the bridge this test's Firefox started. */
 function agentsUnderOurBridge() {
   const table = processTable();
   const children = new Map();
   for (const p of table) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p]);
-  const ours = table.filter(p => isBridge(p) && !bridgesBefore.has(p.pid));
+  const testFirefoxes = new Set(table.filter(p => isTestFirefox(p) && !firefoxesBefore.has(p.pid)).map(p => p.pid));
+  const ours = table.filter(p => isBridge(p) && testFirefoxes.has(p.ppid));
   const processes = [];
   const stack = ours.flatMap(b => children.get(b.pid) ?? []);
   while (stack.length) {
@@ -291,7 +297,10 @@ try {
     if (/^Ready/.test(status) || /^Command not found/.test(status)) break;
     await sleep(300);
   }
-  if (/^Command not found/.test(status)) {
+  // Only a bare command can be missing from the bridge's search. For an
+  // absolute path that exists (checked above), "Command not found" is a
+  // spawn failure in Harbor or the agent, not a missing install, so it fails.
+  if (/^Command not found/.test(status) && !path.isAbsolute(agentConfig.command)) {
     skipReason = `"${agentId}" isn't installed (${status.trim()})`;
     throw new Error(skipReason);
   }
@@ -346,7 +355,7 @@ try {
   }
 
   function assertOnlyThisAgent({ agents: sawAgents, bridges }, call) {
-    assert.ok(bridges > 0, `${call}: no harbor-bridge process started by this Firefox was found`);
+    assert.ok(bridges > 0, `${call}: no harbor-bridge process started by this test's Firefox was found`);
     assert.ok(sawAgents.has(agentId), `${call}: ${agentConfig.name}'s process never ran under this Firefox's bridge (saw: ${[...sawAgents].join(', ') || 'none'})`);
     const others = [...sawAgents].filter(id => id !== agentId);
     assert.deepEqual(others, [], `${call}: another agent ran under this Firefox's bridge: ${others.join(', ')}`);
@@ -437,7 +446,7 @@ try {
   if (recordDir && !skipReason) {
     try {
       execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '1', '-i', path.join(recordDir, `${agentId}-%04d.png`),
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p', path.join(recordDir, `${agentId}.mp4`)]);
+        '-vf', 'scale=960:800:force_original_aspect_ratio=decrease,pad=960:800:(ow-iw)/2:(oh-ih)/2:color=white', '-pix_fmt', 'yuv420p', path.join(recordDir, `${agentId}.mp4`)]);
       console.log(`Recording: ${path.join(recordDir, `${agentId}.mp4`)}`);
     } catch (error) {
       console.log(`INFO: screenshots are in ${recordDir}; joining them failed: ${error.message}`);
