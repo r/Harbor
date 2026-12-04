@@ -13,11 +13,12 @@
  * and filters them to the site's `allowedTools`. A backend runs the task
  * against the model and the tools it's
  * handed, stops promptly once its signal aborts, and re-checks the grants
- * that cover each step as it takes it: `model:prompt` before each model
- * call after the first, `mcp:tools.call` before each tool call.
+ * that cover each step as it takes it: `model:prompt` and the tools the site
+ * still holds before each model call after the first, `mcp:tools.call`
+ * before each tool call.
  */
 import { createLabelFlow, harborRequest, callPageToolForAgent, callSiteToolForAgent } from './harbor-core';
-import { hasPermission } from './handlers';
+import { hasPermission, getPermissions } from './handlers';
 import { toolResultText } from './tool-messages';
 import { policyRefusalCode } from './policy-refusal';
 import { MODEL_TOOL_NAME, toolId, uniqueToolName } from './tool-id';
@@ -90,6 +91,26 @@ async function promptRevoked(origin: string, tabId: number | undefined, emit: (e
 }
 
 /**
+ * The run's tools that the site still holds, for a model turn after the
+ * first. The same rules handleAgentRun applied when the run started:
+ * `model:tools` covers every tool, the site's own included, and Harbor's
+ * installed tools also need `mcp:tools.list` and a place on the site's
+ * allowlist. A tool granted mid-run isn't added; the run offers only what it
+ * listed at the start.
+ */
+async function toolsStillHeld<T extends { serverId: string; name: string }>(
+  origin: string, tabId: number | undefined, tools: T[],
+): Promise<T[]> {
+  if (tools.length === 0) return tools;
+  if (!await hasPermission(origin, 'model:tools', tabId)) return [];
+  if (tools.every(t => isSitesOwnTool(t.serverId))) return tools;
+  const allowed = await hasPermission(origin, 'mcp:tools.list', tabId)
+    ? new Set((await getPermissions(origin, tabId)).allowedTools)
+    : new Set<string>();
+  return tools.filter(t => isSitesOwnTool(t.serverId) || allowed.has(toolId(t.serverId, t.name)));
+}
+
+/**
  * The system prompt when the page sends none. Small local models call
  * whatever tool they're offered, even for a task that needs none ("what's
  * the capital of Kansas?" → the clock), so it says when a tool is worth
@@ -149,10 +170,15 @@ export const builtinAgentBackend: AgentBackend = {
     messages.push({ role: 'system', content: systemPrompt || DEFAULT_SYSTEM_PROMPT });
     messages.push({ role: 'user', content: task });
 
-    const llmToolsByName = new Map(llmTools.map(t => [t.name, t]));
+    // What this turn offers the model, and answers calls from. A grant can
+    // go between turns, so later turns offer only the tools the site still
+    // holds, and a call to one it lost finds nothing to run.
+    let offered = llmTools;
+    let offeredByName = new Map(offered.map(t => [t.name, t]));
 
     let toolCallCount = 0;
-    // handleAgentRun checked model:prompt just before the first model call.
+    // handleAgentRun checked model:prompt, model:tools and the allowlist
+    // just before the first model call.
     let firstTurn = true;
 
     while (toolCallCount < maxToolCalls) {
@@ -160,7 +186,12 @@ export const builtinAgentBackend: AgentBackend = {
         emit(abortedEvent());
         return;
       }
-      if (!firstTurn && await promptRevoked(origin, tabId, emit)) return;
+      if (!firstTurn) {
+        if (await promptRevoked(origin, tabId, emit)) return;
+        const held = new Set(await toolsStillHeld(origin, tabId, tools));
+        offered = llmTools.filter((_, i) => held.has(tools[i]));
+        offeredByName = new Map(offered.map(t => [t.name, t]));
+      }
       firstTurn = false;
 
       type LLMResponse = {
@@ -181,7 +212,7 @@ export const builtinAgentBackend: AgentBackend = {
           origin,
           tabId,
           messages,
-          tools: llmTools.length > 0 ? llmTools.map(t => ({
+          tools: offered.length > 0 ? offered.map(t => ({
             name: t.name,
             description: t.description,
             input_schema: t.input_schema,
@@ -214,7 +245,7 @@ export const builtinAgentBackend: AgentBackend = {
         // installed tools still need mcp:tools.call.
         // A name the run didn't offer counts as an installed tool here, so it
         // still needs the grant (failing closed).
-        const callsMcpTools = toolCalls.some(tc => !isSitesOwnTool(llmToolsByName.get(tc.function.name)?._serverId));
+        const callsMcpTools = toolCalls.some(tc => !isSitesOwnTool(offeredByName.get(tc.function.name)?._serverId));
         if (callsMcpTools && !await hasPermission(origin, 'mcp:tools.call', tabId)) {
           messages.push({ role: 'assistant', content: responseContent || 'I need to use tools but permission was denied.' });
           messages.push({ role: 'user', content: 'Tool calling is not permitted. Please provide an answer without using tools.' });
@@ -259,9 +290,9 @@ export const builtinAgentBackend: AgentBackend = {
             args = {};
           }
 
-          const toolInfo = llmToolsByName.get(llmToolName);
+          const toolInfo = offeredByName.get(llmToolName);
           if (!toolInfo) {
-            // Not a tool this run offered: nothing to call.
+            // Not a tool this turn offered: nothing to call.
             messages.push({
               role: 'tool',
               tool_call_id: tc.id,

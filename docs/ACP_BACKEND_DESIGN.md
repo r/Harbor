@@ -31,7 +31,7 @@ Prior art: [Thunderbolt](https://github.com/thunderbird/thunderbolt) (MPL-2.0) i
 ## How Harbor runs `agent.run` today
 
 - A page's `window.agent.run` reaches one loop, in the extension's background (`extension/src/page-api/background.ts`, `handleAgentRun`).
-- The loop checks the `model:prompt` and `model:tools` grants once. It lists Harbor's MCP tools and filters them to the site's `allowedTools`. Each turn it calls the bridge's non-streaming `llm.chat`. Each tool call goes through `mcp.callTool`, which is gated per call.
+- The loop checks the `model:prompt` and `model:tools` grants before it starts. It lists Harbor's MCP tools and filters them to the site's `allowedTools`. Before each later turn it re-checks `model:prompt`, and offers only the tools the site still holds. Each turn it calls the bridge's non-streaming `llm.chat`. Each tool call goes through `mcp.callTool`, which is gated per call.
 - Events reach the page as a stream over the content script's port: thinking, tool calls, tool results, the final answer.
 - Tools that pages register through `document.modelContext` live in the page, and aren't offered to `agent.run`.
 - The bridge speaks length-prefixed JSON over native messaging. It streams only `llm.chat_stream`. It starts no long-lived child process today.
