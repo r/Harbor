@@ -199,4 +199,4 @@ Proposed, and open to the maintainer's review on this proposal:
 14. **Backend choice.** One global setting in the sidebar, not per site.
 15. **Working directory.** An empty directory per origin.
 16. **`LanguageModel` on the ACP backend ignores `samplingMode`.** A page gets no signal that its option was dropped. The alternative is to report the backend, or which options apply, to the page, which would change the page-API contract.
-17. **Positioning.** Once each agent works end to end, `docs/POSITIONING.md` can name it as tested. Today it names goose as the first target only. That copy change waits until the end-to-end unit is done.
+17. **Positioning** (decided 2026-12-04). `docs/POSITIONING.md` names goose, Claude Code and Codex as tested end to end in Firefox, now that unit 6's test passes on each.
