@@ -682,6 +682,8 @@ existing token/done/error events do not expose tool-call deltas.
 
 `llm.model_locality { model }` answers `{ is_local }`: whether the model's provider runs on this machine. The part of the model ID before the first `:` names a provider instance, resolved to its type, or a provider type; `ollama`, `llamafile`, `lmstudio` and `apple` are local. Harbor's policy check uses it to classify a page's prompt as local or remote.
 
+`llm.chat` and `llm.chat_stream` resolve the model ID's prefix the same way before calling the provider: an instance ID runs as its type, with that instance's API key and base URL, and `lmstudio` runs on an OpenAI-compatible client at `http://localhost:1234/v1` unless the instance sets another base URL. A prompt to a provider instance that's turned off fails with `-32602` and "Provider '<id>' is turned off".
+
 `llm.cancel_stream { id }` stops a running `llm.chat_stream` by its request
 id: the bridge aborts the stream's task, which drops the request to the
 provider, and answers `{ cancelled }` (`false` if the stream had already
@@ -722,8 +724,11 @@ Harbor supports multiple LLM providers for local inference.
 |----------|-------------|--------|
 | llamafile | `localhost:8080` | ✅ Supported |
 | Ollama | `localhost:11434` | ✅ Supported |
-| OpenAI API | - | 🔜 Planned |
-| Anthropic API | - | 🔜 Planned |
+| LM Studio | `localhost:1234/v1` | ✅ Supported |
+| OpenAI API | - | ✅ Supported (API key) |
+| Anthropic API | - | ✅ Supported (API key) |
+
+You can add more than one instance of a provider, each with its own name, API key and base URL, for example a second Ollama on another machine. A model ID's prefix names either a provider type (`ollama:llama3`, which uses that type's default instance) or an instance (`my-ollama:llama3`). The bridge runs an instance's prompts as its type, with that instance's key and base URL. A prompt to an instance that's turned off is refused. LM Studio runs through the bridge's keyless OpenAI-compatible client, so no API key is ever sent to it.
 
 ### LLM Manager API
 
