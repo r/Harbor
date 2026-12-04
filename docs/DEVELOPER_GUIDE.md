@@ -534,7 +534,7 @@ interface ErrorResponse {
 | `llm_detect` | Detect available LLM providers |
 | `llm_list_providers` | List all providers and status |
 | `llm_set_active` | Set the active provider |
-| `llm_list_models` | List models from active provider |
+| `llm_list_models` | List models from each enabled provider instance |
 
 ---
 
@@ -668,6 +668,10 @@ existing token/done/error events do not expose tool-call deltas.
 `llm.model_locality { model }` answers `{ is_local }`: whether the model's provider runs on this machine. The part of the model ID before the first `:` names a provider instance, resolved to its type, or a provider type; `ollama`, `llamafile`, `lmstudio` and `apple` are local. Harbor's policy check uses it to classify a page's prompt as local or remote.
 
 `llm.chat` and `llm.chat_stream` resolve the model ID's prefix the same way before calling the provider: an instance ID runs as its type, with that instance's API key and base URL, and `lmstudio` runs on an OpenAI-compatible client at `http://localhost:1234/v1` unless the instance sets another base URL. A prompt to a provider instance that's turned off fails with `-32602` and "Provider '<id>' is turned off".
+
+An `llm.chat` response's `provider` is the type of the provider the model ID names (`lmstudio`, or an instance's type), not the model library's client (`llamafile` for LM Studio). `llm.chat_stream` events carry the model ID as requested (`lmstudio:qwen`, `my-ollama:llama3`), not the ID the bridge routed it to.
+
+`llm.list_models` asks each configured, enabled provider instance for its models and lists them as `<instance id>:<model>`, with `provider` set to the instance's type, so picking one runs it on the instance it came from. A local type (`ollama`, `llamafile`, `lmstudio`) with no configured instance is listed under the type, at its default local server. Instances that are turned off, and remote instances without an API key, aren't listed. Apple Intelligence, when available, is listed as `apple:system`.
 
 `llm.cancel_stream { id }` stops a running `llm.chat_stream` by its request
 id: the bridge aborts the stream's task, which drops the request to the
