@@ -1489,6 +1489,11 @@ interface WritingAssistanceCallOptions {
   signal?: AbortSignal;
 }
 
+/** `Proofreader.prototype.proofread()`'s own options — per the proofreader-api draft's `ProofreaderProofreadOptions`, just a signal, no `context`. */
+interface ProofreaderProofreadOptions {
+  signal?: AbortSignal;
+}
+
 interface WritingAssistanceCreateOptions {
   sharedContext?: string;
   type?: string;
@@ -1500,22 +1505,46 @@ interface WritingAssistanceCreateOptions {
   outputLanguage?: string;
   includeCorrectionTypes?: boolean;
   includeCorrectionExplanations?: boolean;
+  // Proofreader only — see normalizeWAOptions. Declared on this shared
+  // dictionary type the same way `type`/`tone` are: each read only by the
+  // api that actually has it, exactly as a real WebIDL dictionary would
+  // ignore a member it doesn't declare, on any of the four.
+  correctionExplanationLanguage?: string;
   signal?: AbortSignal;
   monitor?: (monitor: EventTarget) => void;
 }
 
-/** Normalized (defaulted, validated) create() options, as stored per instance and sent to the background. */
+/**
+ * Normalized (defaulted, validated) create() options, as stored per
+ * instance and sent to the background.
+ *
+ * `expectedInputLanguages`/`expectedContextLanguages`/`outputLanguage`/
+ * `correctionExplanationLanguage` are `undefined` here exactly when the
+ * page didn't set the option — each class's own getter turns that into
+ * `null`, per the specs: "a FrozenArray<DOMString> or null" / "a string or
+ * null", null when unset.
+ */
 interface NormalizedWAOptions {
   sharedContext?: string;
   type?: string;
   tone?: string;
   format?: string;
   length?: string;
-  expectedInputLanguages: readonly string[];
-  expectedContextLanguages: readonly string[];
+  expectedInputLanguages?: readonly string[];
+  expectedContextLanguages?: readonly string[];
+  // Summarizer/Writer/Rewriter only — Proofreader has no outputLanguage
+  // (proofreader-api draft; see normalizeWAOptions, which never reads
+  // options.outputLanguage for 'proofreader', so this stays undefined for
+  // it regardless of what a page passed).
   outputLanguage?: string;
   includeCorrectionTypes: boolean;
   includeCorrectionExplanations: boolean;
+  // Proofreader only. Has no effect on the model's output — Proofreader
+  // never reports correction explanations at all (includeCorrectionTypes/
+  // includeCorrectionExplanations are refused), so there is nothing for
+  // this to be the language of yet. Accepted and exposed anyway, since the
+  // draft declares the attribute unconditionally.
+  correctionExplanationLanguage?: string;
 }
 
 interface WAInstanceState extends NormalizedWAOptions {
@@ -1555,8 +1584,9 @@ function isWellFormedLanguageTag(tag: string): boolean {
   }
 }
 
-function normalizeLanguageTags(value: unknown, member: string): readonly string[] {
-  if (value === undefined) return [];
+/** `undefined` exactly when the page didn't set the option — callers (each class's own getter) turn that into `null`, per the specs. */
+function normalizeLanguageTags(value: unknown, member: string): readonly string[] | undefined {
+  if (value === undefined) return undefined;
   if (!Array.isArray(value) || !value.every((t) => typeof t === 'string')) {
     throw new TypeError(`${member} must be an array of strings`);
   }
@@ -1566,9 +1596,10 @@ function normalizeLanguageTags(value: unknown, member: string): readonly string[
   return value as string[];
 }
 
-function normalizeOutputLanguage(value: unknown): string | undefined {
+/** Shared by `outputLanguage` (Summarizer/Writer/Rewriter) and `correctionExplanationLanguage` (Proofreader) — both a single BCP 47 tag, `undefined` exactly when unset. */
+function normalizeLanguageTag(value: unknown, member: string): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string') throw new TypeError('outputLanguage must be a string');
+  if (typeof value !== 'string') throw new TypeError(`${member} must be a string`);
   if (!isWellFormedLanguageTag(value)) throw new RangeError(`"${value}" is not a well-formed BCP 47 language tag`);
   return value;
 }
@@ -1593,12 +1624,23 @@ function normalizeCorrectionFlag(value: unknown, member: string): boolean {
   return value;
 }
 
-/** Throws (TypeError for a bad shape/enum, RangeError for a malformed language tag) exactly as `create()` must; `availability()` below catches these and reports "unavailable" instead, never throwing. */
+/**
+ * Throws (TypeError for a bad shape/enum, RangeError for a malformed
+ * language tag) exactly as `create()` must; `availability()` below catches
+ * these and reports "unavailable" instead, never throwing.
+ *
+ * `expectedContextLanguages`, `outputLanguage` and `correctionExplanationLanguage`
+ * are each read inside only the api(s) that actually declare them in their
+ * own WebIDL dictionary — Proofreader has no `outputLanguage` or
+ * `expectedContextLanguages` at all (proofreader-api draft), and
+ * `correctionExplanationLanguage` is Proofreader-only. A member a page sets
+ * that its api doesn't declare is simply never read here, the same way a
+ * real dictionary conversion ignores a member it doesn't declare, rather
+ * than validating or throwing on it.
+ */
 function normalizeWAOptions(api: WritingAssistanceApiName, options: WritingAssistanceCreateOptions): NormalizedWAOptions {
   const normalized: NormalizedWAOptions = {
     expectedInputLanguages: normalizeLanguageTags(options.expectedInputLanguages, 'expectedInputLanguages'),
-    expectedContextLanguages: api === 'proofreader' ? [] : normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages'),
-    outputLanguage: normalizeOutputLanguage(options.outputLanguage),
     includeCorrectionTypes: false,
     includeCorrectionExplanations: false,
   };
@@ -1608,22 +1650,29 @@ function normalizeWAOptions(api: WritingAssistanceApiName, options: WritingAssis
       normalized.type = normalizeEnum(options.type, SUMMARIZER_TYPES, 'key-points', 'type');
       normalized.format = normalizeEnum(options.format, GENERATION_FORMATS, 'markdown', 'format');
       normalized.length = normalizeEnum(options.length, GENERATION_LENGTHS, 'short', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
       break;
     case 'writer':
       normalized.sharedContext = normalizeSharedContext(options.sharedContext);
       normalized.tone = normalizeEnum(options.tone, WRITER_TONES, 'neutral', 'tone');
       normalized.format = normalizeEnum(options.format, GENERATION_FORMATS, 'markdown', 'format');
       normalized.length = normalizeEnum(options.length, GENERATION_LENGTHS, 'short', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
       break;
     case 'rewriter':
       normalized.sharedContext = normalizeSharedContext(options.sharedContext);
       normalized.tone = normalizeEnum(options.tone, REWRITER_TONES, 'as-is', 'tone');
       normalized.format = normalizeEnum(options.format, REWRITER_FORMATS, 'as-is', 'format');
       normalized.length = normalizeEnum(options.length, REWRITER_LENGTHS, 'as-is', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
       break;
     case 'proofreader':
       normalized.includeCorrectionTypes = normalizeCorrectionFlag(options.includeCorrectionTypes, 'includeCorrectionTypes');
       normalized.includeCorrectionExplanations = normalizeCorrectionFlag(options.includeCorrectionExplanations, 'includeCorrectionExplanations');
+      normalized.correctionExplanationLanguage = normalizeLanguageTag(options.correctionExplanationLanguage, 'correctionExplanationLanguage');
       break;
   }
   return normalized;
@@ -1823,6 +1872,11 @@ function newWAState(id: string, api: WritingAssistanceApiName, normalized: Norma
   return { id, api, destroyed: false, destroyedReason: undefined, inFlight: new Set(), ...normalized };
 }
 
+/** `expectedInputLanguages`/`expectedContextLanguages` getters: null when the option was never set, a frozen copy of the tags when it was — per the specs' "a FrozenArray<DOMString> or null". */
+function frozenLanguageTagsOrNull(tags: readonly string[] | undefined): readonly string[] | null {
+  return tags ? Object.freeze([...tags]) : null;
+}
+
 class SummarizerImpl extends EventTarget {
   constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
     super();
@@ -1842,9 +1896,9 @@ class SummarizerImpl extends EventTarget {
   get type(): string { return waState.get(this)!.type!; }
   get format(): string { return waState.get(this)!.format!; }
   get length(): string { return waState.get(this)!.length!; }
-  get expectedInputLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedInputLanguages]); }
-  get expectedContextLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedContextLanguages]); }
-  get outputLanguage(): string { return waState.get(this)!.outputLanguage ?? ''; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
   get inputQuota(): number { return Infinity; }
 
   async summarize(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
@@ -1883,9 +1937,9 @@ class WriterImpl extends EventTarget {
   get tone(): string { return waState.get(this)!.tone!; }
   get format(): string { return waState.get(this)!.format!; }
   get length(): string { return waState.get(this)!.length!; }
-  get expectedInputLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedInputLanguages]); }
-  get expectedContextLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedContextLanguages]); }
-  get outputLanguage(): string { return waState.get(this)!.outputLanguage ?? ''; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
   get inputQuota(): number { return Infinity; }
 
   async write(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
@@ -1924,9 +1978,9 @@ class RewriterImpl extends EventTarget {
   get tone(): string { return waState.get(this)!.tone!; }
   get format(): string { return waState.get(this)!.format!; }
   get length(): string { return waState.get(this)!.length!; }
-  get expectedInputLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedInputLanguages]); }
-  get expectedContextLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedContextLanguages]); }
-  get outputLanguage(): string { return waState.get(this)!.outputLanguage ?? ''; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
   get inputQuota(): number { return Infinity; }
 
   async rewrite(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
@@ -1967,17 +2021,28 @@ class ProofreaderImpl extends EventTarget {
     return waCreate('proofreader', options, (id, normalized) => new ProofreaderImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
   }
 
-  get expectedInputLanguages(): readonly string[] { return Object.freeze([...waState.get(this)!.expectedInputLanguages]); }
-  get outputLanguage(): string { return waState.get(this)!.outputLanguage ?? ''; }
+  // No outputLanguage: the proofreader-api draft declares no such
+  // attribute (unlike Summarizer/Writer/Rewriter) — Proofreader is told to
+  // correct the input, not translate it, and normalizeWAOptions never
+  // reads options.outputLanguage for 'proofreader', so one set on this
+  // instance is simply never acted on.
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
   get includeCorrectionTypes(): boolean { return waState.get(this)!.includeCorrectionTypes; }
   get includeCorrectionExplanations(): boolean { return waState.get(this)!.includeCorrectionExplanations; }
+  // Has no effect on the output: Proofreader never reports a correction's
+  // explanation at all (includeCorrectionExplanations is refused — see
+  // proofreaderUnsupported), so there's nothing for this to be the
+  // language of. Still accepted and exposed, since the draft declares it
+  // unconditionally.
+  get correctionExplanationLanguage(): string | null { return waState.get(this)!.correctionExplanationLanguage ?? null; }
 
   // No streaming call, and no measureInputUsage()/inputQuota: the
   // proofreader-api draft doesn't define them (unlike Summarizer/Writer/
   // Rewriter) — proofreading reads the whole input as one unit, not a
-  // budget to measure against.
-  async proofread(input: unknown): Promise<ProofreadResult> {
-    return waRun(this, input, {}) as Promise<ProofreadResult>;
+  // budget to measure against. ProofreaderProofreadOptions has only
+  // `signal`, no `context` (unlike the other three's call options).
+  async proofread(input: unknown, options: ProofreaderProofreadOptions = {}): Promise<ProofreadResult> {
+    return waRun(this, input, { signal: options.signal }) as Promise<ProofreadResult>;
   }
 
   destroy(): void {

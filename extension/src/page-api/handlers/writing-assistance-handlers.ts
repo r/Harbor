@@ -104,6 +104,7 @@ export interface WritingAssistanceCreatePayload {
   outputLanguage?: unknown;
   includeCorrectionTypes?: unknown;
   includeCorrectionExplanations?: unknown;
+  correctionExplanationLanguage?: unknown;
 }
 
 interface NormalizedOptions {
@@ -114,9 +115,19 @@ interface NormalizedOptions {
   length?: string;
   expectedInputLanguages?: string[];
   expectedContextLanguages?: string[];
+  // Summarizer/Writer/Rewriter only — Proofreader has no outputLanguage
+  // (proofreader-api draft). Never set when api === 'proofreader': the
+  // block below only reads payload.outputLanguage when api !== 'proofreader',
+  // so a proofreader prompt never gets a language instruction, whatever
+  // the payload actually carried.
   outputLanguage?: string;
   includeCorrectionTypes: boolean;
   includeCorrectionExplanations: boolean;
+  // Proofreader only. Has no effect on the model's output — Proofreader
+  // never reports correction explanations (see proofreaderUnsupported) —
+  // but is still validated and stored, since the draft declares the
+  // attribute unconditionally.
+  correctionExplanationLanguage?: string;
 }
 
 /** Whether `tag` is a well-formed BCP 47 language tag — any one is accepted; the backend is a general model, not a fixed set of trained languages. */
@@ -195,7 +206,12 @@ function validateOptions(api: WritingAssistanceApi, payload: WritingAssistanceCr
     if (contextLanguages.tags.length > 0) options.expectedContextLanguages = contextLanguages.tags;
   }
 
-  if (payload.outputLanguage !== undefined) {
+  // Proofreader has no outputLanguage (proofreader-api draft) — a value
+  // given for it is simply never read, the same way injected.ts's own
+  // normalizeWAOptions never reads it for 'proofreader' either, so a
+  // proofreader prompt can never carry a language instruction from this
+  // field, whatever the payload actually contains.
+  if (payload.outputLanguage !== undefined && api !== 'proofreader') {
     if (typeof payload.outputLanguage !== 'string' || !isWellFormedLanguageTag(payload.outputLanguage)) return null;
     options.outputLanguage = payload.outputLanguage;
   }
@@ -209,6 +225,13 @@ function validateOptions(api: WritingAssistanceApi, payload: WritingAssistanceCr
       if (typeof payload.includeCorrectionExplanations !== 'boolean') return null;
       options.includeCorrectionExplanations = payload.includeCorrectionExplanations;
     }
+  }
+
+  if (payload.correctionExplanationLanguage !== undefined) {
+    if (api !== 'proofreader' || typeof payload.correctionExplanationLanguage !== 'string' || !isWellFormedLanguageTag(payload.correctionExplanationLanguage)) {
+      return null;
+    }
+    options.correctionExplanationLanguage = payload.correctionExplanationLanguage;
   }
 
   return options;
@@ -320,8 +343,15 @@ function buildSystemPrompt(api: WritingAssistanceApi, options: NormalizedOptions
   if (api !== 'proofreader' && options.sharedContext) {
     parts.push(`Background for every request in this session: ${options.sharedContext}`);
   }
-  const language = languageInstruction(options.outputLanguage);
-  if (language) parts.push(language);
+  // Defence in depth, matching validateOptions never storing
+  // outputLanguage for 'proofreader': even if options.outputLanguage were
+  // somehow set here, Proofreader must never be told to answer in another
+  // language — that's a translation instruction, not a proofreading one,
+  // and would make its diff-derived corrections nonsense.
+  if (api !== 'proofreader') {
+    const language = languageInstruction(options.outputLanguage);
+    if (language) parts.push(language);
+  }
   return parts.filter(Boolean).join(' ');
 }
 

@@ -157,6 +157,25 @@ describe('Summarizer IDL surface', () => {
     expect([...instance.expectedInputLanguages]).toEqual(['en', 'fr']);
   });
 
+  it('outputLanguage, expectedInputLanguages and expectedContextLanguages are null when never set, per the specs', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Summarizer);
+    expect(instance.outputLanguage).toBeNull();
+    expect(instance.expectedInputLanguages).toBeNull();
+    expect(instance.expectedContextLanguages).toBeNull();
+  });
+
+  it('expectedContextLanguages is a frozen array of tags when set', async () => {
+    const p = page();
+    const creating = p.window.Summarizer.create({ expectedContextLanguages: ['de', 'ja'] });
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    const instance = await creating;
+    expect([...instance.expectedContextLanguages]).toEqual(['de', 'ja']);
+    expect(Object.isFrozen(instance.expectedContextLanguages)).toBe(true);
+  });
+
   it('availability() reports "unavailable" for a bad option, never throwing', async () => {
     const { window } = page();
     await expect(window.Summarizer.availability({ type: 'nonsense' })).resolves.toBe('unavailable');
@@ -265,11 +284,12 @@ describe('Writer and Rewriter', () => {
 });
 
 describe('Proofreader', () => {
-  it('has no streaming call, and no measureInputUsage/inputQuota', () => {
+  it('has no streaming call, no measureInputUsage/inputQuota, and no outputLanguage', () => {
     const { window } = page();
     const proto = Object.getOwnPropertyNames(window.Proofreader.prototype).filter((k) => k !== 'constructor');
     expect(proto.sort()).toEqual([
-      'destroy', 'expectedInputLanguages', 'includeCorrectionExplanations', 'includeCorrectionTypes', 'outputLanguage', 'proofread',
+      'correctionExplanationLanguage', 'destroy', 'expectedInputLanguages',
+      'includeCorrectionExplanations', 'includeCorrectionTypes', 'proofread',
     ].sort());
   });
 
@@ -278,6 +298,45 @@ describe('Proofreader', () => {
     const instance = await mkInstance(p, p.window.Proofreader);
     expect(instance.includeCorrectionTypes).toBe(false);
     expect(instance.includeCorrectionExplanations).toBe(false);
+  });
+
+  it('expectedInputLanguages and correctionExplanationLanguage are null when never set', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Proofreader);
+    expect(instance.expectedInputLanguages).toBeNull();
+    expect(instance.correctionExplanationLanguage).toBeNull();
+  });
+
+  it('correctionExplanationLanguage is settable, independent of outputLanguage not existing at all', async () => {
+    const p = page();
+    const creating = p.window.Proofreader.create({ correctionExplanationLanguage: 'es' });
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    expect(req.payload.correctionExplanationLanguage).toBe('es');
+    expect(req.payload.outputLanguage).toBeUndefined();
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    const instance = await creating;
+    expect(instance.correctionExplanationLanguage).toBe('es');
+  });
+
+  it('create() rejects a malformed correctionExplanationLanguage with a RangeError, and sends nothing', async () => {
+    const p = page();
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    let error;
+    await p.window.Proofreader.create({ correctionExplanationLanguage: 'not a tag!!' }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('RangeError');
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("outputLanguage isn't a declared member of Proofreader's create() options, so create() neither throws nor sends it, and the instance exposes no such attribute — translating the input would make the diff-derived corrections nonsense", async () => {
+    const p = page();
+    const creating = p.window.Proofreader.create({ outputLanguage: 'fr' });
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    expect(req.payload.outputLanguage).toBeUndefined();
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    const instance = await creating;
+    expect('outputLanguage' in instance).toBe(false);
   });
 
   it('create() throws NotSupportedError when includeCorrectionTypes is true', async () => {
@@ -309,6 +368,28 @@ describe('Proofreader', () => {
     const result = { correctedInput: 'The cat sat.', corrections: [{ startIndex: 8, endIndex: 11, correction: 'sat' }] };
     p.deliver({ response: { id: req.id, ok: true, result } });
     await expect(proofreading).resolves.toEqual(result);
+  });
+
+  it('proofread() rejects an already-aborted signal without sending a request', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Proofreader);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('aborted before the call');
+    controller.abort(reason);
+    await expect(instance.proofread('text', { signal: controller.signal })).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('aborting proofread()\'s own signal mid-call rejects it', async () => {
+    const p = page();
+    const instance = await mkInstance(p, p.window.Proofreader);
+    const controller = new AbortController();
+    const proofreading = instance.proofread('text', { signal: controller.signal });
+    await tick();
+    const reason = new DOMException('cancelled', 'AbortError');
+    controller.abort(reason);
+    await expect(proofreading).rejects.toMatchObject({ name: 'AbortError' });
   });
 });
 

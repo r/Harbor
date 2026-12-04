@@ -256,6 +256,32 @@ describe('Proofreader output', () => {
   });
 });
 
+describe('Proofreader has no outputLanguage', () => {
+  it("create()'s outputLanguage never reaches Proofreader's system prompt, whatever the payload carries — it would tell the model to translate, not proofread", async () => {
+    const { sessionId } = (await create('proofreader', { outputLanguage: 'fr' })).result!;
+    await run('proofreader', sessionId, 'The cat sot.');
+    const systemPrompt = llm.calls[0].messages[0].content;
+    expect(systemPrompt).not.toMatch(/french|respond in|"fr"/i);
+  });
+
+  it('accepts and validates correctionExplanationLanguage for proofreader, even though it has no effect on output', async () => {
+    const res = await create('proofreader', { correctionExplanationLanguage: 'es' });
+    expect(res.ok).toBe(true);
+  });
+
+  it('rejects a malformed correctionExplanationLanguage', async () => {
+    const res = await create('proofreader', { correctionExplanationLanguage: 'not a tag!!' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('rejects correctionExplanationLanguage given to an api other than proofreader', async () => {
+    const res = await create('summarizer', { correctionExplanationLanguage: 'es' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+});
+
 describe('every call re-checks model:prompt', () => {
   it('refuses run() when the permission was revoked after create()', async () => {
     const { hasPermission } = await import('../handlers/permission-handlers');
