@@ -3,9 +3,10 @@
  * before injected.js in the same runtime content-script registration
  * (see chrome-injection.ts). chrome-injection.ts lists it in a
  * registration's `js` array only when the person's chosen backend means
- * Harbor's own LanguageModel should replace Chrome's native one on this
- * page — never otherwise, so a page where Harbor should stay out of the
- * way never sees this script run at all.
+ * Harbor's own globals — `LanguageModel` and, the same way,
+ * Summarizer/Writer/Rewriter/Proofreader — should replace Chrome's
+ * native ones on this page — never otherwise, so a page where Harbor
+ * should stay out of the way never sees this script run at all.
  *
  * Sets a single, valueless signal on `window`. injected.ts reads it and
  * deletes it as the very first thing its own registration block does, so
