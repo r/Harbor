@@ -82,5 +82,4 @@ describe('permission flow integration', () => {
     expect(decision.effect).toBe('deny');
     expect(decision.errorCode).toBe('ERR_BLOCKED_BY_POLICY');
   });
-
 });
