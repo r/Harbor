@@ -376,6 +376,7 @@ The WASM binary will be at `target/wasm32-wasip1/release/my_mcp_server.wasm`.
 | Field | Type | Description |
 |-------|------|-------------|
 | `manifestVersion` | `"1.0.0"` | Always `"1.0.0"` |
+| `id` | string | The server's ID, unique among installed servers. Harbor names each tool `<id>/<tool>`, so the ID can't contain `/`; Harbor refuses to install a server whose ID does |
 | `name` | string | Machine-readable ID (lowercase, hyphens) |
 | `version` | string | Semver version |
 

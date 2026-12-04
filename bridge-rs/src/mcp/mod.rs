@@ -51,9 +51,17 @@ pub async fn register_tools(params: serde_json::Value) -> Result<serde_json::Val
         code: -32602,
         message: format!("Invalid params: {}", e),
     })?;
-    
+
+    // A tool's identity is `{server_id}/{tool}`, split at the first "/".
+    if params.server_id.contains('/') {
+        return Err(RpcError {
+            code: -32602,
+            message: format!("Server ID \"{}\" can't contain \"/\"", params.server_id),
+        });
+    }
+
     let mut registry = tool_registry().write().await;
-    
+
     for tool in params.tools {
         let full_name = format!("{}/{}", params.server_id, tool.name);
         registry.insert(full_name.clone(), RegisteredTool {
@@ -248,4 +256,35 @@ pub async fn submit_call_result(params: serde_json::Value) -> Result<serde_json:
     call_results().write().await.insert(params.call_id, result);
     
     Ok(serde_json::json!({ "ok": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A tool's identity is `{server_id}/{tool}`, split at the first "/", so a
+    // server ID containing "/" would make its tools parse as another server's.
+    #[tokio::test]
+    async fn register_tools_refuses_a_server_id_containing_a_slash() {
+        let err = register_tools(serde_json::json!({
+            "server_id": "acme/tools",
+            "tools": [{ "name": "search" }],
+        }))
+        .await
+        .expect_err("a server ID with \"/\" must be refused");
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("can't contain \"/\""), "message: {}", err.message);
+        assert!(!tool_registry().read().await.contains_key("acme/tools/search"));
+    }
+
+    #[tokio::test]
+    async fn register_tools_accepts_a_server_id_without_a_slash() {
+        register_tools(serde_json::json!({
+            "server_id": "hbr190-acme-tools",
+            "tools": [{ "name": "search" }],
+        }))
+        .await
+        .expect("a plain server ID registers");
+        assert!(tool_registry().read().await.contains_key("hbr190-acme-tools/search"));
+    }
 }

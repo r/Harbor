@@ -17,6 +17,7 @@ import {
   updateInstalledServer,
 } from '../storage/servers';
 import type { McpServerManifest } from '../wasm/types';
+import { serverIdError } from '../page-api/tool-id';
 
 export function initializeMcpHost(): void {
   console.log('[Harbor] MCP host starting...');
@@ -59,6 +60,8 @@ export async function listServersWithStatus(): Promise<Array<McpServerManifest &
 }
 
 export async function addServer(manifest: McpServerManifest): Promise<void> {
+  const idError = serverIdError(manifest.id);
+  if (idError) throw new Error(idError);
   registerMcpServer(manifest);
   await addInstalledServer(manifest);
 }
