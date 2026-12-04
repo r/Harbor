@@ -379,7 +379,7 @@ User: "Find my recent GitHub PRs and summarize them"
               │
               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                      Chat Orchestrator                           │
+│                 Harbor's built-in agent loop                     │
 │                                                                  │
 │  1. Collect every tool the site may use                         │
 │  2. Offer them all; nothing picks tools per task                │

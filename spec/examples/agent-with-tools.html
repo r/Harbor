@@ -184,7 +184,13 @@
           maxToolCalls: 5
         })) {
           // Leaving the loop cancels the run.
-          if (abortController.signal.aborted) break;
+          if (abortController.signal.aborted) {
+            const div = document.createElement('div');
+            div.className = 'event error';
+            div.textContent = '[CANCELLED] Agent run was stopped';
+            outputEl.appendChild(div);
+            break;
+          }
           const div = document.createElement('div');
           div.className = `event ${event.type}`;
           
@@ -217,17 +223,10 @@
           outputEl.scrollTop = outputEl.scrollHeight;
         }
       } catch (err) {
-        if (err.name === 'AbortError') {
-          const div = document.createElement('div');
-          div.className = 'event error';
-          div.textContent = '[CANCELLED] Agent run was aborted';
-          outputEl.appendChild(div);
-        } else {
-          const div = document.createElement('div');
-          div.className = 'event error';
-          div.textContent = `[ERROR] ${err.message}`;
-          outputEl.appendChild(div);
-        }
+        const div = document.createElement('div');
+        div.className = 'event error';
+        div.textContent = `[ERROR] ${err.message}`;
+        outputEl.appendChild(div);
       } finally {
         runBtn.style.display = 'inline-block';
         abortBtn.style.display = 'none';
