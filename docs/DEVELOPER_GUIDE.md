@@ -400,11 +400,14 @@ for await (const event of window.agent.run({
   // handle events...
 }
 
-// To stop a run, leave the loop; Harbor cancels it
-const deadline = Date.now() + 30000;
-for await (const event of window.agent.run({ task: 'Research this topic' })) {
-  // handle events...
-  if (Date.now() > deadline) break;
+// return() on the run's iterator stops it at once, even while it
+// waits on the model or a tool. Leaving a for-await loop calls it too,
+// but only when the next event arrives.
+const run = window.agent.run({ task: 'Research this topic thoroughly' })[Symbol.asyncIterator]();
+setTimeout(() => run.return(), 30000);   // or from a Stop button
+
+for (let r = await run.next(); !r.done; r = await run.next()) {
+  // handle r.value...
 }
 ```
 

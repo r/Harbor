@@ -107,6 +107,10 @@ function documentedUses(): Use[] {
       const body = braced(text, m.index! + m[0].length - 1);
       if (body !== null) uses.push({ file: rel, where: 'AgentRunOptions', keys: keysOf(body.replace(/\b(?:required\s+)?(?:sequence<\w+>|DOMString|boolean|unsigned long|AbortSignal)\s+(\w+)\s*;/g, '$1:')) });
     }
+    for (const m of text.matchAll(/agent\.run\(options:\s*\{/g)) {
+      const body = braced(text, m.index! + m[0].length - 1);
+      if (body !== null) uses.push({ file: rel, where: 'AgentRunOptions', keys: keysOf(body) });
+    }
     for (const m of text.matchAll(/agent\.run\(\s*\{/g)) {
       const body = braced(text, m.index! + m[0].length - 1);
       if (body !== null) uses.push({ file: rel, where: 'agent.run({ … })', keys: topLevelKeys(body) });

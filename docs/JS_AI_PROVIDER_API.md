@@ -272,12 +272,14 @@ for await (const event of window.agent.run({
 
 **Example stopping a run:**
 ```javascript
-// Leaving the loop cancels the run
-const deadline = Date.now() + 30000;
+// return() on the run's iterator stops it at once, even while it
+// waits on the model or a tool. Leaving a for-await loop calls it too,
+// but only when the next event arrives.
+const run = window.agent.run({ task: 'Research this topic thoroughly' })[Symbol.asyncIterator]();
+setTimeout(() => run.return(), 30000);   // or from a Stop button
 
-for await (const event of window.agent.run({ task: 'Research this topic thoroughly' })) {
-  // handle events...
-  if (Date.now() > deadline) break;
+for (let r = await run.next(); !r.done; r = await run.next()) {
+  // handle r.value...
 }
 ```
 
