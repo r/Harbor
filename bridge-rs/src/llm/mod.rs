@@ -45,6 +45,16 @@ pub async fn health() -> Result<serde_json::Value, RpcError> {
 
     for provider in &providers {
         let backend = provider_backend(cfg.as_ref(), provider);
+        if backend.turned_off {
+            statuses.push(ProviderStatus {
+                provider: provider.clone(),
+                available: false,
+                error: Some(format!("Provider '{}' is turned off", backend.name)),
+                version: None,
+                models: None,
+            });
+            continue;
+        }
         let mut status = check_provider(&backend.provider, backend.config).await;
         status.provider = provider.clone();
         statuses.push(status);
