@@ -156,7 +156,7 @@ const demoUrl = `http://127.0.0.1:${demoServer.address().port}/web-agents/page-t
 const require = createRequire(import.meta.url);
 const webExt = path.dirname(require.resolve('web-ext'));
 const load = name => import(pathToFileURL(path.join(webExt, 'lib', name)).href);
-const [{ createExtensionRunner }, firefoxApp, { connectWithMaxRetries }, { default: getManifest }] = await Promise.all([
+const [{ createExtensionRunner }, firefoxApp, { connect, connectWithMaxRetries }, { default: getManifest }] = await Promise.all([
   load('extension-runners/index.js'), load('firefox/index.js'), load('firefox/remote.js'), load('util/manifest.js'),
 ]);
 
@@ -169,7 +169,13 @@ let skipReason = null;
 try {
   session = await launchFirefox({ startUrl: demoUrl, signal: controller.signal }, {
     createRunner: createExtensionRunner, firefoxApp, getManifest,
-    firefoxClient: async options => remote = await connectWithMaxRetries(options),
+    // Stop web-ext's connection retry loop at the deadline, as firefox-runner.mjs does.
+    firefoxClient: async options => remote = await connectWithMaxRetries(options, {
+      connectToFirefox: port => {
+        controller.signal.throwIfAborted();
+        return connect(port);
+      },
+    }),
   });
 
   const pageErrors = [];
@@ -193,7 +199,8 @@ try {
       timer = setTimeout(() => reject(new Error('Page evaluation timed out: ' + text.slice(0, 80))), timeoutMs);
     });
     try {
-      await remote.client.request({ to: actor, type: 'evaluateJSAsync', text, disableBreaks: true });
+      // The timer covers the send as well, so a stalled connection fails in time.
+      await Promise.race([remote.client.request({ to: actor, type: 'evaluateJSAsync', text, disableBreaks: true }), result]);
       const value = await result;
       // Long strings (a long reply, say) come back as a grip; read them whole.
       if (value?.type === 'longString') {
@@ -446,7 +453,9 @@ try {
   if (recordDir && !skipReason) {
     try {
       execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '1', '-i', path.join(recordDir, `${agentId}-%04d.png`),
-        '-vf', 'scale=960:800:force_original_aspect_ratio=decrease,pad=960:800:(ow-iw)/2:(oh-ih)/2:color=white', '-pix_fmt', 'yuv420p', path.join(recordDir, `${agentId}.mp4`)]);
+        '-vf', 'scale=960:800:force_original_aspect_ratio=decrease,pad=960:800:(ow-iw)/2:(oh-ih)/2:color=white', '-pix_fmt', 'yuv420p', path.join(recordDir, `${agentId}.mp4`)],
+        // Stays inside run-acp-demos.mjs's 450 s kill: the test's own deadline is 400 s.
+        { timeout: 30_000 });
       console.log(`Recording: ${path.join(recordDir, `${agentId}.mp4`)}`);
     } catch (error) {
       console.log(`INFO: screenshots are in ${recordDir}; joining them failed: ${error.message}`);
