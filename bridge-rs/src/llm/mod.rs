@@ -39,12 +39,14 @@ pub fn get_config() -> Option<LlmConfig> {
 
 /// Check health of LLM providers.
 pub async fn health() -> Result<serde_json::Value, RpcError> {
-    let providers = get_supported_providers();
+    let providers = supported_provider_types();
+    let cfg = get_config();
     let mut statuses = Vec::new();
 
     for provider in &providers {
-        let config = get_provider_config(provider);
-        let status = check_provider(provider, config).await;
+        let backend = provider_backend(cfg.as_ref(), provider);
+        let mut status = check_provider(&backend.provider, backend.config).await;
+        status.provider = provider.clone();
         statuses.push(status);
     }
 
@@ -80,8 +82,11 @@ pub async fn list_models() -> Result<serde_json::Value, RpcError> {
     // Check local providers first (Ollama, Llamafile, LM Studio)
     let cfg = get_config();
     for provider in &["ollama", "llamafile", "lmstudio"] {
-        let (backend, config) = provider_backend(cfg.as_ref(), provider);
-        if let Ok(models) = any_llm_list_models(&backend, config).await {
+        let backend = provider_backend(cfg.as_ref(), provider);
+        if backend.turned_off {
+            continue;
+        }
+        if let Ok(models) = any_llm_list_models(&backend.provider, backend.config).await {
             // Prefix model IDs with provider name for routing
             for model in models {
                 all_models.push(serde_json::json!({
@@ -198,7 +203,7 @@ async fn prepare_completion_request(
             .collect()
     });
 
-    let routed = route_model(get_config().as_ref(), &model);
+    let routed = try_route_model(get_config().as_ref(), &model)?;
 
     Ok(CompletionRequest {
         model: routed.model,
@@ -238,27 +243,44 @@ fn supported_provider_types() -> Vec<String> {
     types
 }
 
-/// The model-library provider and settings for a Harbor provider type or instance ID.
+/// Where a Harbor provider type or instance ID runs in the model library.
+#[derive(Debug, Clone)]
+struct Backend {
+    /// The model-library provider, for example `llamafile` for LM Studio.
+    provider: String,
+    config: Option<ProviderConfig>,
+    /// The person turned this instance off. Nothing should run on it or probe it.
+    turned_off: bool,
+    /// The instance's ID, or the type when no instance is configured.
+    name: String,
+}
+
+/// Resolve a Harbor provider type or instance ID.
 ///
 /// An instance ID resolves to its type, API key and base URL. A type resolves to
-/// that type's default instance, if one is configured. A disabled instance keeps
-/// its type but contributes no settings.
-fn provider_backend(cfg: Option<&LlmConfig>, provider: &str) -> (String, Option<ProviderConfig>) {
+/// that type's default instance, if one is configured. LM Studio without a base
+/// URL uses its default local server. An instance that's turned off gets no
+/// settings at all, so callers must check `turned_off`.
+fn provider_backend(cfg: Option<&LlmConfig>, provider: &str) -> Backend {
     let instance = cfg.and_then(|c| c.resolve_provider(provider));
     let provider_type = instance.map_or(provider, |i| i.provider_type.as_str());
-    let enabled = instance.filter(|i| i.enabled);
+    let backend = match provider_type {
+        "lmstudio" => "llamafile",
+        other => other,
+    }
+    .to_string();
+    let name = instance.map_or(provider, |i| i.id.as_str()).to_string();
 
-    let base_url = enabled
+    if instance.is_some_and(|i| !i.enabled) {
+        return Backend { provider: backend, config: None, turned_off: true, name };
+    }
+
+    let base_url = instance
         .and_then(|i| i.base_url.clone())
         .filter(|url| !url.trim().is_empty())
         .or_else(|| (provider_type == "lmstudio").then(|| LM_STUDIO_DEFAULT_BASE_URL.to_string()));
 
-    let backend = match provider_type {
-        "lmstudio" => "llamafile",
-        other => other,
-    };
-
-    let config = match enabled {
+    let config = match instance {
         Some(i) => Some(ProviderConfig {
             api_key: Some(i.api_key.clone()),
             base_url,
@@ -270,34 +292,38 @@ fn provider_backend(cfg: Option<&LlmConfig>, provider: &str) -> (String, Option<
         }),
     };
 
-    (backend.to_string(), config)
+    Backend { provider: backend, config, turned_off: false, name }
 }
 
 /// Rewrite `<type or instance>:<model>` into the provider, key and base URL the
 /// model library needs, so a named instance runs on its own settings.
-fn route_model(cfg: Option<&LlmConfig>, model: &str) -> RoutedModel {
+///
+/// A prompt to an instance that's turned off is refused. Rewriting it to its
+/// type would run it on whatever key the library finds in the environment.
+fn try_route_model(cfg: Option<&LlmConfig>, model: &str) -> Result<RoutedModel, RpcError> {
     let Some((provider, model_name)) = model.split_once(':') else {
-        return RoutedModel {
+        return Ok(RoutedModel {
             model: model.to_string(),
             api_key: None,
             api_base: None,
-        };
+        });
     };
-    let (backend, config) = provider_backend(cfg, provider);
-    let (api_key, api_base) = config
+    let backend = provider_backend(cfg, provider);
+    if backend.turned_off {
+        return Err(RpcError {
+            code: -32602,
+            message: format!("Provider '{}' is turned off", backend.name),
+        });
+    }
+    let (api_key, api_base) = backend
+        .config
         .map(|c| (c.api_key.flatten(), c.base_url))
         .unwrap_or((None, None));
-    RoutedModel {
-        model: format!("{}:{}", backend, model_name),
+    Ok(RoutedModel {
+        model: format!("{}:{}", backend.provider, model_name),
         api_key,
         api_base,
-    }
-}
-
-/// Get provider configuration for a specific provider instance or type.
-/// Accepts either an instance ID or a provider type.
-fn get_provider_config(provider: &str) -> Option<ProviderConfig> {
-    provider_backend(get_config().as_ref(), provider).1
+    })
 }
 
 /// Get the actual provider type from an instance ID or type string.
@@ -427,8 +453,11 @@ pub async fn list_providers() -> Result<serde_json::Value, RpcError> {
     // Check which local providers are actually running
     let mut local_available: std::collections::HashSet<String> = std::collections::HashSet::new();
     for local_type in &["ollama", "llamafile", "lmstudio"] {
-        let (backend, config) = provider_backend(Some(&cfg), local_type);
-        let status = check_provider(&backend, config).await;
+        let backend = provider_backend(Some(&cfg), local_type);
+        if backend.turned_off {
+            continue;
+        }
+        let status = check_provider(&backend.provider, backend.config).await;
         if status.available {
             local_available.insert(local_type.to_string());
         }
@@ -537,8 +566,15 @@ pub async fn check_provider_status(params: serde_json::Value) -> Result<serde_js
         let available = apple::is_available().await;
         return Ok(serde_json::json!({ "provider": "apple", "available": available }));
     }
-    let (backend, config) = provider_backend(get_config().as_ref(), provider_param);
-    let mut status = check_provider(&backend, config).await;
+    let backend = provider_backend(get_config().as_ref(), provider_param);
+    if backend.turned_off {
+        return Ok(serde_json::json!({
+            "provider": provider_type,
+            "available": false,
+            "error": format!("Provider '{}' is turned off", backend.name),
+        }));
+    }
+    let mut status = check_provider(&backend.provider, backend.config).await;
     // Report the provider the person asked about, not the library client behind it.
     status.provider = provider_type;
 
@@ -1395,7 +1431,7 @@ mod message_tests {
         cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
 
         assert_eq!(
-            route_model(Some(&cfg), "work-openai:gpt-4o"),
+            try_route_model(Some(&cfg), "work-openai:gpt-4o").unwrap(),
             RoutedModel {
                 model: "openai:gpt-4o".into(),
                 api_key: Some("sk-work".into()),
@@ -1403,7 +1439,7 @@ mod message_tests {
             }
         );
         assert_eq!(
-            route_model(Some(&cfg), "my-ollama:llama3:8b"),
+            try_route_model(Some(&cfg), "my-ollama:llama3:8b").unwrap(),
             RoutedModel {
                 model: "ollama:llama3:8b".into(),
                 api_key: None,
@@ -1412,7 +1448,7 @@ mod message_tests {
         );
         // A type prefix still uses that type's default instance.
         assert_eq!(
-            route_model(Some(&cfg), "openai:gpt-4o"),
+            try_route_model(Some(&cfg), "openai:gpt-4o").unwrap(),
             RoutedModel {
                 model: "openai:gpt-4o".into(),
                 api_key: Some("sk-main".into()),
@@ -1424,11 +1460,11 @@ mod message_tests {
     #[test]
     fn unconfigured_provider_prompt_passes_through() {
         assert_eq!(
-            route_model(None, "ollama:llama3"),
+            try_route_model(None, "ollama:llama3").unwrap(),
             RoutedModel { model: "ollama:llama3".into(), api_key: None, api_base: None }
         );
         assert_eq!(
-            route_model(Some(&LlmConfig::default()), "llamafile:mistral"),
+            try_route_model(Some(&LlmConfig::default()), "llamafile:mistral").unwrap(),
             RoutedModel { model: "llamafile:mistral".into(), api_key: None, api_base: None }
         );
     }
@@ -1437,7 +1473,7 @@ mod message_tests {
     fn lm_studio_prompt_reaches_lm_studio_without_an_api_key() {
         // Unconfigured: LM Studio's default server, through the keyless OpenAI-compatible client.
         assert_eq!(
-            route_model(None, "lmstudio:qwen2.5-7b"),
+            try_route_model(None, "lmstudio:qwen2.5-7b").unwrap(),
             RoutedModel {
                 model: "llamafile:qwen2.5-7b".into(),
                 api_key: None,
@@ -1450,7 +1486,7 @@ mod message_tests {
         cfg.add_instance(instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1")));
         for model in ["lmstudio:qwen", "studio-box:qwen"] {
             assert_eq!(
-                route_model(Some(&cfg), model),
+                try_route_model(Some(&cfg), model).unwrap(),
                 RoutedModel {
                     model: "llamafile:qwen".into(),
                     api_key: None,
@@ -1509,7 +1545,7 @@ mod message_tests {
         let mut cfg = LlmConfig::default();
         cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
 
-        let routed = route_model(Some(&cfg), "studio-box:qwen");
+        let routed = try_route_model(Some(&cfg), "studio-box:qwen").unwrap();
         let response = completion(CompletionRequest {
             model: routed.model,
             messages: vec![Message::user("hello")],
@@ -1534,19 +1570,50 @@ mod message_tests {
     }
 
     #[test]
+    fn prompt_to_a_turned_off_instance_is_refused_not_rerouted() {
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("openai-main", "openai", Some("sk-main"), None));
+        let mut work = instance("work-openai", "openai", Some("sk-work"), Some("https://work.example/v1"));
+        work.enabled = false;
+        cfg.add_instance(work);
+
+        // Rewriting to `openai:` would run it on the library's OPENAI_API_KEY fallback.
+        let error = try_route_model(Some(&cfg), "work-openai:gpt-4o").unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(error.message.contains("work-openai"), "{}", error.message);
+        assert!(error.message.contains("turned off"), "{}", error.message);
+
+        // The enabled instance of the same type still runs.
+        assert_eq!(try_route_model(Some(&cfg), "openai:gpt-4o").unwrap().api_key.as_deref(), Some("sk-main"));
+    }
+
+    #[test]
+    fn turned_off_lm_studio_is_neither_prompted_nor_probed() {
+        let mut cfg = LlmConfig::default();
+        let mut studio = instance("studio-box", "lmstudio", None, Some("http://studio.local:9999/v1"));
+        studio.enabled = false;
+        cfg.add_instance(studio);
+
+        assert!(try_route_model(Some(&cfg), "lmstudio:qwen").is_err());
+        let backend = provider_backend(Some(&cfg), "lmstudio");
+        assert!(backend.turned_off);
+        assert!(backend.config.is_none(), "{:?}", backend.config.map(|c| c.base_url));
+    }
+
+    #[test]
     fn lm_studio_status_and_models_use_the_lm_studio_server() {
-        let (backend, config) = provider_backend(None, "lmstudio");
-        assert_eq!(backend, "llamafile");
+        let backend = provider_backend(None, "lmstudio");
+        assert_eq!(backend.provider, "llamafile");
         assert_eq!(
-            config.and_then(|c| c.base_url).as_deref(),
+            backend.config.and_then(|c| c.base_url).as_deref(),
             Some(LM_STUDIO_DEFAULT_BASE_URL)
         );
 
         let mut cfg = LlmConfig::default();
         cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
-        let (backend, config) = provider_backend(Some(&cfg), "my-ollama");
-        assert_eq!(backend, "ollama");
-        assert_eq!(config.and_then(|c| c.base_url).as_deref(), Some("http://10.0.0.5:11434"));
+        let backend = provider_backend(Some(&cfg), "my-ollama");
+        assert_eq!(backend.provider, "ollama");
+        assert_eq!(backend.config.and_then(|c| c.base_url).as_deref(), Some("http://10.0.0.5:11434"));
     }
 
     #[test]
