@@ -7,7 +7,7 @@
  * the sidebar sends.
  */
 
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   hasPermission: vi.fn(),
@@ -46,11 +46,17 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.hasPermission.mockResolvedValue(true);
   mocks.getPermissions.mockResolvedValue({ scopes: {}, allowedTools: [] });
+  // Each fresh registry starts a cleanup interval; keep it off the real clock.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.resetModules();
   listeners.length = 0;
   ({ SessionRegistry } = await import('../../sessions'));
   ({ handleSessionsCreate } = await import('../../page-api/handlers/session-handlers'));
   (await import('../session-handlers')).registerSessionHandlers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /** Send a runtime message the way the sidebar does and await the response. */
