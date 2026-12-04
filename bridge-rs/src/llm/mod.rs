@@ -198,18 +198,51 @@ async fn prepare_completion_request(
             .collect()
     });
 
-    let provider_config = get_provider_config_for_model(&model);
+    let routed = route_model(get_config().as_ref(), &model);
 
     Ok(CompletionRequest {
-        model,
+        model: routed.model,
         messages,
         tools,
         temperature: request.temperature,
         max_tokens: request.max_tokens,
-        api_key: provider_config.and_then(|c| c.api_key.flatten()),
+        api_key: routed.api_key,
+        api_base: routed.api_base,
         stream: stream.then_some(true),
         ..Default::default()
     })
+}
+
+/// Where a Harbor model ID runs in the model library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RoutedModel {
+    /// `<library provider>:<model>`, as the model library parses it.
+    model: String,
+    api_key: Option<String>,
+    api_base: Option<String>,
+}
+
+/// LM Studio's local server address when none is configured.
+const LM_STUDIO_DEFAULT_BASE_URL: &str = "http://localhost:1234/v1";
+
+/// Provider types a person can configure.
+fn supported_provider_types() -> Vec<String> {
+    get_supported_providers()
+}
+
+/// The model-library provider and settings for a Harbor provider type or instance ID.
+fn provider_backend(cfg: Option<&LlmConfig>, provider: &str) -> (String, Option<ProviderConfig>) {
+    let _ = cfg;
+    (provider.to_string(), get_provider_config(provider))
+}
+
+fn route_model(cfg: Option<&LlmConfig>, model: &str) -> RoutedModel {
+    let provider_config = cfg.and_then(|_| get_provider_config_for_model(model));
+    RoutedModel {
+        model: model.to_string(),
+        api_key: provider_config.as_ref().and_then(|c| c.api_key.clone().flatten()),
+        api_base: None,
+    }
 }
 
 /// Get provider configuration for a specific provider instance or type.
@@ -1310,6 +1343,110 @@ mod message_tests {
                 ("work-openai:gpt-4o".to_string(), false),
             ]
         );
+    }
+
+    fn instance(id: &str, provider_type: &str, api_key: Option<&str>, base_url: Option<&str>) -> ProviderInstance {
+        let mut instance = ProviderInstance::with_id(id, provider_type, id);
+        instance.api_key = api_key.map(String::from);
+        instance.base_url = base_url.map(String::from);
+        instance
+    }
+
+    #[test]
+    fn named_instance_prompt_runs_as_its_type_with_its_key_and_base_url() {
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("openai-main", "openai", Some("sk-main"), None));
+        cfg.add_instance(instance("work-openai", "openai", Some("sk-work"), Some("https://work.example/v1")));
+        cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
+
+        assert_eq!(
+            route_model(Some(&cfg), "work-openai:gpt-4o"),
+            RoutedModel {
+                model: "openai:gpt-4o".into(),
+                api_key: Some("sk-work".into()),
+                api_base: Some("https://work.example/v1".into()),
+            }
+        );
+        assert_eq!(
+            route_model(Some(&cfg), "my-ollama:llama3:8b"),
+            RoutedModel {
+                model: "ollama:llama3:8b".into(),
+                api_key: None,
+                api_base: Some("http://10.0.0.5:11434".into()),
+            }
+        );
+        // A type prefix still uses that type's default instance.
+        assert_eq!(
+            route_model(Some(&cfg), "openai:gpt-4o"),
+            RoutedModel {
+                model: "openai:gpt-4o".into(),
+                api_key: Some("sk-main".into()),
+                api_base: None,
+            }
+        );
+    }
+
+    #[test]
+    fn unconfigured_provider_prompt_passes_through() {
+        assert_eq!(
+            route_model(None, "ollama:llama3"),
+            RoutedModel { model: "ollama:llama3".into(), api_key: None, api_base: None }
+        );
+        assert_eq!(
+            route_model(Some(&LlmConfig::default()), "llamafile:mistral"),
+            RoutedModel { model: "llamafile:mistral".into(), api_key: None, api_base: None }
+        );
+    }
+
+    #[test]
+    fn lm_studio_prompt_reaches_lm_studio_without_an_api_key() {
+        // Unconfigured: LM Studio's default server, through the keyless OpenAI-compatible client.
+        assert_eq!(
+            route_model(None, "lmstudio:qwen2.5-7b"),
+            RoutedModel {
+                model: "llamafile:qwen2.5-7b".into(),
+                api_key: None,
+                api_base: Some(LM_STUDIO_DEFAULT_BASE_URL.into()),
+            }
+        );
+
+        // A configured instance, by type or by its own ID, uses its base URL.
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some("http://studio.local:1234/v1")));
+        for model in ["lmstudio:qwen", "studio-box:qwen"] {
+            assert_eq!(
+                route_model(Some(&cfg), model),
+                RoutedModel {
+                    model: "llamafile:qwen".into(),
+                    api_key: None,
+                    api_base: Some("http://studio.local:1234/v1".into()),
+                },
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn lm_studio_status_and_models_use_the_lm_studio_server() {
+        let (backend, config) = provider_backend(None, "lmstudio");
+        assert_eq!(backend, "llamafile");
+        assert_eq!(
+            config.and_then(|c| c.base_url).as_deref(),
+            Some(LM_STUDIO_DEFAULT_BASE_URL)
+        );
+
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("my-ollama", "ollama", None, Some("http://10.0.0.5:11434")));
+        let (backend, config) = provider_backend(Some(&cfg), "my-ollama");
+        assert_eq!(backend, "ollama");
+        assert_eq!(config.and_then(|c| c.base_url).as_deref(), Some("http://10.0.0.5:11434"));
+    }
+
+    #[test]
+    fn lm_studio_is_a_supported_provider_type() {
+        let types = supported_provider_types();
+        assert!(types.iter().any(|t| t == "lmstudio"), "{types:?}");
+        assert!(types.iter().any(|t| t == "ollama"), "{types:?}");
     }
 
     #[test]
