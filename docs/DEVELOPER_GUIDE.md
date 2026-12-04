@@ -49,11 +49,10 @@ All with user consent and local-first privacy.
 6. [MCP Host](#mcp-host)
 7. [Catalog System](#catalog-system)
 8. [LLM Integration](#llm-integration)
-9. [Chat Orchestration](#chat-orchestration)
-10. [Installer (App Store)](#installer-app-store)
-11. [Error Handling](#error-handling)
-12. [TypeScript Definitions](#typescript-definitions)
-13. [Bring Your Own Chatbot (BYOC)](#bring-your-own-chatbot-byoc)
+9. [Installer (App Store)](#installer-app-store)
+10. [Error Handling](#error-handling)
+11. [TypeScript Definitions](#typescript-definitions)
+12. [Bring Your Own Chatbot (BYOC)](#bring-your-own-chatbot-byoc)
 
 ---
 
@@ -341,7 +340,7 @@ console.log('Content:', tab.text.slice(0, 500));
 
 Run an autonomous agent task with access to tools. Returns an async iterator of events.
 
-**Built-in Tool Router:** The agent automatically analyzes your task and selects only relevant tools based on keywords. For example, mentioning "GitHub" or "repo" will only present GitHub-related tools to the LLM. This dramatically improves performance with local models.
+The agent is offered every tool the site may use: the installed tools it was granted, plus the site's own tools. A page can't narrow that list for a single run.
 
 **Requires:** `model:tools` permission, plus `mcp:tools.list` and `mcp:tools.call` for tool access
 
@@ -349,11 +348,8 @@ Run an autonomous agent task with access to tools. Returns an async iterator of 
 ```typescript
 agent.run(options: {
   task: string;
-  tools?: string[];        // Override: only allow these tools
-  useAllTools?: boolean;   // Disable router, use all tools
-  requireCitations?: boolean;
   maxToolCalls?: number;   // Default: 5
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }): AsyncIterable<RunEvent>
 ```
 
@@ -396,24 +392,22 @@ for await (const event of window.agent.run({
   }
 }
 
-// With specific tools only
+// With a smaller tool-call budget
 for await (const event of window.agent.run({
   task: 'Save a note about this meeting',
-  tools: ['memory-server/save_memory'],
   maxToolCalls: 3
 })) {
   // handle events...
 }
 
-// With abort signal
-const controller = new AbortController();
-setTimeout(() => controller.abort(), 30000);
+// return() on the run's iterator stops it at once, even while it
+// waits on the model or a tool. Leaving a for-await loop calls it too,
+// but only when the next event arrives.
+const run = window.agent.run({ task: 'Research this topic thoroughly' })[Symbol.asyncIterator]();
+setTimeout(() => run.return(), 30000);   // or from a Stop button
 
-for await (const event of window.agent.run({
-  task: 'Research this topic',
-  signal: controller.signal
-})) {
-  // handle events...
+for (let r = await run.next(); !r.done; r = await run.next()) {
+  // handle r.value...
 }
 ```
 
@@ -541,15 +535,6 @@ interface ErrorResponse {
 | `llm_list_providers` | List all providers and status |
 | `llm_set_active` | Set the active provider |
 | `llm_list_models` | List models from each enabled provider instance |
-
-#### Chat Orchestration
-| Type | Description |
-|------|-------------|
-| `chat_create_session` | Create a chat session with enabled servers |
-| `chat_send_message` | Send a message and run orchestration loop |
-| `chat_get_session` | Get a session by ID |
-| `chat_list_sessions` | List all chat sessions |
-| `chat_delete_session` | Delete a session |
 
 ---
 
@@ -772,63 +757,6 @@ Ollama requires version 0.3.0+ for native tool calling. Harbor detects the versi
 
 ---
 
-## Chat Orchestration
-
-The Chat Orchestrator is the agent loop that connects LLMs to MCP tools.
-
-### How It Works
-
-1. **Collect Tools**: Gather tools from enabled MCP servers
-2. **Build Request**: Send user message to LLM with tool definitions
-3. **Execute Tools**: If LLM requests tool calls, execute via MCP
-4. **Feed Results**: Send tool results back to LLM
-5. **Repeat**: Continue until LLM produces final response
-
-### Tool Router
-
-The built-in tool router intelligently selects which servers to use based on keywords in the user's message:
-
-| Keywords | Servers Selected |
-|----------|-----------------|
-| github, repo, commit, PR | github |
-| file, folder, directory | filesystem |
-| remember, memory, recall | memory |
-| slack, channel, message | slack |
-| database, SQL, query | database, postgres, mysql |
-
-This reduces cognitive load on local LLMs by only presenting relevant tools.
-
-### Orchestration API
-
-```typescript
-import { getChatOrchestrator } from './chat/orchestrator.js';
-import { createSession } from './chat/session.js';
-
-const orchestrator = getChatOrchestrator();
-
-// Create session with enabled servers
-const session = createSession({
-  enabledServers: ['memory-server', 'filesystem'],
-  maxIterations: 10,
-  // useToolRouter: true,  // Optional - enable to filter tools by keywords
-});
-
-// Run orchestration
-const result = await orchestrator.run(
-  session,
-  'Save a note about today's meeting',
-  (step) => {
-    console.log(`Step ${step.index}:`, step.type);
-  }
-);
-
-console.log('Final:', result.finalResponse);
-console.log('Iterations:', result.iterations);
-console.log('Routing:', result.routing?.reason);
-```
-
----
-
 ## Installer (App Store)
 
 The installer manages installation and execution of MCP servers.
@@ -1011,11 +939,8 @@ interface ActiveTabReadability {
 
 interface AgentRunOptions {
   task: string;
-  tools?: string[];
-  useAllTools?: boolean;
-  requireCitations?: boolean;
   maxToolCalls?: number;
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }
 
 type RunEvent =

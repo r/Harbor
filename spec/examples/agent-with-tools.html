@@ -124,7 +124,10 @@
     const abortBtn = document.getElementById('abort');
     const outputEl = document.getElementById('output');
     
-    let abortController = null;
+    // The run in progress, as an iterator: return() on it stops the run at
+    // once, even while it waits on the model or a tool.
+    let currentRun = null;
+    let stopped = false;
     
     // Required permissions
     const REQUIRED_SCOPES = ['model:tools', 'mcp:tools.list', 'mcp:tools.call'];
@@ -176,14 +179,12 @@
       abortBtn.style.display = 'inline-block';
       taskEl.disabled = true;
       
-      abortController = new AbortController();
+      stopped = false;
+      currentRun = window.agent.run({ task, maxToolCalls: 5 })[Symbol.asyncIterator]();
       
       try {
-        for await (const event of window.agent.run({
-          task,
-          maxToolCalls: 5,
-          signal: abortController.signal
-        })) {
+        for (let r = await currentRun.next(); !r.done; r = await currentRun.next()) {
+          const event = r.value;
           const div = document.createElement('div');
           div.className = `event ${event.type}`;
           
@@ -215,29 +216,31 @@
           outputEl.appendChild(div);
           outputEl.scrollTop = outputEl.scrollHeight;
         }
-      } catch (err) {
-        if (err.name === 'AbortError') {
+        if (stopped) {
           const div = document.createElement('div');
           div.className = 'event error';
-          div.textContent = '[CANCELLED] Agent run was aborted';
-          outputEl.appendChild(div);
-        } else {
-          const div = document.createElement('div');
-          div.className = 'event error';
-          div.textContent = `[ERROR] ${err.message}`;
+          div.textContent = '[CANCELLED] Agent run was stopped';
           outputEl.appendChild(div);
         }
+      } catch (err) {
+        const div = document.createElement('div');
+        div.className = 'event error';
+        div.textContent = `[ERROR] ${err.message}`;
+        outputEl.appendChild(div);
       } finally {
         runBtn.style.display = 'inline-block';
         abortBtn.style.display = 'none';
         taskEl.disabled = false;
-        abortController = null;
+        currentRun = null;
       }
     }
     
     // Event listeners
     runBtn.addEventListener('click', runAgent);
-    abortBtn.addEventListener('click', () => abortController?.abort());
+    abortBtn.addEventListener('click', () => {
+      stopped = true;
+      currentRun?.return();
+    });
     taskEl.addEventListener('keypress', (e) => {
       if (e.key === 'Enter') runAgent();
     });

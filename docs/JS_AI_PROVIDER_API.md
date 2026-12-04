@@ -145,7 +145,6 @@ origin's tool allowlist) or `agent.chat.open()` on the person's own agent.
 // Ask the agent to use an installed tool on your behalf
 for await (const event of window.agent.run({
   task: 'Save a note that the user prefers dark mode',
-  tools: ['memory-server/save_memory'],
 })) {
   if (event.type === 'final') console.log(event.output);
 }
@@ -197,7 +196,7 @@ const response = await session.prompt(
 
 Run an autonomous agent task with access to tools. Returns an async iterator of events.
 
-**Built-in Tool Router:** The agent automatically analyzes your task and selects only relevant tools based on keywords. For example, mentioning "GitHub" or "repo" will only present GitHub-related tools to the LLM. This dramatically improves performance with local models by reducing cognitive load.
+The agent is offered every tool the site may use: the installed tools it was granted, plus the site's own tools. A page can't narrow that list for a single run.
 
 **Requires:** `model:tools` permission, plus `mcp:tools.list` and `mcp:tools.call` for tool access
 
@@ -205,23 +204,17 @@ Run an autonomous agent task with access to tools. Returns an async iterator of 
 ```typescript
 agent.run(options: {
   task: string;
-  tools?: string[];
-  provider?: string;
-  useAllTools?: boolean;
-  requireCitations?: boolean;
   maxToolCalls?: number;
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }): AsyncIterable<RunEvent>
 ```
 
 **Parameters:**
 - `task` - The task description / user request
-- `tools` - Optional array of allowed tool names (overrides the router)
-- `provider` - Optional LLM provider to use (e.g., 'openai', 'anthropic')
-- `useAllTools` - If true, disable the tool router and use all available tools
-- `requireCitations` - If true, include source citations in final output
 - `maxToolCalls` - Maximum tool invocations (default: 5)
-- `signal` - AbortSignal to cancel the run
+- `systemPrompt` - Optional instructions for the agent, ahead of the task
+
+Which model or agent answers is the person's choice, not the page's.
 
 **Event Types:**
 ```typescript
@@ -267,42 +260,26 @@ for await (const event of window.agent.run({ task: 'What is the weather in Paris
 }
 ```
 
-**Example with tool filtering:**
+**Example with a smaller budget:**
 ```javascript
-// Only allow specific tools (overrides the router)
 for await (const event of window.agent.run({
   task: 'Save a note about this meeting',
-  tools: ['memory-server/save_memory', 'memory-server/search_memories'],
   maxToolCalls: 3,
 })) {
   // handle events...
 }
 ```
 
-**Example disabling the tool router:**
+**Example stopping a run:**
 ```javascript
-// Use ALL available tools (bypass the intelligent routing)
-for await (const event of window.agent.run({
-  task: 'Help me with this complex task',
-  useAllTools: true,  // Disable router, present all tools to LLM
-  maxToolCalls: 10,
-})) {
-  // handle events...
-}
-```
+// return() on the run's iterator stops it at once, even while it
+// waits on the model or a tool. Leaving a for-await loop calls it too,
+// but only when the next event arrives.
+const run = window.agent.run({ task: 'Research this topic thoroughly' })[Symbol.asyncIterator]();
+setTimeout(() => run.return(), 30000);   // or from a Stop button
 
-**Example with abort:**
-```javascript
-const controller = new AbortController();
-
-// Cancel after 30 seconds
-setTimeout(() => controller.abort(), 30000);
-
-for await (const event of window.agent.run({
-  task: 'Research this topic thoroughly',
-  signal: controller.signal,
-})) {
-  // handle events...
+for (let r = await run.next(); !r.done; r = await run.next()) {
+  // handle r.value...
 }
 ```
 
@@ -824,8 +801,7 @@ to, inside `agent.run()`.
 ```javascript
 async function saveToMemory(content, tags = []) {
   for await (const event of window.agent.run({
-    task: `Save this to memory: ${content}`,
-    tools: ['memory-server/save_memory'],
+    task: `Save this to memory with the save_memory tool: ${content}`,
   })) {
     if (event.type === 'tool_result') return event.result;
     if (event.type === 'error') throw new Error(event.error);
@@ -834,8 +810,7 @@ async function saveToMemory(content, tags = []) {
 
 async function searchMemories(query) {
   for await (const event of window.agent.run({
-    task: `Search memory for: ${query}`,
-    tools: ['memory-server/search_memories'],
+    task: `Search memory with the search_memories tool for: ${query}`,
   })) {
     if (event.type === 'tool_result') return event.result;
     if (event.type === 'error') throw new Error(event.error);
@@ -962,12 +937,8 @@ interface ActiveTabReadability {
 
 interface AgentRunOptions {
   task: string;
-  tools?: string[];
-  provider?: string;          // Specify which LLM provider to use
-  useAllTools?: boolean;      // Disable tool router, use all tools
-  requireCitations?: boolean;
   maxToolCalls?: number;
-  signal?: AbortSignal;
+  systemPrompt?: string;
 }
 
 type RunEvent =

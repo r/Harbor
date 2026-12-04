@@ -990,12 +990,10 @@ agent.run(options: AgentRunOptions): AsyncIterable<RunEvent>
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `task` | `string` | — | The task description / user request |
-| `tools` | `string[]` | — | Allowed tool names (overrides router) |
-| `provider` | `string` | — | LLM provider to use (e.g., `'ollama'`, `'openai'`) |
-| `useAllTools` | `boolean` | `false` | Disable tool router, use all tools |
-| `requireCitations` | `boolean` | `false` | Include source citations |
 | `maxToolCalls` | `number` | `5` | Maximum tool invocations for the whole run, including several in one model turn. A turn whose tool calls are denied also counts as one. |
-| `signal` | `AbortSignal` | — | Cancellation signal |
+| `systemPrompt` | `string` | — | Instructions for the agent, ahead of the task |
+
+The agent is offered every tool the site may use: the installed tools it was granted, plus the site's own tools. A page can't narrow that list for a single run. Which model or agent answers is the person's choice, not the page's. To stop a run, call `return()` on its iterator; Harbor cancels it.
 
 **Permission Required:** `model:tools` (plus `mcp:tools.list` and `mcp:tools.call` for tool access)
 
@@ -1047,37 +1045,16 @@ for await (const event of window.agent.run({
 }
 ```
 
-**Example: With Abort Controller:**
+**Example: Stopping a Run:**
 ```javascript
-const controller = new AbortController();
+// return() on the run's iterator stops it at once, even while it
+// waits on the model or a tool. Leaving a for-await loop calls it too,
+// but only when the next event arrives.
+const run = window.agent.run({ task: 'Research this topic thoroughly' })[Symbol.asyncIterator]();
+setTimeout(() => run.return(), 30000);   // or from a Stop button
 
-// Cancel after 30 seconds
-setTimeout(() => controller.abort(), 30000);
-
-try {
-  for await (const event of window.agent.run({
-    task: 'Research this topic thoroughly',
-    signal: controller.signal,
-    maxToolCalls: 10
-  })) {
-    // Handle events...
-  }
-} catch (err) {
-  if (err.name === 'AbortError') {
-    console.log('Agent run was cancelled');
-  }
-}
-```
-
-**Example: With Tool Filtering:**
-```javascript
-// Only allow specific tools
-for await (const event of window.agent.run({
-  task: 'Save a note about this meeting',
-  tools: ['memory-server/save_memory', 'memory-server/search_memories'],
-  maxToolCalls: 3
-})) {
-  // The agent can only use the specified tools
+for (let r = await run.next(); !r.done; r = await run.next()) {
+  // handle r.value...
 }
 ```
 
@@ -1309,12 +1286,8 @@ enum LanguageModelSamplingMode {
 
 dictionary AgentRunOptions {
   required DOMString task;
-  sequence<DOMString> tools;
-  DOMString provider;
-  boolean useAllTools;
-  boolean requireCitations;
   unsigned long maxToolCalls;
-  AbortSignal signal;
+  DOMString systemPrompt;
 };
 
 dictionary Citation {
@@ -1845,7 +1818,7 @@ class AIMemory {
   }
 
   async _runAndGetToolResult(task, toolName) {
-    for await (const event of window.agent.run({ task, tools: [toolName] })) {
+    for await (const event of window.agent.run({ task: `${task} Use the ${toolName} tool.` })) {
       if (event.type === 'tool_result' && event.tool === toolName) return event.result;
       if (event.type === 'error') throw new Error(event.error);
     }

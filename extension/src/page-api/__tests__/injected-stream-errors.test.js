@@ -184,3 +184,22 @@ describe('agent.run reports every failure as an error event', () => {
     ]);
   });
 });
+
+// The docs tell a page to stop a run by calling return() on its iterator,
+// for example from a Stop button. That has to end a next() the page is
+// already waiting on, not only the next one, and tell Harbor to stop.
+describe('stopping agent.run while the page awaits the next event', () => {
+  it('return() ends the waiting next() at once and sends Harbor an abort', async () => {
+    const { window, lastRequestId } = page();
+    const run = window.agent.run({ task: 'What time is it?' })[Symbol.asyncIterator]();
+    const next = run.next();
+    const id = lastRequestId('agent.run');
+
+    await run.return();
+
+    expect(await settled(next)).toEqual({ value: { done: true, value: undefined } });
+    const aborted = window.postMessage.mock.calls.map(([m]) => m.abort).filter(Boolean).map((a) => a.id);
+    expect(aborted).toEqual([id]);
+    expect(await run.next()).toEqual({ done: true, value: undefined });
+  });
+});

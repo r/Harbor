@@ -477,7 +477,6 @@ allowlist) or `agent.chat.open()` on the person's own agent.
 // Ask the agent to use an installed tool on your behalf
 for await (const event of window.agent.run({
   task: 'What time is it in New York?',
-  tools: ['time-wasm/time.now'],
 })) {
   if (event.type === 'tool_result') console.log('Current time:', event.result);
 }

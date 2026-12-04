@@ -582,7 +582,7 @@ Errors carry a `code` and a `message`. The codes to expect:
 
 ```ts
 try {
-  for await (const event of agent.run({ task: 'Delete the draft file', tools: ['filesystem/delete_file'] })) {
+  for await (const event of agent.run({ task: 'Delete the draft file' })) {
     if (event.type === 'error') throw Object.assign(new Error(event.error), { code: event.code });
   }
 } catch (err) {

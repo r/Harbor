@@ -239,16 +239,6 @@ export interface AddProviderOptions {
 // Agent Run Types
 // =============================================================================
 
-export interface AgentRunOptions {
-  task: string;
-  tools?: string[];
-  provider?: string;
-  useAllTools?: boolean;
-  requireCitations?: boolean;
-  maxToolCalls?: number;
-  signal?: AbortSignal;
-}
-
 export interface Citation {
   source: 'tab' | 'tool';
   ref: string;
