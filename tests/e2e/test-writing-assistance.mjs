@@ -208,23 +208,31 @@ try {
   const page = await pageEval(ORIGIN);
 
   // --- availability() for all four should answer without ever opening a
-  // prompt.
+  // prompt. Right after Firefox starts, the native bridge may not have
+  // connected yet, and availability() honestly reports "unavailable" until
+  // it has; with no agent selected nothing else makes Harbor ready. So ask
+  // again for a few seconds before concluding there's no model.
   await page(`
     window.__e2e = null;
     (async () => {
       try {
-        const results = {
+        const ask = async () => ({
           summarizer: await Summarizer.availability(),
           writer: await Writer.availability(),
           rewriter: await Rewriter.availability(),
           proofreader: await Proofreader.availability(),
-        };
+        });
+        let results = await ask();
+        for (let i = 0; i < 15 && Object.values(results).some((r) => r !== 'available'); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          results = await ask();
+        }
         window.__e2e = { done: true, results };
       } catch (e) { window.__e2e = { done: true, error: e.message }; }
     })();
     true
   `);
-  const availState = await settle(page, 10_000);
+  const availState = await settle(page, 30_000);
   assert.equal(availState.error, undefined, 'availability() failed: ' + availState.error);
   for (const [api, result] of Object.entries(availState.results)) {
     if (result !== 'available') {
