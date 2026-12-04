@@ -220,9 +220,13 @@ describe('agent.run receiving boundary', () => {
     expect(toolCalls).toEqual(['time']);
   });
 
-  it('stops offering installed tools once mcp:tools.list is gone mid-run', async () => {
+  it("stops offering installed tools once mcp:tools.list is gone mid-run, but keeps the site's own", async () => {
     let listGranted = true;
     mocks.hasPermission.mockImplementation(async (_origin, scope) => scope !== 'mcp:tools.list' || listGranted);
+    mocks.pageToolsForAgent.mockResolvedValue({
+      serverId: 'page:example.test', generation: 3,
+      tools: [{ name: 'go_to', description: 'Scroll', inputSchema: { type: 'object' } }],
+    });
     const reply = callsThen('clock_time');
     mocks.harborRequest.mockImplementation(async (method) => {
       if (method === 'mcp.listTools') return { tools: [{ serverId: 'clock', name: 'time' }] };
@@ -230,7 +234,7 @@ describe('agent.run receiving boundary', () => {
       return reply();
     });
     await run();
-    expect(offeredPerTurn()).toEqual([['clock_time'], []]);
+    expect(offeredPerTurn()).toEqual([['clock_time', 'page_example_test_go_to'], ['page_example_test_go_to']]);
   });
 
   it('offers no tools at all, the site\'s own included, once model:tools is gone mid-run', async () => {
