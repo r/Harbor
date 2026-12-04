@@ -77,10 +77,11 @@ pub async fn list_models() -> Result<serde_json::Value, RpcError> {
         }));
     }
 
-    // Check local providers first (Ollama, Llamafile)
-    for provider in &["ollama", "llamafile"] {
-        let config = get_provider_config(provider);
-        if let Ok(models) = any_llm_list_models(provider, config).await {
+    // Check local providers first (Ollama, Llamafile, LM Studio)
+    let cfg = get_config();
+    for provider in &["ollama", "llamafile", "lmstudio"] {
+        let (backend, config) = provider_backend(cfg.as_ref(), provider);
+        if let Ok(models) = any_llm_list_models(&backend, config).await {
             // Prefix model IDs with provider name for routing
             for model in models {
                 all_models.push(serde_json::json!({
@@ -93,7 +94,6 @@ pub async fn list_models() -> Result<serde_json::Value, RpcError> {
     }
 
     // Check remote providers if configured
-    let cfg = get_config();
     if let Some(config) = &cfg {
         for (_instance_id, settings) in &config.providers {
             // Use provider_type (e.g., "openai") not instance_id (e.g., "openai-3090e2")
@@ -226,46 +226,78 @@ struct RoutedModel {
 const LM_STUDIO_DEFAULT_BASE_URL: &str = "http://localhost:1234/v1";
 
 /// Provider types a person can configure.
+///
+/// LM Studio has no provider of its own in the model library: it serves an
+/// OpenAI-compatible API, so `provider_backend` runs it on the library's keyless
+/// OpenAI-compatible client (the one llamafile uses).
 fn supported_provider_types() -> Vec<String> {
-    get_supported_providers()
+    let mut types = get_supported_providers();
+    if !types.iter().any(|t| t == "lmstudio") {
+        types.push("lmstudio".to_string());
+    }
+    types
 }
 
 /// The model-library provider and settings for a Harbor provider type or instance ID.
+///
+/// An instance ID resolves to its type, API key and base URL. A type resolves to
+/// that type's default instance, if one is configured. A disabled instance keeps
+/// its type but contributes no settings.
 fn provider_backend(cfg: Option<&LlmConfig>, provider: &str) -> (String, Option<ProviderConfig>) {
-    let _ = cfg;
-    (provider.to_string(), get_provider_config(provider))
+    let instance = cfg.and_then(|c| c.resolve_provider(provider));
+    let provider_type = instance.map_or(provider, |i| i.provider_type.as_str());
+    let enabled = instance.filter(|i| i.enabled);
+
+    let base_url = enabled
+        .and_then(|i| i.base_url.clone())
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| (provider_type == "lmstudio").then(|| LM_STUDIO_DEFAULT_BASE_URL.to_string()));
+
+    let backend = match provider_type {
+        "lmstudio" => "llamafile",
+        other => other,
+    };
+
+    let config = match enabled {
+        Some(i) => Some(ProviderConfig {
+            api_key: Some(i.api_key.clone()),
+            base_url,
+            ..Default::default()
+        }),
+        None => base_url.map(|url| ProviderConfig {
+            base_url: Some(url),
+            ..Default::default()
+        }),
+    };
+
+    (backend.to_string(), config)
 }
 
+/// Rewrite `<type or instance>:<model>` into the provider, key and base URL the
+/// model library needs, so a named instance runs on its own settings.
 fn route_model(cfg: Option<&LlmConfig>, model: &str) -> RoutedModel {
-    let provider_config = cfg.and_then(|_| get_provider_config_for_model(model));
+    let Some((provider, model_name)) = model.split_once(':') else {
+        return RoutedModel {
+            model: model.to_string(),
+            api_key: None,
+            api_base: None,
+        };
+    };
+    let (backend, config) = provider_backend(cfg, provider);
+    let (api_key, api_base) = config
+        .map(|c| (c.api_key.flatten(), c.base_url))
+        .unwrap_or((None, None));
     RoutedModel {
-        model: model.to_string(),
-        api_key: provider_config.as_ref().and_then(|c| c.api_key.clone().flatten()),
-        api_base: None,
+        model: format!("{}:{}", backend, model_name),
+        api_key,
+        api_base,
     }
 }
 
 /// Get provider configuration for a specific provider instance or type.
 /// Accepts either an instance ID or a provider type.
 fn get_provider_config(provider: &str) -> Option<ProviderConfig> {
-    let cfg = get_config()?;
-    let instance = cfg.resolve_provider(provider)?;
-
-    if !instance.enabled {
-        return None;
-    }
-
-    Some(ProviderConfig {
-        api_key: Some(instance.api_key.clone()),
-        base_url: instance.base_url.clone(),
-        ..Default::default()
-    })
-}
-
-/// Get provider configuration based on model string (e.g., "openai:gpt-4o").
-fn get_provider_config_for_model(model: &str) -> Option<ProviderConfig> {
-    let provider = model.split(':').next()?;
-    get_provider_config(provider)
+    provider_backend(get_config().as_ref(), provider).1
 }
 
 /// Get the actual provider type from an instance ID or type string.
@@ -353,7 +385,7 @@ fn default_input_schema() -> serde_json::Value {
 
 /// List supported provider types (for UI dropdown).
 pub async fn list_provider_types() -> Result<serde_json::Value, RpcError> {
-    let mut types = get_supported_providers();
+    let mut types = supported_provider_types();
     if apple::is_available().await {
         types.push("apple".to_string());
     }
@@ -385,7 +417,7 @@ pub async fn list_provider_types() -> Result<serde_json::Value, RpcError> {
 
 /// List all configured provider instances.
 pub async fn list_providers() -> Result<serde_json::Value, RpcError> {
-    let mut supported_types = get_supported_providers();
+    let mut supported_types = supported_provider_types();
     let apple_available = apple::is_available().await;
     if apple_available {
         supported_types.push("apple".to_string());
@@ -395,7 +427,8 @@ pub async fn list_providers() -> Result<serde_json::Value, RpcError> {
     // Check which local providers are actually running
     let mut local_available: std::collections::HashSet<String> = std::collections::HashSet::new();
     for local_type in &["ollama", "llamafile", "lmstudio"] {
-        let status = check_provider(local_type, None).await;
+        let (backend, config) = provider_backend(Some(&cfg), local_type);
+        let status = check_provider(&backend, config).await;
         if status.available {
             local_available.insert(local_type.to_string());
         }
@@ -504,8 +537,10 @@ pub async fn check_provider_status(params: serde_json::Value) -> Result<serde_js
         let available = apple::is_available().await;
         return Ok(serde_json::json!({ "provider": "apple", "available": available }));
     }
-    let config = get_provider_config(provider_param);
-    let status = check_provider(&provider_type, config).await;
+    let (backend, config) = provider_backend(get_config().as_ref(), provider_param);
+    let mut status = check_provider(&backend, config).await;
+    // Report the provider the person asked about, not the library client behind it.
+    status.provider = provider_type;
 
     Ok(serde_json::to_value(status).unwrap())
 }
@@ -634,7 +669,7 @@ pub async fn add_provider(params: serde_json::Value) -> Result<serde_json::Value
     let base_url = params.get("base_url").and_then(|v| v.as_str()).map(String::from);
 
     // Validate provider type
-    let supported = get_supported_providers();
+    let supported = supported_provider_types();
     if !supported.contains(&provider_type.to_string()) {
         return Err(RpcError {
             code: -32602,
@@ -1423,6 +1458,78 @@ mod message_tests {
                 },
                 "{model}"
             );
+        }
+    }
+
+    /// Serve one OpenAI-compatible chat completion and return the raw request.
+    async fn fake_openai_compatible_server() -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut received = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                received.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&received).into_owned();
+                if let Some(head_end) = text.find("\r\n\r\n") {
+                    let length = text[..head_end]
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if received.len() >= head_end + 4 + length {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let body = r#"{"id":"c1","object":"chat.completion","created":1,"model":"qwen","choices":[{"index":0,"message":{"role":"assistant","content":"hi from studio"},"finish_reason":"stop"}]}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&received).into_owned()
+        });
+        (base_url, handle)
+    }
+
+    #[tokio::test]
+    async fn lm_studio_prompt_is_sent_to_the_configured_lm_studio_server() {
+        let (base_url, server) = fake_openai_compatible_server().await;
+        let mut cfg = LlmConfig::default();
+        cfg.add_instance(instance("studio-box", "lmstudio", None, Some(&base_url)));
+
+        let routed = route_model(Some(&cfg), "studio-box:qwen");
+        let response = completion(CompletionRequest {
+            model: routed.model,
+            messages: vec![Message::user("hello")],
+            api_key: routed.api_key,
+            api_base: routed.api_base,
+            ..Default::default()
+        })
+        .await
+        .expect("LM Studio prompt should complete");
+
+        let request = server.await.unwrap();
+        assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
+        assert!(request.contains(r#""model":"qwen""#), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("authorization: bearer sk-"),
+            "no OpenAI key may reach LM Studio: {request}"
+        );
+        match &response.choices[0].message.content {
+            any_llm::MessageContent::Text(text) => assert_eq!(text, "hi from studio"),
+            other => panic!("unexpected content: {other:?}"),
         }
     }
 
