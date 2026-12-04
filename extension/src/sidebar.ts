@@ -633,11 +633,12 @@ fileInput.addEventListener('change', async () => {
     type: 'sidebar_install_server',
     manifest,
   });
+  fileInput.value = '';
   if (!response?.ok) {
     console.error(response?.error || 'Failed to install server');
-    showToast('Failed to install server');
+    showToast('Failed to install server: ' + (response?.error || 'unknown error'));
+    return;
   }
-  fileInput.value = '';
   const validate = await browserAPI.runtime.sendMessage({
     type: 'sidebar_validate_server',
     serverId: manifest.id,

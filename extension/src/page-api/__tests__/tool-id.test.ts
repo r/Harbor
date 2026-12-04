@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MCP_TOOL_NAME, MODEL_TOOL_NAME, parseToolId, toolDisplayName, toolId, uniqueToolName } from '../tool-id';
+import { MCP_TOOL_NAME, MODEL_TOOL_NAME, parseToolId, serverIdError, toolDisplayName, toolId, uniqueToolName } from '../tool-id';
 
 describe('tool identity', () => {
   it('splits at the first "/", so a tool name may contain "/"', () => {
@@ -16,6 +16,13 @@ describe('tool identity', () => {
   it("shows the tool's whole name, not just its last segment", () => {
     expect(toolDisplayName('fs/dir/list')).toBe('dir/list');
     expect(toolDisplayName('time')).toBe('time');
+  });
+
+  it('refuses a server ID containing "/", which would move the split', () => {
+    expect(serverIdError('acme/tools')).toBe('Server ID "acme/tools" can\'t contain "/"');
+    expect(serverIdError('/')).not.toBeNull();
+    expect(serverIdError('acme-tools')).toBeNull();
+    expect(serverIdError('site:shop.example:cart')).toBeNull();
   });
 });
 
