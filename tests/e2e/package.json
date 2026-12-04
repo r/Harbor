@@ -33,7 +33,9 @@
     "test:language-model:keep-open": "node test-language-model.mjs --keep-open",
     "test:webmcp-page-tools": "node test-webmcp-page-tools.mjs",
     "test:webmcp-page-tools:keep-open": "node test-webmcp-page-tools.mjs --keep-open",
-    "test:all": "npm run test:bridge && npm run test:harbor && npm run test:wasm && npm run test:mcp && npm run test:browser",
+    "test:demo-pages": "node test-demo-pages.mjs",
+    "test:demo-pages:keep-open": "node test-demo-pages.mjs --keep-open",
+    "test:all": "npm run test:bridge && npm run test:harbor && npm run test:wasm && npm run test:mcp && npm run test:browser && npm run test:demo-pages",
     "test:markdown": "node test-chat-markdown-sanitize.mjs",
     "test:wpt-webmcp": "node wpt-webmcp/run.mjs",
     "test:wpt-webmcp:keep-open": "node wpt-webmcp/run.mjs --keep-open"

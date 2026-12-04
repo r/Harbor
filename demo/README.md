@@ -64,9 +64,10 @@ cd tests/e2e
 npx playwright install firefox
 npx playwright test specs/demos/demo-layout.spec.ts specs/demos/demo-behavior.spec.ts
 npm run test:browser
+npm run test:demo-pages
 ```
 
-The layout suite checks all 11 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them.
+The layout suite checks all 11 pages at 360px and 1280px in both system themes. Behavior tests use page-boundary API fakes to cover consent, tool names, wizard transitions, research streams, cleanup and failure states; they do not replace testing with Harbor, the bridge and a real model. Keep `playwright` and `@playwright/test` at the same version and install the matching Firefox build after updating them. `test:demo-pages` (`test-demo-pages.mjs`) is not a Playwright test: Playwright can't load Harbor into a Firefox tab it drives, so it launches a real Firefox with the built extension itself and checks that `window.agent`/`LanguageModel` actually reach Getting Started, the Summarizer, Time Agent and Bring Your Own Chatbot — a page merely loading proves nothing.
 
 For real interactions, use a temporary Firefox profile and enable **Browser Interaction** for Basic Actions and Multi-step Form, and **Browser Control** for Research Agent. Reload after changing flags. Getting Started and Time Agent ask for the specific built-in time tool as well as its scope; listing a tool does not grant permission to call it. The wizard waits for its own DOM transitions locally—there is no `agent.browser.activeTab.waitForSelector()` API.
 
