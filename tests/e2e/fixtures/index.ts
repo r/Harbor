@@ -1,23 +1,12 @@
 /**
- * Combined test fixtures for Harbor E2E tests.
- * 
- * We have two fixture approaches:
- * 
- * 1. Basic fixtures (this file) - For tests that don't need extensions
- *    - browserContext: Basic Firefox browser
- *    - bridgeInstalled: Verifies native bridge is installed
- *    - demoServer: Local server for demo files
- * 
- * 2. WebExt fixtures (webext-firefox.ts) - For tests that need Harbor extension
- *    - harborBrowser: Firefox with Harbor extension loaded via about:debugging
- *    - sidebarPage: Harbor sidebar page ready to use
- * 
- * Usage:
- *   // For basic tests:
- *   import { test, expect } from '../fixtures/index.js';
- * 
- *   // For extension tests:
- *   import { test, expect } from '../fixtures/webext-firefox.js';
+ * Combined Playwright fixtures for Harbor E2E tests. None of them load the
+ * Harbor extension; Playwright can't load it into a Firefox it drives. Tests
+ * that need Harbor use the launch-and-RDP scripts in tests/e2e instead
+ * (`npm run test:browser`, `npm run test:demo-pages` and the other `test-*.mjs`).
+ *
+ * - browserContext: basic Firefox browser, no extensions
+ * - bridgeInstalled / nativeBridge: the native bridge is installed and spawns
+ * - demoServer: local server for the demo files
  */
 
 import { mergeTests } from '@playwright/test';
@@ -34,6 +23,3 @@ export { expect } from '@playwright/test';
 export type { ExtensionFixtures } from './extension.js';
 export type { NativeBridgeFixtures } from './native-bridge.js';
 export type { DemoServerFixtures } from './demo-server.js';
-
-// Re-export webext fixtures for convenience
-export { test as harborTest, expect as harborExpect, type WebExtFixtures } from './webext-firefox.js';
