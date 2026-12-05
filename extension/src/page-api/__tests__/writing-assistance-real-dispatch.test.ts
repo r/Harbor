@@ -243,11 +243,11 @@ describe('writingAssistance.create: consent and the policy gate', () => {
 
 describe('origin comes from the sender, never the message', () => {
   it("an instance made for a.example can't be reached by a message merely claiming a.example's origin from evil.example's own port", async () => {
-    // Coordinator review (V4): evil.example is granted model:prompt too,
-    // same as a.example — so the only thing left that could produce
-    // ERR_PERMISSION_DENIED is resolveInstance's own origin check, not a
-    // missing grant. Without that, this test passed even with the origin
-    // check deleted entirely, for the wrong reason.
+    // evil.example is granted model:prompt too, same as a.example — so
+    // the only thing left that could produce ERR_PERMISSION_DENIED is
+    // resolveInstance's own origin check, not a missing grant. Without
+    // that, this test passed even with the origin check deleted
+    // entirely, for the wrong reason.
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     await grantPermissions('https://evil.example', ['model:prompt'], 'granted-always');
     const a = connectPort(ORIGIN);
@@ -421,11 +421,11 @@ describe('Translator.availability, through the real port', () => {
   });
 
   it('reports "unavailable" for an identity arc too when Text Generation is off — the setting gates the whole feature, not just the model check an identity arc skips', async () => {
-    // Coordinator fix, 2026-12-04: this test used to assert the opposite
-    // ("available" even with the setting off), which encoded a real bug —
-    // handleWritingAssistanceAvailability checked the identity arc before
-    // the flag, so an identity-arc Translator bypassed Text Generation
-    // entirely. See the next test for the setting-on case.
+    // This test used to assert the opposite ("available" even with the
+    // setting off), which encoded a real bug — handleWritingAssistanceAvailability
+    // checked the identity arc before the flag, so an identity-arc
+    // Translator bypassed Text Generation entirely. See the next test for
+    // the setting-on case.
     const { setFeatureFlags } = await import('../policy/feature-flags');
     await setFeatureFlags({ textGeneration: false });
     const { send, posted } = connectPort(ORIGIN);
@@ -523,10 +523,10 @@ describe('Translator.create/run, through the real port, on the built-in model', 
   });
 
   it('translate() of an identity arc is refused with ERR_FEATURE_DISABLED once Text Generation is off, even though it would otherwise call no model', async () => {
-    // Coordinator fix, 2026-12-04: the short circuit never bypasses the
-    // flag — writingAssistance.run goes through routeMessage's generic
-    // featureRefusal gate before this instance's own short circuit is
-    // ever considered, identity arc or not.
+    // The short circuit never bypasses the flag — writingAssistance.run
+    // goes through routeMessage's generic featureRefusal gate before this
+    // instance's own short circuit is ever considered, identity arc or
+    // not.
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     const { send, posted } = connectPort(ORIGIN);
     send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' } });
@@ -608,9 +608,9 @@ describe('Translator.create/run, through the real port, on the built-in model', 
   });
 
   it('translate() from zh-Hans to zh-Hant reaches the model — same language, different script, not an identity arc', async () => {
-    // Coordinator review, 2026-12-04 (F1): translatorIdentityArc used to
-    // compare only the primary language subtag, so this pair wrongly
-    // counted as an identity arc and never reached the model at all.
+    // translatorIdentityArc used to compare only the primary language
+    // subtag, so this pair wrongly counted as an identity arc and never
+    // reached the model at all.
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     bridge.chat.mockResolvedValueOnce({ content: '你好', model: 'test-model' });
     const { send, posted } = connectPort(ORIGIN);
@@ -673,10 +673,10 @@ describe('LanguageDetector.create/run, through the real port, on the built-in mo
 
   it('detect() of empty input is refused with ERR_FEATURE_DISABLED once Text Generation is off', async () => {
     // LanguageDetector's own empty-input short circuit is extended to
-    // match Translator's fix (coordinator fix, 2026-12-04): it never
-    // bypassed consent/permission on the background side, but used to
-    // bypass the flag on the page side by answering locally — not here,
-    // since writingAssistance.run goes through routeMessage's generic
+    // match Translator's fix: it never bypassed consent/permission on
+    // the background side, but used to bypass the flag on the page side
+    // by answering locally — not here, since writingAssistance.run goes
+    // through routeMessage's generic
     // featureRefusal gate regardless of what the instance's own short
     // circuit would otherwise return.
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');

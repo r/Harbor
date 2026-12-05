@@ -406,7 +406,7 @@ describe('Writer and Rewriter', () => {
     await expect(next).rejects.toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' });
   });
 
-  describe('writeStreaming(): pull() keeps reading past an empty token (coordinator review, 2026-12-04 — L1)', () => {
+  describe('writeStreaming(): pull() keeps reading past an empty token', () => {
     // An agent backend can forward an empty-string token mid-run — real,
     // not just a short-circuit artifact. pull() used to return without
     // enqueueing or closing for one, and a pull() that does neither is

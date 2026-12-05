@@ -172,9 +172,9 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
  * implementation-defined there). Script has to matter: `zh-Hans` and
  * `zh-Hant` are mutually unintelligible written forms of the same spoken
  * language, not an identity translation, and the same goes for Serbian's
- * `Latn`/`Cyrl` scripts and Punjabi's `Arab`/`Guru` ones. Harbor's rule
- * (coordinator review, 2026-12-04): maximize both tags first — filling in
- * the script a bare tag like `zh` or `sr` leaves implicit — then treat
+ * `Latn`/`Cyrl` scripts and Punjabi's `Arab`/`Guru` ones. Harbor's rule:
+ * maximize both tags first — filling in the script a bare tag like `zh`
+ * or `sr` leaves implicit — then treat
  * the pair as an identity arc iff the maximized `language` *and* `script`
  * both match; region and variants are ignored, so `en-US` to `en-GB` is
  * still an identity arc, and so is `zh-Hans` to `zh-CN` (which maximizes
@@ -192,9 +192,9 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
  * never calls the model, but still only after the same flag/permission
  * checks any other call on the instance goes through) both call it here;
  * injected.ts no longer has its own page-side copy to keep in sync with
- * this one (coordinator fix, 2026-12-04 — translate()/translateStreaming()
- * always ask the background now, rather than ever deciding the identity
- * arc locally). Exported for its own table test
+ * this one — translate()/translateStreaming() always ask the background
+ * now, rather than ever deciding the identity arc locally. Exported for
+ * its own table test
  * (writing-assistance-handlers.test.ts).
  */
 export function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
@@ -465,7 +465,7 @@ function languageDisplayName(tag: string): string {
   }
 }
 
-/** Translator's own system prompt: translate from X to Y, output only the translation, preserve formatting (settled decision). Built once at create() from sourceLanguage/targetLanguage; sent unchanged on every call, like every other writing-assistance api's own system prompt. */
+/** Translator's own system prompt: translate from X to Y, output only the translation, preserve formatting. Built once at create() from sourceLanguage/targetLanguage; sent unchanged on every call, like every other writing-assistance api's own system prompt. */
 function translatorInstruction(sourceLanguage: string, targetLanguage: string): string {
   const from = languageDisplayName(sourceLanguage);
   const to = languageDisplayName(targetLanguage);
@@ -540,9 +540,8 @@ interface WritingAssistanceInstanceState {
   createdAt: number;
   // Translator only — stored so every run()/runStreaming() call can
   // re-check the identity-arc/empty-input short-circuit without the page
-  // having to resend them (settled decision: identity is a property of
-  // the instance, from its own create()-time options, same as
-  // systemPrompt itself).
+  // having to resend them: identity is a property of the instance, from
+  // its own create()-time options, same as systemPrompt itself.
   sourceLanguage?: string;
   targetLanguage?: string;
 }
@@ -572,11 +571,11 @@ export async function handleWritingAssistanceAvailability(ctx: RequestContext): 
   // from the generic featureRefusal gate, the same way it exempts
   // languageModel.availability — this is the only place Text Generation is
   // checked for it, and "unavailable" is a normal, successful answer, never
-  // a refusal. Checked ahead of the identity-arc rule below (coordinator
-  // fix, 2026-12-04 — an earlier version of this file checked the identity
-  // arc first, so an identity-arc Translator reported "available" even
-  // with the setting off): the setting gates the whole feature, not just
-  // the model round trip an identity arc happens to skip.
+  // a refusal. Checked ahead of the identity-arc rule below — an earlier
+  // version of this file checked the identity arc first, so an
+  // identity-arc Translator reported "available" even with the setting
+  // off — because the setting gates the whole feature, not just the
+  // model round trip an identity arc happens to skip.
   if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');
   // translation-api#translator-availability: an identity arc (same
   // language and script once each tag is maximized — not just the same
@@ -622,9 +621,9 @@ export async function handleWritingAssistanceCreate(ctx: RequestContext): Handle
     return errorResponse(ctx.id, 'ERR_NOT_SUPPORTED', `The ${API_LABEL[api]} API is not available`);
   }
 
-  // Consent is never skipped for an identity arc (settled decision): it's
-  // still a real instance the page had to get the person's consent to
-  // create, even though translate() on it will never call a model.
+  // Consent is never skipped for an identity arc: it's still a real
+  // instance the page had to get the person's consent to create, even
+  // though translate() on it will never call a model.
   const denial = await ensureConsent(ctx, 'model:prompt', `the page wants to use the ${API_LABEL[api]} API`);
   if (denial) return errorResponse(ctx.id, denial.code, denial.message);
 
@@ -751,8 +750,8 @@ export async function prepareWritingAssistanceRun(
 
   // Kept ahead of the short circuit below, not after: an identity-arc or
   // empty-input translate() still needs a live model:prompt grant, the
-  // same as any other call on this instance (settled decision — identity
-  // translations don't skip consent/permission).
+  // same as any other call on this instance — identity translations
+  // don't skip consent/permission.
   if (!await hasPermission(ctx.origin, 'model:prompt', ctx.tabId)) {
     return { code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' };
   }

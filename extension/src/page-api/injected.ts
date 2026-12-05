@@ -1384,12 +1384,14 @@ class LanguageModelImpl extends EventTarget {
         try {
           // Loops rather than returning after one iterator result: an
           // empty-string token is real (an agent backend can forward one
-          // mid-run), but enqueueing '' tells the reader nothing happened,
-          // and returning here without enqueueing or closing means this
-          // `pull()` is never called again on its own — confirmed with a
-          // standalone ReadableStream repro (coordinator review,
-          // 2026-12-04 — L1). So this keeps reading until it finds
-          // something to enqueue, closes, or errors.
+          // mid-run), but enqueueing '' tells the reader nothing happened.
+          // Confirmed with a standalone ReadableStream repro: a `pull()`
+          // that returns without enqueueing or closing can still resolve
+          // fine if 'done' arrives right behind the empty token and
+          // nothing else is queued — but a later token queued behind the
+          // empty one is never delivered, because that `pull()` call is
+          // never invoked again on its own. So this keeps reading until
+          // it finds something to enqueue, closes, or errors.
           while (true) {
             const result = await iterator.next();
             // `result.done` with no value is the *iterator's own* end —
@@ -1914,11 +1916,13 @@ function waRunStreaming(instance: object, input: unknown, options: WritingAssist
       try {
         // Loops rather than returning after one iterator result: an
         // empty-string token is real (an agent backend can forward one
-        // mid-run), but returning here without enqueueing or closing
-        // means this `pull()` is never called again on its own —
-        // confirmed with a standalone ReadableStream repro (coordinator
-        // review, 2026-12-04 — L1). So this keeps reading until it finds
-        // something to enqueue, closes, or errors.
+        // mid-run). Confirmed with a standalone ReadableStream repro: a
+        // `pull()` that returns without enqueueing or closing can still
+        // resolve fine if 'done' arrives right behind the empty token and
+        // nothing else is queued — but a later token queued behind the
+        // empty one is never delivered, because that `pull()` call is
+        // never invoked again on its own. So this keeps reading until it
+        // finds something to enqueue, closes, or errors.
         while (true) {
           const result = await iterator.next();
           if (settled || result.done) return;
@@ -2177,9 +2181,9 @@ class ProofreaderImpl extends EventTarget {
 // translatorTranslate/translatorTranslateStreaming, like
 // languageDetectorDetect, are now plain waRun/waRunStreaming calls — the
 // identity-arc/empty-input short circuit is never decided on the page
-// side (coordinator fix, 2026-12-04): it's the background's call, after
-// its own flag/permission checks, in
-// writingAssistanceBackgroundShortCircuit. LanguageDetector reuses
+// side: it's the background's call, after its own flag/permission
+// checks, in writingAssistanceBackgroundShortCircuit. LanguageDetector
+// reuses
 // waAvailability/waCreate/waMeasureInputUsage/waDestroy directly too —
 // its own create()/availability() have no required fields either.
 // =============================================================================
@@ -2201,9 +2205,9 @@ interface LanguageDetectionResult {
  * included: the background decides "available" for an identity arc with
  * no model check of its own, but only after confirming Text Generation is
  * on (handleWritingAssistanceAvailability) — this always asks it, rather
- * than deciding "available" here before that setting is even consulted
- * (coordinator fix, 2026-12-04 — an earlier version of this function
- * answered an identity arc locally, which bypassed that setting).
+ * than deciding "available" here before that setting is even consulted.
+ * (An earlier version of this function answered an identity arc
+ * locally, which bypassed that setting.)
  */
 async function translatorAvailability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
   options = options ?? {};
@@ -2226,9 +2230,9 @@ async function translatorAvailability(options: WritingAssistanceCreateOptions = 
  * becoming a rejection since this function, like waCreate, is async).
  * Unlike availability(), create() always goes through consent/policy/flag
  * checks on the backend, even for an identity arc — translate() itself is
- * what skips the model call for one, not create() (settled decision: an
- * identity-arc Translator is still a real instance a page had to get
- * consent to create).
+ * what skips the model call for one, not create(): an identity-arc
+ * Translator is still a real instance a page had to get consent to
+ * create.
  */
 async function translatorCreate(options: WritingAssistanceCreateOptions = {}): Promise<TranslatorImpl> {
   options = options ?? {};
@@ -2271,9 +2275,9 @@ async function translatorCreate(options: WritingAssistanceCreateOptions = {}): P
  * other call on the instance does (instance/origin, the live model:prompt
  * grant, the Text Generation flag) and only then returns the input
  * unchanged — only the model call itself is skipped, in
- * writingAssistanceBackgroundShortCircuit (coordinator fix, 2026-12-04 —
- * an earlier version of this file decided the short circuit here, on the
- * page side, before any of those checks ran at all).
+ * writingAssistanceBackgroundShortCircuit. (An earlier version of this
+ * file decided the short circuit here, on the page side, before any of
+ * those checks ran at all.)
  */
 async function translatorTranslate(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
   return waRun(instance, input, options) as Promise<string>;
@@ -2332,10 +2336,9 @@ class TranslatorImpl extends EventTarget {
  * asks the background (writingAssistanceBackgroundShortCircuit), which
  * runs the same per-call checks any other call on the instance does
  * (instance/origin, the live model:prompt grant, the Text Generation
- * flag) first, the same reasoning as Translator's own fix (coordinator
- * fix, 2026-12-04, extended here to match — an earlier version of this
- * function decided the short circuit locally, before any of those checks
- * ran at all).
+ * flag) first, the same reasoning as Translator's own fix, extended here
+ * to match. (An earlier version of this function decided the short
+ * circuit locally, before any of those checks ran at all.)
  */
 async function languageDetectorDetect(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<LanguageDetectionResult[]> {
   return waRun(instance, input, options) as Promise<LanguageDetectionResult[]>;

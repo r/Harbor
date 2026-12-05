@@ -105,8 +105,8 @@ describe('Translator IDL surface', () => {
   });
 
   it('sourceLanguage/targetLanguage return the page\'s original inputs, uncanonicalized', async () => {
-    // Coordinator review (V3): 'en-US'/'fr' are already canonical, so this
-    // test used to pass whether the getter returned the original input or
+    // 'en-US'/'fr' are already canonical, so a version of this test using
+    // them would pass whether the getter returned the original input or
     // Intl's own canonicalized form — it couldn't tell the two apart.
     // 'EN-us' canonicalizes to 'en-US', and 'iw' (deprecated) canonicalizes
     // to 'he' — both distinguish the two.
@@ -195,11 +195,11 @@ describe('Translator.availability()', () => {
   });
 
   it('asks the background for an identity arc too, so Text Generation still gates it', async () => {
-    // Coordinator fix, 2026-12-04: an identity arc used to answer locally,
-    // with no round trip at all — which meant it reported "available" even
-    // with Text Generation off. It's the background's call now (see
-    // writing-assistance-handlers.test.ts and -real-dispatch.test.ts for
-    // that check); this only confirms the page always asks.
+    // An identity arc used to answer locally, with no round trip at all —
+    // which meant it reported "available" even with Text Generation off.
+    // It's the background's call now (see writing-assistance-handlers.test.ts
+    // and -real-dispatch.test.ts for that check); this only confirms the
+    // page always asks.
     const p = page();
     const checking = p.window.Translator.availability({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
     await tick();
@@ -223,12 +223,12 @@ describe('Translator.availability()', () => {
 
 describe('Translator.prototype.translate()/translateStreaming(): identity and empty-input short circuits', () => {
   it('translate() of an identity arc still asks the background, which answers with the input unchanged', async () => {
-    // Coordinator fix, 2026-12-04: this used to short-circuit on the page
-    // side, with no request at all — which skipped the live model:prompt
-    // re-check and the Text Generation flag along with the model call.
-    // Now it's an ordinary writingAssistance.run request; the background
-    // decides to skip the model call (writing-assistance-handlers.test.ts
-    // covers that this still runs the checks first).
+    // This used to short-circuit on the page side, with no request at all
+    // — which skipped the live model:prompt re-check and the Text
+    // Generation flag along with the model call. Now it's an ordinary
+    // writingAssistance.run request; the background decides to skip the
+    // model call (writing-assistance-handlers.test.ts covers that this
+    // still runs the checks first).
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
     const translating = instance.translate('hello there');
@@ -269,8 +269,8 @@ describe('Translator.prototype.translate()/translateStreaming(): identity and em
   });
 
   it('translateStreaming() of an identity arc still asks the background, which streams the input back as a single chunk', async () => {
-    // Coordinator fix, 2026-12-04 — see the translate() test above for why
-    // this now goes through a real writingAssistance.runStreaming request.
+    // See the translate() test above for why this now goes through a real
+    // writingAssistance.runStreaming request.
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
     const reader = instance.translateStreaming('colour check').getReader();
@@ -316,7 +316,7 @@ describe('Translator.prototype.translate()/translateStreaming(): identity and em
     expect(await second).toEqual({ done: true, value: undefined });
   });
 
-  describe('translateStreaming(): pull() keeps reading past an empty token (coordinator review, 2026-12-04 — L1)', () => {
+  describe('translateStreaming(): pull() keeps reading past an empty token', () => {
     // An agent backend can forward an empty-string token mid-run — this
     // is about a real token the model/agent sends, not the identity/
     // empty-input short circuit above. pull() used to return without
@@ -421,8 +421,14 @@ describe('Translator: signal on translate()/translateStreaming()/measureInputUsa
     const reader = instance.translateStreaming('x', { signal: controller.signal }).getReader();
     const reading = reader.read();
     await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
     controller.abort(new DOMException('cancelled', 'AbortError'));
     await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    // The background needs this to actually stop the agent/model: without
+    // it, the page gives up locally but the backend keeps running.
+    expect(p.window.postMessage.mock.calls.map(([m]) => m)).toContainEqual(
+      expect.objectContaining({ abort: { id } }),
+    );
   });
 
   it('destroy() aborts an in-flight translate(), and any later call, with AbortError', async () => {
@@ -534,12 +540,12 @@ describe('LanguageDetector IDL surface', () => {
 
 describe('LanguageDetector.prototype.detect()', () => {
   it('detect() of empty/whitespace-only input still asks the background, which answers [{ detectedLanguage: "und", confidence: 1 }]', async () => {
-    // Coordinator fix, 2026-12-04, extended from Translator's own fix to
-    // match: this used to short-circuit locally too, bypassing the live
-    // model:prompt re-check and the Text Generation flag. Now it's an
-    // ordinary writingAssistance.run request; the background decides to
-    // skip the model call (writing-assistance-handlers.test.ts covers that
-    // this still runs the checks first).
+    // Extended from Translator's own fix, to match: this used to
+    // short-circuit locally too, bypassing the live model:prompt re-check
+    // and the Text Generation flag. Now it's an ordinary
+    // writingAssistance.run request; the background decides to skip the
+    // model call (writing-assistance-handlers.test.ts covers that this
+    // still runs the checks first).
     const p = page();
     const instance = await mkDetector(p);
     const detectingBlank = instance.detect('   ');

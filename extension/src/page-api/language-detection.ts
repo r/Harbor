@@ -99,11 +99,10 @@ function normalizeDetection(parsed: Record<string, unknown>): NormalizedDetectio
   const languages = new Map<string, number>();
   // A model that names "und" as a language, rather than using the
   // "unknown" field Harbor actually asked for, means the same thing: no
-  // language it considered fits. Folded in here (coordinator review,
-  // 2026-12-04 — L3) rather than left in `languages`, or the final
-  // result could carry two separate "und" entries — one from this key
-  // surviving the result algorithm below, one from the "und"/unknown
-  // entry that algorithm always appends last.
+  // language it considered fits. Folded in here rather than left in
+  // `languages`, or the final result could carry two separate "und"
+  // entries — one from this key surviving the result algorithm below,
+  // one from the "und"/unknown entry that algorithm always appends last.
   let undFromLanguages = 0;
   for (const [key, value] of Object.entries(parsed)) {
     if (key === 'unknown') continue;

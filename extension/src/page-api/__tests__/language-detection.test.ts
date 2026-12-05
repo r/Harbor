@@ -87,7 +87,7 @@ describe('detectLanguagesFromModelOutput', () => {
     expect(result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
   });
 
-  it('folds a model-supplied "und" key into the unknown share, rather than reporting "und" twice (coordinator review, 2026-12-04 — L3)', () => {
+  it('folds a model-supplied "und" key into the unknown share, rather than reporting "und" twice', () => {
     // A model that names "und" as a language instead of using the
     // "unknown" field Harbor actually asked for means the same thing —
     // without this fold, {"und": 0.3, "en": 0.7} would carry "und" twice:

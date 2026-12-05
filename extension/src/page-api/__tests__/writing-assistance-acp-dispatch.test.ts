@@ -269,11 +269,14 @@ describe('writingAssistance on the ACP backend, through the real port', () => {
     expect(records.length).toBeGreaterThan(0);
   });
 
-  it('an abort mid-stream reaches the agent as session/cancel, and the stream ends with ERR_ABORTED (coordinator review, 2026-12-04 — L2)', async () => {
-    // No committed test exercised this before: removing waRunStreaming's
-    // `iterator.return()` call on the page side (injected.ts) left the
-    // whole suite green, since nothing checked that an abort reaches the
-    // background at all, let alone the agent.
+  it('an abort mid-stream reaches the agent as session/cancel, and the stream ends with ERR_ABORTED', async () => {
+    // No committed test exercised this before: this drives the port
+    // directly with {type:'abort', id} (the message content-script.ts
+    // relays once the page side has already sent it), so it covers the
+    // background's own half of an abort — that the id reaches the right
+    // AbortController and the agent sees session/cancel — not whether the
+    // page side sends that message in the first place. That's covered
+    // separately, in injected-translation.test.js.
     await setAgentBackend();
     await grantPrompting();
     let cancelReceived = false;
@@ -367,10 +370,10 @@ describe('Translator on the ACP backend, through the real port', () => {
   });
 
   it('refuses an identity-arc translate() with ERR_FEATURE_DISABLED once Text Generation is off, never sends session/prompt, on the ACP backend too', async () => {
-    // Coordinator fix, 2026-12-04: the identity-arc short circuit never
-    // bypasses the Text Generation flag, on either backend — this is the
-    // ACP-side counterpart to writing-assistance-real-dispatch.test.ts's
-    // own test for the built-in backend.
+    // The identity-arc short circuit never bypasses the Text Generation
+    // flag, on either backend — this is the ACP-side counterpart to
+    // writing-assistance-real-dispatch.test.ts's own test for the
+    // built-in backend.
     await setAgentBackend();
     await grantPrompting();
     let promptCalled = false;

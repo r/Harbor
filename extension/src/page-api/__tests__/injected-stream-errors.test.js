@@ -104,7 +104,7 @@ describe('a stream refused while the page awaits the next token', () => {
   });
 });
 
-describe('promptStreaming(): pull() keeps reading past an empty token (coordinator review, 2026-12-04 — L1)', () => {
+describe('promptStreaming(): pull() keeps reading past an empty token', () => {
   // An agent backend can forward an empty-string token mid-run — this is
   // a real token the model/agent sends, not a short circuit. pull() used
   // to return without enqueueing or closing for one, and a pull() that

@@ -317,9 +317,9 @@ async function handleWritingAssistanceRunStreaming(
     // tidiness: injected.ts's own stream relay (waRunStreaming's pull(),
     // same as LanguageModel.promptStreaming's) now loops past an empty
     // token on its own rather than returning without enqueueing or
-    // closing (coordinator review, 2026-12-04 — L1), so sending the empty
-    // token here would no longer hang the stream either way. Zero chunks
-    // still concatenate to the same '' a single empty chunk would.
+    // closing, so sending the empty token here would no longer hang the
+    // stream either way. Zero chunks still concatenate to the same '' a
+    // single empty chunk would.
     if (prepared.shortCircuitOutput !== '') {
       sendEvent({ id: ctx.id, event: { type: 'token', token: prepared.shortCircuitOutput } });
     }

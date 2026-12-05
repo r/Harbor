@@ -360,7 +360,7 @@ describe('Translator: required fields', () => {
   });
 });
 
-describe('translatorIdentityArc: script has to match too, not just language (coordinator review, 2026-12-04)', () => {
+describe('translatorIdentityArc: script has to match too, not just language', () => {
   const cases: Array<[string, string, boolean, string]> = [
     ['en-US', 'en-GB', true, 'same language and script once maximized, different region — identity'],
     ['en', 'en', true, 'two copies of the same tag — identity'],
