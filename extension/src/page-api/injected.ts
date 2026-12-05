@@ -1585,8 +1585,10 @@ interface NormalizedWAOptions {
   // inputs, not best-fit-matched or otherwise canonicalized: the spec
   // requires Translator.prototype.sourceLanguage/targetLanguage to return
   // exactly what create() was given (translation-api's own note on
-  // "compute translator options availability"). translatorIdentityArc()
-  // canonicalizes its own copies at check time instead of mutating these.
+  // "compute translator options availability"). The background's own
+  // identity-arc check (writing-assistance-handlers.ts's
+  // translatorIdentityArc) canonicalizes its own copies at check time
+  // instead of mutating these.
   sourceLanguage?: string;
   targetLanguage?: string;
 }
@@ -1669,29 +1671,6 @@ function translatorRequiredLanguages(options: WritingAssistanceCreateOptions): {
   return { sourceLanguage: options.sourceLanguage, targetLanguage: options.targetLanguage };
 }
 
-/**
- * A simplified form of the spec's "language arc can be fulfilled by the
- * identity translation" (translation-api#translator-availability):
- * instead of full BCP-47 best-fit matching, Harbor compares each tag's own
- * primary language subtag once both are canonicalized (so "en-US" and
- * "en-GB" are an identity arc, matching the spec's own example, as are two
- * copies of the same tag). A malformed tag (which shouldn't reach here —
- * both callers validate first) is never an identity arc.
- */
-function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
-  try {
-    const sourceTag = new Intl.Locale(Intl.getCanonicalLocales(sourceLanguage)[0]).language;
-    const targetTag = new Intl.Locale(Intl.getCanonicalLocales(targetLanguage)[0]).language;
-    return sourceTag === targetTag;
-  } catch {
-    return false;
-  }
-}
-
-/** Translator.translate()/translateStreaming(): the spec's own "no translatable content" rule (empty, or only whitespace/control characters) — kept simple, since a general model gets nothing useful from such input either way. */
-function isEmptyTranslatableInput(input: string): boolean {
-  return input.trim().length === 0;
-}
 
 function normalizeEnum(value: unknown, allowed: readonly string[], fallback: string, member: string): string {
   if (value === undefined) return fallback;
@@ -2166,13 +2145,18 @@ class ProofreaderImpl extends EventTarget {
 // `model:prompt` consent, per-call re-check, policy, audit and Text
 // Generation gate, agent-session lifecycle, null-options and
 // signal/monitor handling) with `api: 'translator' | 'languageDetector'`.
-// translatorAvailability/translatorCreate/translatorTranslate(Streaming)
-// are their own functions (not waAvailability/waCreate/waRun) only because
-// Translator's own validation and identity-arc/empty-input short-circuit
-// differ; LanguageDetector reuses waAvailability/waCreate/waRun/
-// waMeasureInputUsage/waDestroy directly — its own create()/availability()
-// have no required fields, and detect() is just a waRun() whose result
-// happens to be an array instead of a string.
+// translatorAvailability/translatorCreate are their own functions (not
+// waAvailability/waCreate) only because Translator's sourceLanguage/
+// targetLanguage are required (translatorRequiredLanguages) where the
+// other four apis have no required fields at all.
+// translatorTranslate/translatorTranslateStreaming, like
+// languageDetectorDetect, are now plain waRun/waRunStreaming calls — the
+// identity-arc/empty-input short circuit is never decided on the page
+// side (coordinator fix, 2026-12-04): it's the background's call, after
+// its own flag/permission checks, in
+// writingAssistanceBackgroundShortCircuit. LanguageDetector reuses
+// waAvailability/waCreate/waMeasureInputUsage/waDestroy directly too —
+// its own create()/availability() have no required fields either.
 // =============================================================================
 
 interface LanguageDetectionResult {
@@ -2187,10 +2171,14 @@ interface LanguageDetectionResult {
  * normalizeWAOptions/waAvailability's own comment for why Harbor's
  * availability() never throws, even though the spec's shared "compute AI
  * model availability" algorithm runs validation synchronously before
- * wrapping the rest in a promise); an identity arc is always "available",
- * with no round trip, even with no model or agent configured at all —
- * Harbor's identity translation never needs one. Otherwise this is exactly
- * waAvailability('translator', ...)'s own round trip.
+ * wrapping the rest in a promise). Otherwise this is exactly
+ * waAvailability('translator', ...)'s own round trip, identity arc
+ * included: the background decides "available" for an identity arc with
+ * no model check of its own, but only after confirming Text Generation is
+ * on (handleWritingAssistanceAvailability) — this always asks it, rather
+ * than deciding "available" here before that setting is even consulted
+ * (coordinator fix, 2026-12-04 — an earlier version of this function
+ * answered an identity arc locally, which bypassed that setting).
  */
 async function translatorAvailability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
   options = options ?? {};
@@ -2200,7 +2188,6 @@ async function translatorAvailability(options: WritingAssistanceCreateOptions = 
   } catch {
     return 'unavailable';
   }
-  if (translatorIdentityArc(languages.sourceLanguage, languages.targetLanguage)) return 'available';
   try {
     return await sendRequest<Availability>('writingAssistance.availability', { api: 'translator', ...languages });
   } catch {
@@ -2250,45 +2237,24 @@ async function translatorCreate(options: WritingAssistanceCreateOptions = {}): P
 }
 
 /**
- * Translator.prototype.translate()/translateStreaming()'s own shared
- * short-circuit: empty/whitespace-only input, or an identity arc, returns
- * the input unchanged with no round trip at all (translation-api's own
- * `translate` algorithm, step "the resulting translation should be
- * input"). `waRun`'s own destroyed/signal/type checks are replicated here
- * first, since that decision has to be made before calling it.
+ * Translator.prototype.translate()/translateStreaming(): both are plain
+ * `waRun`/`waRunStreaming` calls, exactly like summarize()/write()/
+ * rewrite() — including for an identity arc or empty/whitespace-only
+ * input (translation-api's own `translate` algorithm, step "the resulting
+ * translation should be input"). That case is never decided here: this
+ * always asks the background, which runs the same per-call checks any
+ * other call on the instance does (instance/origin, the live model:prompt
+ * grant, the Text Generation flag) and only then returns the input
+ * unchanged — only the model call itself is skipped, in
+ * writingAssistanceBackgroundShortCircuit (coordinator fix, 2026-12-04 —
+ * an earlier version of this file decided the short circuit here, on the
+ * page side, before any of those checks ran at all).
  */
-function translatorShortCircuit(instance: object, input: unknown, options: WritingAssistanceCallOptions): string | null {
-  const state = waState.get(instance)!;
-  if (state.destroyed) throw state.destroyedReason;
-  if (options.signal?.aborted) throw options.signal.reason;
-  if (typeof input !== 'string') throw new TypeError('input must be a string');
-  if (isEmptyTranslatableInput(input) || translatorIdentityArc(state.sourceLanguage!, state.targetLanguage!)) return input;
-  return null;
-}
-
 async function translatorTranslate(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
-  options = options ?? {};
-  const shortCircuit = translatorShortCircuit(instance, input, options);
-  if (shortCircuit !== null) return shortCircuit;
   return waRun(instance, input, options) as Promise<string>;
 }
 
 function translatorTranslateStreaming(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
-  options = options ?? {};
-  let shortCircuit: string | null;
-  try {
-    shortCircuit = translatorShortCircuit(instance, input, options);
-  } catch (e) {
-    return new ReadableStream<string>({ start: (controller) => controller.error(e) });
-  }
-  if (shortCircuit !== null) {
-    return new ReadableStream<string>({
-      start(controller) {
-        controller.enqueue(shortCircuit as string);
-        controller.close();
-      },
-    });
-  }
   return waRunStreaming(instance, input, options);
 }
 
@@ -2331,19 +2297,22 @@ class TranslatorImpl extends EventTarget {
 }
 
 /**
- * LanguageDetector.prototype.detect()'s own short-circuit for empty/
- * whitespace input: the spec (translation-api#language-detector-algorithm)
- * doesn't require one, but is silent on the case, so Harbor skips the
- * round trip and reports "und" at full confidence — the same answer an
- * unparseable model reply gets (see language-detection.ts).
+ * LanguageDetector.prototype.detect(): a plain `waRun` call, exactly like
+ * Translator.prototype.translate() now is. The spec
+ * (translation-api#language-detector-algorithm) doesn't require a
+ * short-circuit for empty/whitespace input, but is silent on the case, so
+ * Harbor reports "und" at full confidence for one — the same answer an
+ * unparseable model reply gets (see language-detection.ts) — without ever
+ * calling a model. That decision is never made here, though: this always
+ * asks the background (writingAssistanceBackgroundShortCircuit), which
+ * runs the same per-call checks any other call on the instance does
+ * (instance/origin, the live model:prompt grant, the Text Generation
+ * flag) first, the same reasoning as Translator's own fix (coordinator
+ * fix, 2026-12-04, extended here to match — an earlier version of this
+ * function decided the short circuit locally, before any of those checks
+ * ran at all).
  */
 async function languageDetectorDetect(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<LanguageDetectionResult[]> {
-  options = options ?? {};
-  const state = waState.get(instance)!;
-  if (state.destroyed) throw state.destroyedReason;
-  if (options.signal?.aborted) throw options.signal.reason;
-  if (typeof input !== 'string') throw new TypeError('input must be a string');
-  if (input.trim().length === 0) return [{ detectedLanguage: 'und', confidence: 1 }];
   return waRun(instance, input, options) as Promise<LanguageDetectionResult[]>;
 }
 

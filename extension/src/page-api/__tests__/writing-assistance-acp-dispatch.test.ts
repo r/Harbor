@@ -323,6 +323,34 @@ describe('Translator on the ACP backend, through the real port', () => {
     expect(records.length).toBeGreaterThan(0);
   });
 
+  it('refuses an identity-arc translate() with ERR_FEATURE_DISABLED once Text Generation is off, never sends session/prompt, on the ACP backend too', async () => {
+    // Coordinator fix, 2026-12-04: the identity-arc short circuit never
+    // bypasses the Text Generation flag, on either backend — this is the
+    // ACP-side counterpart to writing-assistance-real-dispatch.test.ts's
+    // own test for the built-in backend.
+    await setAgentBackend();
+    await grantPrompting();
+    let promptCalled = false;
+    registerFakeAgent({ onPrompt: async () => { promptCalled = true; return { stopReason: 'end_turn' }; } });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    try {
+      const reply = await port.request('writingAssistance.run', { api: 'translator', instanceId, input: 'colour check' });
+      expect(reply.ok).toBe(false);
+      expect(reply.error?.code).toBe('ERR_FEATURE_DISABLED');
+      expect(promptCalled).toBe(false);
+    } finally {
+      // This file's own beforeEach doesn't vi.resetModules() between tests
+      // (see its header comment), so the flag has to be put back by hand —
+      // left off, every test after this one would run with Text Generation
+      // off too.
+      await setFeatureFlags({ textGeneration: true });
+    }
+  });
+
   it('create() for an identity-arc Translator still opens a real agent session (consent and the agent session are never skipped for identity)', async () => {
     await setAgentBackend();
     await grantPrompting();

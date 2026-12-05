@@ -312,7 +312,16 @@ async function handleWritingAssistanceRunStreaming(
       sendEvent({ id: ctx.id, event: { type: 'error', error: { code: 'ERR_NOT_SUPPORTED', message: 'LanguageDetector has no streaming call' } }, done: true });
       return;
     }
-    sendEvent({ id: ctx.id, event: { type: 'token', token: prepared.shortCircuitOutput } });
+    // An empty-input translate() short-circuits to '' — skip the token
+    // event for it, not just send one with an empty string: injected.ts's
+    // own stream relay (waRunStreaming's pull()) treats a falsy token the
+    // same as no token at all and never re-pulls on its own, so a lone
+    // empty-string token here would leave the page's stream open forever,
+    // never reaching 'done'. Zero chunks concatenate to the same '' a
+    // single empty chunk would.
+    if (prepared.shortCircuitOutput !== '') {
+      sendEvent({ id: ctx.id, event: { type: 'token', token: prepared.shortCircuitOutput } });
+    }
     sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
     return;
   }

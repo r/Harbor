@@ -189,11 +189,20 @@ describe('Translator.availability()', () => {
     expect(window.postMessage.mock.calls.length).toBe(callsBefore);
   });
 
-  it('reports "available" for an identity arc without sending a request at all', async () => {
-    const { window } = page();
-    const callsBefore = window.postMessage.mock.calls.length;
-    await expect(window.Translator.availability({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' })).resolves.toBe('available');
-    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  it('asks the background for an identity arc too, so Text Generation still gates it', async () => {
+    // Coordinator fix, 2026-12-04: an identity arc used to answer locally,
+    // with no round trip at all — which meant it reported "available" even
+    // with Text Generation off. It's the background's call now (see
+    // writing-assistance-handlers.test.ts and -real-dispatch.test.ts for
+    // that check); this only confirms the page always asks.
+    const p = page();
+    const checking = p.window.Translator.availability({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    await tick();
+    const req = p.lastRequest('writingAssistance.availability');
+    expect(req).toBeTruthy();
+    expect(req.payload).toMatchObject({ api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    p.deliver({ response: { id: req.id, ok: true, result: 'available' } });
+    await expect(checking).resolves.toBe('available');
   });
 
   it('a non-identity pair reaches the real round trip', async () => {
@@ -208,21 +217,39 @@ describe('Translator.availability()', () => {
 });
 
 describe('Translator.prototype.translate()/translateStreaming(): identity and empty-input short circuits', () => {
-  it('translate() of an identity arc returns the input unchanged without sending a request', async () => {
+  it('translate() of an identity arc still asks the background, which answers with the input unchanged', async () => {
+    // Coordinator fix, 2026-12-04: this used to short-circuit on the page
+    // side, with no request at all — which skipped the live model:prompt
+    // re-check and the Text Generation flag along with the model call.
+    // Now it's an ordinary writingAssistance.run request; the background
+    // decides to skip the model call (writing-assistance-handlers.test.ts
+    // covers that this still runs the checks first).
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
-    const callsBefore = p.window.postMessage.mock.calls.length;
-    await expect(instance.translate('hello there')).resolves.toBe('hello there');
-    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+    const translating = instance.translate('hello there');
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req.payload).toMatchObject({ api: 'translator', instanceId: 'wa-1', input: 'hello there' });
+    p.deliver({ response: { id: req.id, ok: true, result: 'hello there' } });
+    await expect(translating).resolves.toBe('hello there');
   });
 
-  it('translate() of empty/whitespace-only input returns it unchanged without sending a request', async () => {
+  it('translate() of empty/whitespace-only input still asks the background, which answers with the input unchanged', async () => {
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
-    const callsBefore = p.window.postMessage.mock.calls.length;
-    await expect(instance.translate('   ')).resolves.toBe('   ');
-    await expect(instance.translate('')).resolves.toBe('');
-    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+    const translatingBlank = instance.translate('   ');
+    await tick();
+    const blankReq = p.lastRequest('writingAssistance.run');
+    expect(blankReq.payload).toMatchObject({ api: 'translator', input: '   ' });
+    p.deliver({ response: { id: blankReq.id, ok: true, result: '   ' } });
+    await expect(translatingBlank).resolves.toBe('   ');
+
+    const translatingEmpty = instance.translate('');
+    await tick();
+    const emptyReq = p.lastRequest('writingAssistance.run');
+    expect(emptyReq.payload).toMatchObject({ api: 'translator', input: '' });
+    p.deliver({ response: { id: emptyReq.id, ok: true, result: '' } });
+    await expect(translatingEmpty).resolves.toBe('');
   });
 
   it('translate() of a non-identity, non-empty input sends a request and returns the background\'s answer', async () => {
@@ -236,26 +263,38 @@ describe('Translator.prototype.translate()/translateStreaming(): identity and em
     await expect(translating).resolves.toBe('bonjour');
   });
 
-  it('translateStreaming() of an identity arc yields the input as a single chunk, with no request', async () => {
+  it('translateStreaming() of an identity arc still asks the background, which streams the input back as a single chunk', async () => {
+    // Coordinator fix, 2026-12-04 — see the translate() test above for why
+    // this now goes through a real writingAssistance.runStreaming request.
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
-    const callsBefore = p.window.postMessage.mock.calls.length;
     const reader = instance.translateStreaming('colour check').getReader();
-    const first = await reader.read();
-    expect(first).toEqual({ done: false, value: 'colour check' });
-    const second = await reader.read();
-    expect(second).toEqual({ done: true, value: undefined });
-    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+    const reading = reader.read();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: 'colour check' } } });
+    expect(await reading).toEqual({ done: false, value: 'colour check' });
+    const draining = reader.read();
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await draining).toEqual({ done: true, value: undefined });
   });
 
-  it('translateStreaming() of empty input yields the empty string as a single chunk, with no request', async () => {
+  it('translateStreaming() of empty input still asks the background, which closes the stream with no chunks', async () => {
+    // The background skips the token event entirely for an empty-string
+    // short circuit (background.ts), rather than sending one with an
+    // empty token: injected.ts's own stream relay (waRunStreaming's
+    // pull()) treats a falsy token the same as no token at all and never
+    // re-pulls on its own, so a lone empty-string token would leave this
+    // stream open forever, never reaching 'done'. Zero chunks concatenate
+    // to the same "" a single empty chunk would.
     const p = page();
     const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
-    const callsBefore = p.window.postMessage.mock.calls.length;
     const reader = instance.translateStreaming('').getReader();
-    const first = await reader.read();
-    expect(first).toEqual({ done: false, value: '' });
-    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+    const reading = reader.read();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await reading).toEqual({ done: true, value: undefined });
   });
 
   it('translateStreaming() of a non-identity, non-empty input streams real tokens', async () => {
@@ -432,13 +471,28 @@ describe('LanguageDetector IDL surface', () => {
 });
 
 describe('LanguageDetector.prototype.detect()', () => {
-  it('detect() of empty/whitespace-only input returns [{ detectedLanguage: "und", confidence: 1 }] without sending a request', async () => {
+  it('detect() of empty/whitespace-only input still asks the background, which answers [{ detectedLanguage: "und", confidence: 1 }]', async () => {
+    // Coordinator fix, 2026-12-04, extended from Translator's own fix to
+    // match: this used to short-circuit locally too, bypassing the live
+    // model:prompt re-check and the Text Generation flag. Now it's an
+    // ordinary writingAssistance.run request; the background decides to
+    // skip the model call (writing-assistance-handlers.test.ts covers that
+    // this still runs the checks first).
     const p = page();
     const instance = await mkDetector(p);
-    const callsBefore = p.window.postMessage.mock.calls.length;
-    await expect(instance.detect('   ')).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
-    await expect(instance.detect('')).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
-    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+    const detectingBlank = instance.detect('   ');
+    await tick();
+    const blankReq = p.lastRequest('writingAssistance.run');
+    expect(blankReq.payload).toMatchObject({ api: 'languageDetector', input: '   ' });
+    p.deliver({ response: { id: blankReq.id, ok: true, result: [{ detectedLanguage: 'und', confidence: 1 }] } });
+    await expect(detectingBlank).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+
+    const detectingEmpty = instance.detect('');
+    await tick();
+    const emptyReq = p.lastRequest('writingAssistance.run');
+    expect(emptyReq.payload).toMatchObject({ api: 'languageDetector', input: '' });
+    p.deliver({ response: { id: emptyReq.id, ok: true, result: [{ detectedLanguage: 'und', confidence: 1 }] } });
+    await expect(detectingEmpty).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
   });
 
   it('detect() of non-empty input sends a request and returns the background\'s parsed array', async () => {

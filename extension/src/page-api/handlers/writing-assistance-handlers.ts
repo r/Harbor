@@ -172,10 +172,13 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
  * same reason `isWellFormedLanguageTag` above is duplicated: this file's
  * validation can't depend on a page's own, possibly-bypassed, injected.ts
  * checks. Used by both `handleWritingAssistanceAvailability` (an identity
- * arc is always "available") and `handleWritingAssistanceRun`/
+ * arc is "available" whenever Text Generation is on, with no model check
+ * — but still behind that setting, like everything else writingAssistance
+ * answers) and `handleWritingAssistanceRun`/
  * `handleWritingAssistanceRunStreaming` (an identity arc's translate()
- * never calls the model) — this file's own defense-in-depth half of a
- * check injected.ts also makes.
+ * never calls the model, but still only after the same flag/permission
+ * checks any other call on the instance goes through) — this file's own
+ * defense-in-depth half of a check injected.ts also makes.
  */
 function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
   try {
@@ -548,23 +551,24 @@ export async function handleWritingAssistanceAvailability(ctx: RequestContext): 
   if (options === null || proofreaderUnsupported(api, options)) {
     return successResponse(ctx.id, 'unavailable');
   }
-  // translation-api#translator-availability: an identity arc (same
-  // primary language once canonicalized) is always "available" — no round
-  // trip, true even with no model or agent configured, and (matching
-  // injected.ts's own translatorAvailability, which must decide this
-  // *before* ever asking the background — the Tests section requires no
-  // request at all for this case) checked ahead of the Text Generation
-  // flag too: Harbor's identity translation never calls a model, so there
-  // is nothing for that setting to gate here.
-  if (api === 'translator' && translatorIdentityArc(options.sourceLanguage!, options.targetLanguage!)) {
-    return successResponse(ctx.id, 'available');
-  }
   // routeMessage (handlers/index.ts) exempts writingAssistance.availability
   // from the generic featureRefusal gate, the same way it exempts
   // languageModel.availability — this is the only place Text Generation is
   // checked for it, and "unavailable" is a normal, successful answer, never
-  // a refusal.
+  // a refusal. Checked ahead of the identity-arc rule below (coordinator
+  // fix, 2026-12-04 — an earlier version of this file checked the identity
+  // arc first, so an identity-arc Translator reported "available" even
+  // with the setting off): the setting gates the whole feature, not just
+  // the model round trip an identity arc happens to skip.
   if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');
+  // translation-api#translator-availability: an identity arc (same
+  // primary language once canonicalized) is "available" with no model
+  // check at all — Harbor's identity translation never calls a model, so
+  // there's nothing for checkAvailability() below to gate here — but only
+  // once Text Generation is confirmed on, above.
+  if (api === 'translator' && translatorIdentityArc(options.sourceLanguage!, options.targetLanguage!)) {
+    return successResponse(ctx.id, 'available');
+  }
   return successResponse(ctx.id, await checkAvailability());
 }
 
