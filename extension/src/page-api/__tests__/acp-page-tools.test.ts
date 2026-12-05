@@ -94,20 +94,39 @@ function connectPort() {
     await vi.waitFor(() => expect(posted.some((p) => p.id === id)).toBe(true));
     return posted.find((p) => p.id === id)!;
   };
-  return { send, waitForRun, reply };
+  return { send, waitForRun, reply, posted };
 }
 
-function registerFakeAgent(onSessionNew: (params: unknown) => void, mcpCapabilities: Record<string, boolean> = { http: true, sse: true }): void {
+function registerFakeAgent(
+  onSessionNew: (params: unknown) => void,
+  mcpCapabilities: Record<string, boolean> = { http: true, sse: true },
+  onPrompt: () => Promise<void> = async () => {},
+): void {
   const app = buildAgentApp({ name: 'fake-agent' })
     .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: 1, agentCapabilities: { mcpCapabilities } }))
     .onRequest(AGENT_METHODS.session_new, async (ctx) => { onSessionNew(ctx.params); return { sessionId: 'sess-1' }; })
-    .onRequest(AGENT_METHODS.session_prompt, async (): Promise<{ stopReason: StopReason }> => ({ stopReason: 'end_turn' }));
+    .onRequest(AGENT_METHODS.session_prompt, async (): Promise<{ stopReason: StopReason }> => { await onPrompt(); return { stopReason: 'end_turn' }; });
   mocks.bridge.current!.registerAgent(AGENT_ID, app, {});
 }
 
 async function syncTools(port: ReturnType<typeof connectPort>) {
   const reply = await port.reply(port.send('page_tools.sync', { tools: [{ name: 'go_to', description: 'Scroll to an anchor' }] }));
   expect(reply.ok).toBe(true);
+}
+
+/**
+ * What the agent gets when it lists and calls the site's tools through the
+ * endpoint, as the bridge would ask on its behalf. A call the page answers
+ * isn't awaited: reaching the page (a `page_tools.call` posted to the tab's
+ * port) is what shows it went through.
+ */
+async function agentUsesEndpoint(port: ReturnType<typeof connectPort>) {
+  const core = await import('../harbor-core');
+  const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId: 'pt-1-xyz' }) as { tools: Array<{ name: string }> };
+  const call = core.handlePageToolsHostRequest('page_tools.call', { endpointId: 'pt-1-xyz', name: 'go_to', arguments: { anchor: 'p3' } });
+  const settled = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve('pending'), 200))]);
+  const reachedPage = port.posted.some((m) => (m as { type?: string }).type === 'page_tools.call');
+  return { listed: listed.tools.map((t) => t.name), settled, reachedPage };
 }
 
 const mcpServersOf = (params: unknown) => (params as { mcpServers: Array<{ type: string; name: string; url: string }> }).mcpServers;
@@ -124,6 +143,29 @@ describe("agent.run on the person's ACP agent", () => {
 
     expect(mcpServersOf(sessionNew)).toEqual([{ type: 'http', name: 'tale.example', url: ENDPOINT_URL, headers: [] }]);
     await vi.waitFor(() => expect(mocks.rpcRequest).toHaveBeenCalledWith('page_tools.close', { endpointId: 'pt-1-xyz' }));
+  });
+
+  it("refuses the site's tools once model:tools is gone mid-run, while model:prompt still holds", async () => {
+    const port = connectPort();
+    await syncTools(port);
+    let before: Awaited<ReturnType<typeof agentUsesEndpoint>>['listed'] | undefined;
+    let after: Awaited<ReturnType<typeof agentUsesEndpoint>> | undefined;
+    registerFakeAgent(() => {}, undefined, async () => {
+      const core = await import('../harbor-core');
+      const listed = await core.handlePageToolsHostRequest('page_tools.list', { endpointId: 'pt-1-xyz' }) as { tools: Array<{ name: string }> };
+      before = listed.tools.map((t) => t.name);
+      const { denyPermissions } = await import('../../policy/permissions');
+      await denyPermissions(ORIGIN, ['model:tools']);
+      after = await agentUsesEndpoint(port);
+    });
+
+    const id = port.send('agent.run', { task: 'Take me to p3' });
+    await port.waitForRun(id);
+
+    expect(before).toEqual(['go_to']);
+    expect(after!.listed).toEqual([]);
+    expect(after!.reachedPage).toBe(false);
+    expect(after!.settled).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringMatching(/model:tools/) }] });
   });
 
   it('opens no endpoint for a page with no tools', async () => {
@@ -160,6 +202,21 @@ describe('ACP text sessions', () => {
     expect(mcpServersOf(sessionNew)).toEqual([{ type: 'http', name: 'tale.example', url: ENDPOINT_URL, headers: [] }]);
     await session.destroy();
     expect(mocks.rpcRequest).toHaveBeenCalledWith('page_tools.close', { endpointId: 'pt-1-xyz' });
+  });
+
+  it("a page chat's session still reaches the site's tools without model:tools", async () => {
+    const port = connectPort();
+    await syncTools(port);
+    registerFakeAgent(() => {});
+    const { denyPermissions } = await import('../../policy/permissions');
+    await denyPermissions(ORIGIN, ['model:tools']);
+    const { AcpTextSession } = await import('../acp-text-session');
+    const session = new AcpTextSession(AGENT_ID, ORIGIN, TAB, undefined, 'page-chat');
+    await session.open();
+    const used = await agentUsesEndpoint(port);
+    expect(used.listed).toEqual(['go_to']);
+    expect(used.reachedPage).toBe(true);
+    await session.destroy();
   });
 
   it('a LanguageModel session stays tool-less', async () => {

@@ -131,7 +131,7 @@ export async function checkAction(
     decision.effect !== 'deny' &&
     upstreamConsentCovers(decision);
   // Every gated decision lands in the audit log. The activity feed,
-  // watchdog, and decision simulator all read from here.
+  // watchdog, and "Why?" trace all read from here.
   Audit.record(
     request,
     decision,

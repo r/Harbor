@@ -14,14 +14,4 @@ test.describe('Native Bridge', () => {
     expect(nativeBridge.pid).toBeGreaterThan(0);
     expect(nativeBridge.killed).toBe(false);
   });
-
-  test.skip('extension connects to native bridge (requires web-ext)', async ({ extensionContext, sidebarPage }) => {
-    // This test requires the extension to be fully loaded via web-ext
-    // Firefox will spawn the bridge via native messaging automatically
-    await sidebarPage.waitForLoadState('domcontentloaded');
-    await sidebarPage.waitForTimeout(2000);
-    
-    const pageLoaded = await sidebarPage.locator('body').isVisible();
-    expect(pageLoaded).toBe(true);
-  });
 });

@@ -328,7 +328,7 @@ The egress count takes only non-page fetches and third-party prompts. Page-owned
 
 The state only tightens: an origin never steps back down on its own. It clears when the extension restarts, since the counts live in memory. Nothing else resets an origin, and nothing shows an origin's state. The thresholds are `DEFAULT_THRESHOLDS` in `extension/src/policy/watchdog.ts`.
 
-## Audit, activity feed, and the decision simulator
+## Audit and activity feed
 
 Every PolicyEngine decision — whether it prompted, auto-allowed, denied, or downgraded — writes a record to a ring buffer (most recent ~5,000):
 
@@ -382,7 +382,7 @@ If a rule or the watchdog makes Harbor ask before a page call (a browser call, a
 
 A few page calls aren't checked by the PolicyEngine, on purpose. `agent.sessions.get()`, `list()` and `terminate()` only see or end the calling site's own sessions, which it created after the person allowed it; Harbor scopes them to the origin, so they reach nothing new. Harbor's usage bookkeeping after a prompt (`session.recordUsage`) follows a prompt that was already checked, and the readiness probe behind `LanguageModel.availability()` (`system.getCapabilities`) only reports whether Harbor is ready, and needs no grant. Creating a `LanguageModel` session (`LanguageModel.create()`) asks for the site's `model:prompt` grant itself if the site doesn't already have it, rejecting with `NotAllowedError` on Deny; each of its prompts is then checked by the engine. `Summarizer`, `Writer`, `Rewriter` and `Proofreader` (docs/WEB_AGENTS_API.md#writing-assistance-and-proofreader-apis) share this exact same `model:prompt` grant and the same checked-on-every-call treatment — there's no separate scope for them, and a site that already holds `model:prompt` for `LanguageModel` sees no second prompt for these. Several agent and chat calls are also unchecked: `agent.chat.canOpen()` and `close()`, and `agent.mcp.discover()`. Apart from these and the permission checks themselves (`permissions.check` and `permissions.request`), a page can't reach any other message type in Harbor's router.
 
-Harbor holds the only store of per-origin grants and the only consent prompt. The page API checks Harbor's store (`permissions.check`) before each page call, and `agent.requestPermissions()` goes to Harbor's prompt (`permissions.request`). So a site revoked in Harbor's sidebar is refused on its next call. That includes work the site started while it still held the grant: every prompt on an open text session (`LanguageModel` or `agent.sessions.create`), and every model turn of a running `agent.run`, re-checks `model:prompt`. Revoking the site, or a one-time grant expiring, stops the next one. This holds in Safari too: its build injects the same page API.
+Harbor holds the only store of per-origin grants and the only consent prompt. The page API checks Harbor's store (`permissions.check`) before each page call, and `agent.requestPermissions()` goes to Harbor's prompt (`permissions.request`). So a site revoked in Harbor's sidebar is refused on its next call. That includes work the site started while it still held the grant: every prompt on an open text session (`LanguageModel` or `agent.sessions.create`), and every model turn of a running `agent.run`, re-checks `model:prompt`. Revoking the site, or a one-time grant expiring, stops the next one. Each `agent.run` turn on Harbor's built-in model also offers only the tools the site still holds: none once `model:tools` is gone, and of Harbor's installed tools only those still on the site's allowlist under `mcp:tools.list`. On the person's own agent (ACP), the site's own tools (its page tools and its registered servers' tools) reach the agent through an endpoint Harbor serves for that run or chat. Which grant covers them depends on what opened it. For `agent.run` it's `model:tools`, held for that agent and re-checked on every listing and every call, so once it's gone the agent finds no tools and a call is refused without running. A page chat (`agent.chat.open`) needs no `model:tools`: its tools are covered by `model:prompt`, re-checked on every prompt. A `LanguageModel` or `agent.sessions` session gets none of the site's tools on the person's agent. Every call is also policy-checked, on every path. This holds in Safari too: its build injects the same page API.
 
 **Grants for `model:prompt`/`model:tools` are backend-scoped, but only the *allow* half is** (`policy/backend-grant.ts`). An **allow** records which backend — `builtin`, or `acp:<agentId>` — it was given for, and counts only while that's still the selected backend (`harbor_agent_backend`); switching to a different ACP agent, or back to the built-in model, doesn't erase an allow, it stops (or resumes) it counting. Allows for different backends are stored side by side (keyed by backend), so granting under one agent doesn't overwrite another backend's own allow, and switching back restores it. A **deny**, by contrast, is universal (maintainer decision): once denied, the scope is denied under every backend, including one that never had an allow of its own, until the person grants it again. A grant made before any of this existed has no recorded backend and counts as `builtin`. This is enforced at both grant-lookup paths page calls use — `checkPermissions`/`getPermissionStatus` (what `hasPermission` reads for `LanguageModel` and `agent.run`'s own pre-check) and `lookupOriginGrant` (the typed-action engine's Tier 8, which `requireAgentPromptAction` goes through too) — so all three see the same answer. Every other scope is unaffected. The sidebar's per-site permission list (`listAllPermissions`) shows every backend's own allow as its own badge, labelled by backend (e.g. "Prompt (goose)", "Prompt (built-in)") — the flat `scopes` field alone would miss these the moment any backend-scoped allow exists, which would make a site holding only one disappear from the list, with no "Revoke" button to find it under. "Revoke" still wipes the whole origin's stored record, including every backend's allow, in one step.
 
@@ -409,20 +409,6 @@ This is also what makes silent decisions visible. If the engine auto-allowed a t
 Above Harbor's decisions, the feed lists each turn a site ran on the person's own agent: the site, the API, the prompt, the agent's own tool calls and how the turn ended. Those tools are the agent's, not Harbor's, so no policy decision covers them; this list is how the person learns what the agent did when the page didn't show it. A turn that used tools and ended without the page getting its answer puts a count on Harbor's toolbar button. Opening the feed clears it, and the sidebar opens the feed by itself when there's such a turn. On Firefox, where the button opens the server directory, the directory says so and links to the sidebar. Harbor keeps the newest 200 turns. There's no way yet to clear them by hand. See `docs/ACP_BACKEND_DESIGN.md` section 3.
 
 **Not built yet:** filtering by time or site, and acting on a row (revoking that grant, or adding a rule from it). The **Site permissions** section's **Revoke** clears all of a site's grants.
-
-### Decision simulator
-
-Each audit row in the sidebar has a **"Why?"** affordance. The **"What if?"** simulator (`extension/src/policy/simulator.ts`) has no caller yet, so neither the sidebar nor anything else can run it.
-
-**Why?** explains the decision: which tier of the ladder fired, which rule matched (with its `id`), what labels were on the input and output, and what the resulting effect was. This is the answer to the legitimate user question "why did Harbor block this?" — and it's the answer to the developer's question "why is my site getting `ERR_BLOCKED_BY_POLICY`?"
-
-**What if?** is the simulator. It lets a developer replay the same decision against:
-
-- A modified action set (what if the origin had asked for `model.prompt.local` instead of `.remote`?)
-- A modified policy (what if I added this allow rule?)
-- A modified label set (what if the input wasn't tainted with `credentials`?)
-
-The simulator replays a decision against the engine and returns the simulated decision with its own trace. It swaps the live rules and resolvers while it runs, so a live decision made at the same moment could see the simulated ones; nothing calls it yet.
 
 ## Telemetry goals
 
@@ -661,7 +647,7 @@ mock.permissions.grantScopes(['model:prompt', 'mcp:tools.list']);
 mock.permissions.denyAll();
 ```
 
-The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or browser capability it lacks fails with `ERR_PERMISSION_DENIED`). `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, label or simulator control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
+The mock implements `agent.requestCapabilities()`'s grant handling (an ungranted optional capability is left out; a required model or browser capability it lacks fails with `ERR_PERMISSION_DENIED`). `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, tool, session and agent calls fail as Harbor's policy engine would, until `mock.policy.reset()`. It doesn't model the engine itself: there's no typed policy, sensitivity, or label control. To see real decisions, run against Harbor in Firefox and read the sidebar's **Activity** section. See [TESTING_YOUR_APP.md](TESTING_YOUR_APP.md) for everything the mock does.
 
 ---
 
@@ -683,7 +669,6 @@ extension/src/policy/
   manifest-trust.ts   # trustManifest; Publishers and Pins registries
   watchdog.ts         # Rolling stats, anomaly rules, containment
   audit.ts            # Ring-buffer audit log
-  simulator.ts        # Decision replay against modified context
   permissions.ts      # Origin grants and the permission prompt (showPermissionPrompt)
   backend-grant.ts    # Which backend a model grant was given for
 ```
@@ -867,7 +852,6 @@ The engine in Parts 1–3 supports more than the sidebar shows. These are design
 - **Audit record.** A single decision logged by the PolicyEngine, with full trace including matched rule, source, and labels.
 - **Containment.** A graduated reduction of a session's authority, walked by the Watchdog in response to bad behavior; see [The Watchdog](#the-watchdog).
 - **Data label.** A tag (`credentials`, `payments`, `identity`, `confidential`, `regulated`) attached to data flowing through the agent. Tracked through reads, prompts, and tool calls; checked at egress.
-- **Decision simulator.** A read-only replay of a recorded decision under different rules or labels, in `extension/src/policy/simulator.ts`, with no caller yet. The sidebar's **Why?** link shows the recorded trace, not a replay.
 - **Effect.** One of `metadata`, `read`, `egress`, `write`, `identity`, `destructive`. Drives default UX.
 - **Locality.** One of `local`, `same-origin`, `cross-origin`, `remote`. Drives egress treatment.
 - **Manifest provenance.** Whether an MCP manifest is trusted (bundled, locally installed, signed, or pinned in policy) — determines whether the engine honors its self-attested sensitivity claims.

@@ -537,6 +537,12 @@ interface PageToolEndpoint {
   maxCalls?: number;
   calls: number;
   labelFlow?: LabelFlow;
+  /**
+   * For an agent.run: the ACP agent whose `model:tools` grant the site must
+   * still hold for each listing and call. Absent for a page chat, whose
+   * session re-checks `model:prompt` on every prompt instead.
+   */
+  toolsGrantAgentId?: string;
   /** Endpoint tool name → the site server tool it stands for, from the last listing. */
   siteNames?: Map<string, { serverId: string; tool: string }>;
 }
@@ -554,7 +560,7 @@ const pageToolEndpoints = new Map<string, PageToolEndpoint>();
 export async function openPageToolEndpointForAcp(
   origin: string,
   tabId: number | undefined,
-  options: { maxCalls?: number; labelFlow?: LabelFlow } = {},
+  options: { maxCalls?: number; labelFlow?: LabelFlow; toolsGrantAgentId?: string } = {},
 ): Promise<(SiteMcpServerDescriptor & { endpointId: string }) | null> {
   if (tabId === undefined) return null;
   const listing = await pageToolsForAgent(origin, tabId);
@@ -575,7 +581,7 @@ export async function openPageToolEndpointForAcp(
     if (typeof endpointId === 'string') await rpcRequest('page_tools.close', { endpointId }).catch(() => {});
     return null;
   }
-  pageToolEndpoints.set(endpointId, { origin, tabId, generation: listing?.generation ?? -1, maxCalls: options.maxCalls, calls: 0, labelFlow: options.labelFlow });
+  pageToolEndpoints.set(endpointId, { origin, tabId, generation: listing?.generation ?? -1, maxCalls: options.maxCalls, calls: 0, labelFlow: options.labelFlow, toolsGrantAgentId: options.toolsGrantAgentId });
   // One MCP server for everything the site offers, named by its host: the
   // page's own tools under their names, its registered servers' tools as
   // `<server>__<tool>` (see siteToolEndpointBase).
@@ -586,6 +592,17 @@ export async function openPageToolEndpointForAcp(
 export async function closePageToolEndpoint(endpointId: string): Promise<void> {
   if (!pageToolEndpoints.delete(endpointId)) return;
   await rpcRequest('page_tools.close', { endpointId }).catch(() => { /* best-effort; the bridge's exit closes it too */ });
+}
+
+/**
+ * Whether an endpoint may still serve the site's tools: always for a page
+ * chat's; for an agent.run's, only while the site holds `model:tools` for
+ * the agent running it, so a grant that expires or is revoked mid-run
+ * takes the tools away at the agent's next listing or call.
+ */
+async function endpointHoldsToolsGrant(endpoint: PageToolEndpoint): Promise<boolean> {
+  if (endpoint.toolsGrantAgentId === undefined) return true;
+  return isGrantedForBackend(endpoint.origin, 'model:tools', backendTagForSetting({ type: 'acp', agentId: endpoint.toolsGrantAgentId }), endpoint.tabId);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -621,12 +638,16 @@ export async function handlePageToolsHostRequest(method: string, params: unknown
   const endpoint = endpointId ? pageToolEndpoints.get(endpointId) : undefined;
 
   if (method === 'page_tools.list') {
-    if (!endpoint) return { tools: [] };
+    if (!endpoint || !await endpointHoldsToolsGrant(endpoint)) return { tools: [] };
     return { tools: await endpointToolListing(endpoint) };
   }
 
   if (method === 'page_tools.call') {
     if (!endpoint) return pageToolErrorResult('This page tool is no longer available');
+    // Checked before the budget, so a refused call spends none.
+    if (!await endpointHoldsToolsGrant(endpoint)) {
+      return pageToolErrorResult("The site no longer allows tool use (model:tools); this call was not run.");
+    }
     const name = isPlainRecord(params) && typeof params.name === 'string' ? params.name : '';
     const input = isPlainRecord(params) && isPlainRecord(params.arguments) ? params.arguments : {};
     if (endpoint.maxCalls !== undefined && endpoint.calls >= endpoint.maxCalls) {

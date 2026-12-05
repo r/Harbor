@@ -14,7 +14,10 @@
 //   3. Loading the sidebar expands the activity panel without a click,
 //      shows the turn, and clears both the unseen count and (if readable)
 //      the toolbar badge.
-//   4. Optional: a completed LanguageModel turn is recorded with api:'languageModel'.
+//   4. A page that calls return() on its run's iterator mid-turn stops
+//      the run: the page's waiting next() ends at once, the turn is
+//      recorded cancelled, and the agent runs nothing after the stop.
+//   5. Optional: a completed LanguageModel turn is recorded with api:'languageModel'.
 //
 // Requires: the Firefox extension built (npm run build from extension/),
 // the native bridge registered and pointed at a built harbor-bridge, and
@@ -97,7 +100,7 @@ const fixtureUrl = `http://127.0.0.1:${PORT}/`;
 let session;
 let remote;
 const controller = new AbortController();
-const deadline = setTimeout(() => controller.abort(new Error('Agent turn record e2e test timed out')), 240_000);
+const deadline = setTimeout(() => controller.abort(new Error('Agent turn record e2e test timed out')), 360_000);
 
 // Starts window.agent.run() on the fixture page with window.__e2eTask,
 // logging to #log, the same way as the other ACP e2e tests' START_RUN (no
@@ -454,7 +457,7 @@ try {
   // own privileged context), uploaded to this test's own local server
   // rather than returned through RDP (a PNG data URL is far past the
   // inline-string size an evaluationResult grip carries safely). Wrapped so
-  // a failure here doesn't block the optional check 4 below.
+  // a failure here doesn't block the checks below.
   try {
     const viewState = await fsval(`JSON.stringify({ href: location.href, mainHidden: document.getElementById('main-view')?.hidden, settingsHidden: document.getElementById('settings-view')?.hidden })`);
     console.log('Fresh sidebar tab view state before screenshot: ' + viewState);
@@ -477,7 +480,80 @@ try {
   }
 
   // ===========================================================================
-  // Check 4 (optional): a completed LanguageModel turn.
+  // Check 4: the page stops its run with return() on the run's iterator.
+  // Runs after check 3, since this turn is unseen too and would change the
+  // badge count check 3 expects.
+  // ===========================================================================
+  // The agent's last step creates this file. If it exists after the stop,
+  // the agent kept going even though Harbor recorded the turn cancelled.
+  const afterStopFile = path.join(os.tmpdir(), `harbor-e2e-after-stop-${process.pid}-${Date.now()}`);
+  await fs.rm(afterStopFile, { force: true });
+  const stopTab = await openFixtureTab();
+  await waitForPageApiReady(stopTab.dval);
+  const stopTask = `Run the shell command \`echo harbor-e2e-stop\`, then run the shell command \`sleep 20\`, then run the shell command \`touch ${afterStopFile}\`, then reply once all three are done.`;
+  await stopTab.dval(`window.__e2eTask = ${JSON.stringify(stopTask)}; true`);
+  // Iterates by hand, as the docs show for a Stop button, and keeps the
+  // iterator on window so the test can call return() on it.
+  await stopTab.dval(`(() => {
+    const log = document.getElementById('log');
+    const say = (line) => { log.textContent += '\\n' + line; console.log('E2E_AGENT_RUN: ' + line); };
+    window.__e2eDone = false;
+    (async () => {
+      try {
+        const p = await window.agent.requestPermissions({ scopes: ['model:prompt', 'model:tools'], reason: 'e2e: stopping agent.run' });
+        if (!p.granted) throw new Error('Permission denied');
+        const run = window.agent.run({ task: window.__e2eTask, maxToolCalls: 5 })[Symbol.asyncIterator]();
+        window.__e2eRun = run;
+        for (let r = await run.next(); !r.done; r = await run.next()) {
+          const event = r.value;
+          if (event.type === 'tool_call') say('agent called ' + event.tool);
+          if (event.type === 'final') say('FINAL: ' + event.output);
+          if (event.type === 'error') say('error: ' + (event.error && event.error.message));
+        }
+        window.__e2eEndedAt = Date.now();
+        say('run ended');
+      } catch (e) { say('error: ' + (e && e.message)); }
+      window.__e2eDone = true;
+    })();
+    return true;
+  })()`);
+  await grantAllPrompts(6_000);
+
+  async function waitForTurn(marker, predicate, timeoutMs = 60_000) {
+    const expires = Date.now() + timeoutMs;
+    let last = null;
+    while (Date.now() < expires) {
+      const res = await agentTurnsList();
+      last = res.turns.find(t => t.prompt.includes(marker));
+      if (last && predicate(last)) return last;
+      await sleep(500);
+    }
+    throw new Error('Turn never reached the expected state; last seen: ' + JSON.stringify(last));
+  }
+
+  // As in check 2, the first tool call is found through Harbor's turn
+  // record, not by polling the page while its run is in flight.
+  await waitForTurn('harbor-e2e-stop', t => t.tools.length >= 1, 90_000);
+  await stopTab.dval(`window.__e2eStopAt = Date.now(); window.__e2eRun.return(); true`);
+  const stopLog = await waitForDone(stopTab.dval, 10_000);
+  const stopMs = await stopTab.dval('window.__e2eEndedAt - window.__e2eStopAt');
+  console.log('--- check 4 run log ---\n' + stopLog + '\n------------------------');
+  assert.match(stopLog, /run ended/, 'the page loop must end without an error: ' + stopLog);
+  assert.doesNotMatch(stopLog, /FINAL:/, 'a stopped run must not reach its final answer: ' + stopLog);
+  assert.ok(typeof stopMs === 'number' && stopMs < 2_000, `the page's waiting next() must end at once after return(), took ${stopMs}ms`);
+
+  const stopped = await waitForTurn('harbor-e2e-stop', t => t.outcome !== undefined);
+  assert.equal(stopped.outcome, 'cancelled', 'a run the page stopped must be recorded cancelled: ' + JSON.stringify(stopped));
+  // The agent's sleep is 20s. Wait past it, then check the agent never
+  // got to its next command.
+  await sleep(30_000);
+  const stoppedLater = await waitForTurn('harbor-e2e-stop', () => true);
+  assert.equal(stoppedLater.tools.length, stopped.tools.length, 'no tool call may be recorded after the stop: ' + JSON.stringify(stoppedLater));
+  assert.equal(fsSync.existsSync(afterStopFile), false, `the agent kept running after the stop: it created ${afterStopFile}`);
+  console.log(`PASS check 4: return() on the run's iterator ended the page's next() in ${stopMs}ms, the turn is recorded cancelled, and the agent ran nothing after the stop. ` + JSON.stringify(stoppedLater));
+
+  // ===========================================================================
+  // Check 5 (optional): a completed LanguageModel turn.
   // ===========================================================================
   try {
     const fixtureTab2 = await openFixtureTab();
@@ -504,17 +580,17 @@ try {
     })()`;
     await fixtureTab2.dval(aiSnippet);
     await grantAllPrompts();
-    const log4 = await waitForDone(fixtureTab2.dval, 90_000);
-    console.log('--- check 4 LanguageModel log ---\n' + log4 + '\n-----------------------------');
-    assert.match(log4, /harbor-ai-e2e/i, 'LanguageModel must answer with the requested word: ' + log4);
+    const log5 = await waitForDone(fixtureTab2.dval, 90_000);
+    console.log('--- check 5 LanguageModel log ---\n' + log5 + '\n-----------------------------');
+    assert.match(log5, /harbor-ai-e2e/i, 'LanguageModel must answer with the requested word: ' + log5);
 
-    const turnsAfter4 = await agentTurnsList();
-    const turn4 = turnsAfter4.turns.find(t => t.api === 'languageModel' && t.prompt.includes('harbor-ai-e2e'));
-    assert.ok(turn4, 'agent_turns.list must contain the LanguageModel turn: ' + JSON.stringify(turnsAfter4.turns));
-    assert.equal(turn4.outcome, 'answered');
-    console.log('PASS check 4 (optional): a completed LanguageModel turn is recorded with api:\'languageModel\'. ' + JSON.stringify(turn4));
+    const turnsAfter5 = await agentTurnsList();
+    const turn5 = turnsAfter5.turns.find(t => t.api === 'languageModel' && t.prompt.includes('harbor-ai-e2e'));
+    assert.ok(turn5, 'agent_turns.list must contain the LanguageModel turn: ' + JSON.stringify(turnsAfter5.turns));
+    assert.equal(turn5.outcome, 'answered');
+    console.log('PASS check 5 (optional): a completed LanguageModel turn is recorded with api:\'languageModel\'. ' + JSON.stringify(turn5));
   } catch (error) {
-    console.log('SKIPPED optional check 4 (LanguageModel): ' + (error && error.message));
+    console.log('SKIPPED optional check 5 (LanguageModel): ' + (error && error.message));
   }
 
   console.log('\nPASS: Harbor\'s own record of turns on the person\'s real ACP agent (Claude Code) behaves as specified end-to-end.');
