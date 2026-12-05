@@ -20,7 +20,7 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 2. [Feature Flags](#feature-flags)
 3. [Detecting the API](#detecting-the-api)
 4. [LanguageModel API](#languagemodel-api)
-5. [Writing Assistance and Proofreader APIs](#writing-assistance-and-proofreader-apis)
+5. [Writing Assistance, Proofreader and Translation APIs](#writing-assistance-proofreader-and-translation-apis)
 6. [window.agent API](#windowagent-api)
    - [Permissions](#permissions)
    - [Tools](#tools)
@@ -208,13 +208,13 @@ When the person has chosen their own agent instead of Harbor's built-in model, t
 
 ---
 
-## Writing Assistance and Proofreader APIs
+## Writing Assistance, Proofreader and Translation APIs
 
-Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, and the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`, the same way it implements `LanguageModel`: by the real specs' shapes, not a Harbor-specific API. All four run on the exact backend `LanguageModel` runs on (the person's chosen agent, or a model Harbor reaches through the bridge) and share its `model:prompt` grant — a page that already has `model:prompt` for `LanguageModel` doesn't see a second prompt for these.
+Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`, and the [Translation API](https://github.com/webmachinelearning/translation-api)'s `Translator` and `LanguageDetector`, the same way it implements `LanguageModel`: by the real specs' shapes, not a Harbor-specific API. All six run on the exact backend `LanguageModel` runs on (the person's chosen agent, or a model Harbor reaches through the bridge) and share its `model:prompt` grant — a page that already has `model:prompt` for `LanguageModel` doesn't see a second prompt for these.
 
 Each is task-shaped rather than conversational: a call only sees its own `create()` options and that call's own input and `context` — Harbor never folds a previous call's input or output in itself. On the built-in model, that means no history at all: every call is exactly one system message plus one user message. On the person's own agent, Harbor still opens one ACP session per instance (so the agent sees Harbor's one steady identity, the way `LanguageModel` does) and phrases each call to it as its own independent task, not a turn in an ongoing conversation — but the agent itself keeps its own session/conversation state the way any ACP session does, and Harbor has no way to make it forget. So on that backend, a later call may still be colored by an earlier one through the agent's own memory of the session, even though Harbor itself sent it nothing but that call's own input.
 
-In Chrome, each follows the exact same native-deferral rule as `LanguageModel`: a page that already has a native `Summarizer`/`Writer`/`Rewriter`/`Proofreader` keeps it, unless the person's chosen backend means Harbor's own should run instead, in which case all five globals are replaced together.
+In Chrome, each follows the exact same native-deferral rule as `LanguageModel`: a page that already has a native `Summarizer`/`Writer`/`Rewriter`/`Proofreader`/`Translator`/`LanguageDetector` keeps it, unless the person's chosen backend means Harbor's own should run instead, in which case all seven globals are replaced together.
 
 ```javascript
 // Summarizer
@@ -239,6 +239,17 @@ const proofreader = await Proofreader.create();
 const { correctedInput, corrections } = await proofreader.proofread('I seen the dog yesterday.');
 // corrections: [{ startIndex, endIndex, correction }, ...]
 proofreader.destroy();
+
+// Translator
+const translator = await Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr' });
+const french = await translator.translate('Where is the train station?');
+translator.destroy();
+
+// LanguageDetector
+const detector = await LanguageDetector.create();
+const results = await detector.detect('Bonjour, comment allez-vous ?');
+// results: [{ detectedLanguage: 'fr', confidence: 0.92 }, { detectedLanguage: 'und', confidence: 0.08 }]
+detector.destroy();
 ```
 
 `Summarizer`, `Writer` and `Rewriter` also have `summarizeStreaming()`/`writeStreaming()`/`rewriteStreaming()` (each a `ReadableStream<string>` of plain-text deltas, readable with `for await`, matching `LanguageModel.promptStreaming()`), and `measureInputUsage()`/`inputQuota` (`inputQuota` is `Infinity`, matching `LanguageModel.inputQuota`, since there's no fixed context window to report).
@@ -247,9 +258,13 @@ proofreader.destroy();
 
 **Proofreader's `includeCorrectionTypes` and `includeCorrectionExplanations` are not supported.** A general-purpose model can't reliably classify a correction's grammatical type or explain its own correction the way a purpose-built proofreading model can, and Harbor would rather say so than guess. `availability()` reports `'unavailable'` and `create()` rejects with `NotSupportedError` whenever either option is `true`. Harbor computes `corrections` itself, as a text diff between the input and the model's corrected text — so corrections are always exact spans that reproduce the corrected text when applied, but are a best-effort proofread from a general-purpose model, not a dedicated grammar checker's output. Expect it to miss or over-correct more than a purpose-built tool would, especially on a small local model. Proofreader also has its own `correctionExplanationLanguage` attribute (a single BCP 47 tag, `null` until set) — accepted and exposed for spec completeness, but it has no effect on anything Harbor does, since explanations are refused in the first place.
 
-Any well-formed [BCP 47](https://www.rfc-editor.org/info/bcp47) language tag is accepted for `expectedInputLanguages`, `expectedContextLanguages`, `outputLanguage` and `correctionExplanationLanguage` — Harbor's backend is a general model, not a fixed set of supported languages, so there's no fixed allowlist to check against. A malformed tag rejects with the spec's own `RangeError`. `outputLanguage` (Summarizer/Writer/Rewriter only) is passed to the model as an instruction, not enforced structurally. `expectedInputLanguages`/`expectedContextLanguages`/`outputLanguage`/`correctionExplanationLanguage` are each `null` until the page sets them, per the specs.
+**Translator's `sourceLanguage` and `targetLanguage` are required.** `create()` rejects with `TypeError` if either is missing, and `RangeError` if either is malformed. Both must be well-formed BCP 47 tags, but Harbor places no other restriction on which pair — there's no fixed list of "supported" language pairs to check against, since the backend is a general model or agent, not a dedicated translation engine. An **identity arc** — `sourceLanguage` and `targetLanguage` naming the same language once canonicalized (so `en-US` → `en-GB`, or any tag to itself, counts, the same way the spec's own examples do) — is always `'available'`, even with no model or agent configured at all, and `translate()`/`translateStreaming()` on one return the input unchanged without ever calling a model: there's nothing to translate. The same is true of empty or whitespace-only input, for any language pair. Consent and the usual permission/policy checks still apply in both cases — Harbor never skips them just because a particular call happens not to need the model — and `create()` for an identity-arc `Translator` still opens a real agent session on the person's own backend, the same as any other instance. `sourceLanguage`/`targetLanguage` return exactly what the page passed in, uncanonicalized. The system prompt Harbor sends on a non-identity call names both languages, by tag and by their display name (via `Intl.DisplayNames`), and asks for the translation alone, with the input's formatting preserved — translation quality depends entirely on the backend, and a small local model will do noticeably worse than a frontier one or a capable agent.
 
-All four follow the same **Text Generation** feature flag as `LanguageModel`: off, `availability()` always resolves `'unavailable'` (never rejects); everything else refuses.
+**LanguageDetector's `expectedInputLanguages`** (a hint, not a restriction) **is validated the same way the other APIs' own is**: a well-formed BCP 47 tag list, `null` until set. `detect()` asks the backend for its own best guess as a small JSON object (a language tag mapped to a confidence number, for each language it considers, plus an `"unknown"` share) and Harbor then deterministically normalizes that reply into the spec's own result shape: malformed or non-numeric entries are dropped, duplicate tags that canonicalize to the same one are merged, every value is clamped to `[0, 1]` and rescaled so the language confidences plus `unknown` sum to exactly 1, then the spec's own [result algorithm](https://github.com/webmachinelearning/translation-api#the-languagedetector-interface) is applied unchanged (sorted by confidence, descending, until either an entry scores at or below `unknown`'s own share or cumulative confidence reaches 0.99), with `{ detectedLanguage: 'und', confidence: <unknown's share> }` always appended last. A reply Harbor can't parse as that JSON shape at all becomes `[{ detectedLanguage: 'und', confidence: 1 }]` — "no idea" is itself an honest answer — and empty/whitespace-only input gets the same answer without ever asking the backend. `detect()` has no streaming form, matching the spec. As with Proofreader's corrections, detection quality is only as good as the backend: expect a small local model to be noticeably less reliable on short, ambiguous or mixed-language text than a frontier model or capable agent.
+
+Any well-formed [BCP 47](https://www.rfc-editor.org/info/bcp47) language tag is accepted for `expectedInputLanguages`, `expectedContextLanguages`, `outputLanguage`, `correctionExplanationLanguage`, `sourceLanguage` and `targetLanguage` — Harbor's backend is a general model, not a fixed set of supported languages, so there's no fixed allowlist to check against. A malformed tag rejects with the spec's own `RangeError`. `outputLanguage` (Summarizer/Writer/Rewriter only) is passed to the model as an instruction, not enforced structurally. `expectedInputLanguages`/`expectedContextLanguages`/`outputLanguage`/`correctionExplanationLanguage` are each `null` until the page sets them, per the specs.
+
+All six follow the same **Text Generation** feature flag as `LanguageModel`: off, `availability()` always resolves `'unavailable'` (never rejects, except for a `Translator` identity arc, which calls no model and so isn't gated by it at all); everything else refuses.
 
 ---
 

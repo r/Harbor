@@ -1,4 +1,5 @@
-// globalThis.Summarizer / Writer / Rewriter / Proofreader.
+// globalThis.Summarizer / Writer / Rewriter / Proofreader / Translator /
+// LanguageDetector.
 //
 // Drives the real extension in a fresh Firefox profile with an RDP
 // evaluate-and-poll pattern, clicking Harbor's real permission prompt for
@@ -207,11 +208,14 @@ try {
 
   const page = await pageEval(ORIGIN);
 
-  // --- availability() for all four should answer without ever opening a
+  // --- availability() for all six should answer without ever opening a
   // prompt. Right after Firefox starts, the native bridge may not have
   // connected yet, and availability() honestly reports "unavailable" until
   // it has; with no agent selected nothing else makes Harbor ready. So ask
-  // again for a few seconds before concluding there's no model.
+  // again for a few seconds before concluding there's no model. Translator
+  // is asked about a non-identity pair here (en->fr), not an identity arc —
+  // an identity arc would report "available" even before the bridge is
+  // ready, which wouldn't prove anything about real readiness.
   await page(`
     window.__e2e = null;
     (async () => {
@@ -221,6 +225,8 @@ try {
           writer: await Writer.availability(),
           rewriter: await Rewriter.availability(),
           proofreader: await Proofreader.availability(),
+          translator: await Translator.availability({ sourceLanguage: 'en', targetLanguage: 'fr' }),
+          languageDetector: await LanguageDetector.availability(),
         });
         let results = await ask();
         for (let i = 0; i < 15 && Object.values(results).some((r) => r !== 'available'); i++) {
@@ -242,7 +248,7 @@ try {
       );
     }
   }
-  console.log("PASS: Summarizer/Writer/Rewriter/Proofreader.availability() all report 'available'.");
+  console.log("PASS: Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector.availability() all report 'available'.");
 
   // --- Summarizer: create() + summarize() with a real model answer.
   await page(`
@@ -358,6 +364,69 @@ try {
   assert.equal(unsupportedState.createErrorName, 'NotSupportedError', 'the rejection must be NotSupportedError: ' + unsupportedState.createErrorName);
   console.log('PASS: Proofreader correctly refuses includeCorrectionTypes (NotSupportedError).');
 
+  // --- Translator: create() + translate() with a real model answer,
+  // en -> fr.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const translator = await Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr' });
+        const french = await translator.translate('Where is the train station?');
+        translator.destroy();
+        window.__e2e = { done: true, type: typeof french, length: french.length, french };
+      } catch (e) { window.__e2e = { done: true, error: e.message, name: e.name }; }
+    })();
+    true
+  `);
+  const translatorState = await settle(page, agentId ? 90_000 : 60_000);
+  assert.equal(translatorState.error, undefined, 'Translator failed: ' + translatorState.error);
+  assert.equal(translatorState.type, 'string', 'translate() must resolve to a string');
+  assert.ok(translatorState.length > 0, 'translate() must return a non-empty reply');
+  console.log(`PASS: Translator.translate() returned a real translation: ${JSON.stringify(translatorState.french)}`);
+
+  // --- Translator: an identity arc (en-US -> en-GB) must return the input
+  // unchanged, with no model call — proven here by it answering instantly,
+  // even before this test knows whether a model/agent is configured at all.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const availability = await Translator.availability({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+        const translator = await Translator.create({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+        const identity = await translator.translate('Check the colour of the tyres.');
+        translator.destroy();
+        window.__e2e = { done: true, availability, identity };
+      } catch (e) { window.__e2e = { done: true, error: e.message, name: e.name }; }
+    })();
+    true
+  `);
+  const identityState = await settle(page, 15_000);
+  assert.equal(identityState.error, undefined, 'Translator identity-arc check failed: ' + identityState.error);
+  assert.equal(identityState.availability, 'available', 'an identity arc must report "available"');
+  assert.equal(identityState.identity, 'Check the colour of the tyres.', 'an identity-arc translate() must return the input unchanged');
+  console.log('PASS: Translator identity arc (en-US -> en-GB) returns the input unchanged.');
+
+  // --- LanguageDetector: create() + detect() with a real model answer —
+  // a French sentence should rank "fr" first.
+  await page(`
+    window.__e2e = null;
+    (async () => {
+      try {
+        const detector = await LanguageDetector.create();
+        const results = await detector.detect("Bonjour, comment allez-vous aujourd'hui ?");
+        detector.destroy();
+        window.__e2e = { done: true, isArray: Array.isArray(results), results };
+      } catch (e) { window.__e2e = { done: true, error: e.message, name: e.name }; }
+    })();
+    true
+  `);
+  const detectorState = await settle(page, agentId ? 90_000 : 60_000);
+  assert.equal(detectorState.error, undefined, 'LanguageDetector failed: ' + detectorState.error);
+  assert.ok(detectorState.isArray, 'detect() must resolve to an array');
+  assert.ok(detectorState.results.length > 0, 'detect() must return at least one result');
+  assert.equal(detectorState.results[0].detectedLanguage, 'fr', `a French sentence should rank "fr" first, got: ${JSON.stringify(detectorState.results)}`);
+  console.log(`PASS: LanguageDetector.detect() ranked "fr" first: ${JSON.stringify(detectorState.results)}`);
+
   // --- destroy(): a later call must reject, not hang.
   await page(`
     window.__e2e = null;
@@ -383,7 +452,7 @@ try {
 
   assert.deepEqual(pageErrors, [], 'no uncaught page errors: ' + JSON.stringify(pageErrors));
 
-  console.log(`PASS: Summarizer/Writer/Rewriter/Proofreader work in Firefox${agentId ? ` (agent: ${agentId})` : ' (built-in model)'}.`);
+  console.log(`PASS: Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector work in Firefox${agentId ? ` (agent: ${agentId})` : ' (built-in model)'}.`);
 } finally {
   clearTimeout(deadline);
   if (!keepOpen) await session?.close();

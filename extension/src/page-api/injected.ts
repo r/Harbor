@@ -1481,30 +1481,39 @@ class LanguageModelImpl extends EventTarget {
 }
 
 // =============================================================================
-// Writing Assistance APIs: Summarizer, Writer, Rewriter, Proofreader
+// Writing Assistance and Translation APIs: Summarizer, Writer, Rewriter,
+// Proofreader, Translator, LanguageDetector
 //
 // Implements https://github.com/webmachinelearning/writing-assistance-apis
-// (Summarizer, Writer, Rewriter) and
-// https://github.com/webmachinelearning/proofreader-api (Proofreader). All
-// four run on the same backend LanguageModel does, under the same
-// `model:prompt` permission, and reuse LanguageModel's own error mapping
-// (`harborErrorToDOMException`/`toLanguageModelError`, above) and stream
-// plumbing (`createStreamIterable`). Unlike LanguageModel, an instance is
-// task-shaped and stateless: there's no append()/clone(), and no
-// conversation history — see handlers/writing-assistance-handlers.ts's
+// (Summarizer, Writer, Rewriter), https://github.com/webmachinelearning/proofreader-api
+// (Proofreader) and https://github.com/webmachinelearning/translation-api
+// (Translator, LanguageDetector — the latter spec depends on and reuses
+// the former's shared "supporting" infrastructure, so all six are one
+// family here too). All six run on the same backend LanguageModel does,
+// under the same `model:prompt` permission, and reuse LanguageModel's own
+// error mapping (`harborErrorToDOMException`/`toLanguageModelError`, above)
+// and stream plumbing (`createStreamIterable`). Unlike LanguageModel, an
+// instance is task-shaped and stateless: there's no append()/clone(), and
+// no conversation history — see handlers/writing-assistance-handlers.ts's
 // header for what "stateless" means on each backend.
 //
-// The four classes are deliberately thin: validation, option storage and
+// The six classes are deliberately thin: validation, option storage and
 // the actual request/response/streaming logic are shared functions below,
 // keyed off a small per-instance state object (`waState`, a WeakMap — not
 // private class fields, so the shared functions can operate on any of the
-// four without belonging to one class's own prototype). Each class defines
+// six without belonging to one class's own prototype). Each class defines
 // only its own IDL-declared members, each a short call into a shared
 // function, so its own prototype's shape still matches what the spec
 // declares for it (checked by this file's own IDL-surface tests).
+// Translator's own create()/availability()/translate(Streaming) are their
+// own functions rather than the shared waCreate/waAvailability/waRun, since
+// its required sourceLanguage/targetLanguage and identity-arc/empty-input
+// short-circuit don't fit those; LanguageDetector's do fit, and reuse them
+// directly — see the comment at Translator/LanguageDetector's own section,
+// below the four writing-assistance classes.
 // =============================================================================
 
-type WritingAssistanceApiName = 'summarizer' | 'writer' | 'rewriter' | 'proofreader';
+type WritingAssistanceApiName = 'summarizer' | 'writer' | 'rewriter' | 'proofreader' | 'translator' | 'languageDetector';
 
 interface WritingAssistanceCallOptions {
   context?: string;
@@ -1532,6 +1541,11 @@ interface WritingAssistanceCreateOptions {
   // api that actually has it, exactly as a real WebIDL dictionary would
   // ignore a member it doesn't declare, on any of the four.
   correctionExplanationLanguage?: string;
+  // Translator only (TranslatorCreateCoreOptions) — required there,
+  // validated in translatorRequiredLanguages, not in normalizeWAOptions
+  // (which the other five APIs' create() still go through unchanged).
+  sourceLanguage?: string;
+  targetLanguage?: string;
   signal?: AbortSignal;
   monitor?: (monitor: EventTarget) => void;
 }
@@ -1567,6 +1581,14 @@ interface NormalizedWAOptions {
   // this to be the language of yet. Accepted and exposed anyway, since the
   // draft declares the attribute unconditionally.
   correctionExplanationLanguage?: string;
+  // Translator only — the page's *original* sourceLanguage/targetLanguage
+  // inputs, not best-fit-matched or otherwise canonicalized: the spec
+  // requires Translator.prototype.sourceLanguage/targetLanguage to return
+  // exactly what create() was given (translation-api's own note on
+  // "compute translator options availability"). translatorIdentityArc()
+  // canonicalizes its own copies at check time instead of mutating these.
+  sourceLanguage?: string;
+  targetLanguage?: string;
 }
 
 interface WAInstanceState extends NormalizedWAOptions {
@@ -1624,6 +1646,51 @@ function normalizeLanguageTag(value: unknown, member: string): string | undefine
   if (typeof value !== 'string') throw new TypeError(`${member} must be a string`);
   if (!isWellFormedLanguageTag(value)) throw new RangeError(`"${value}" is not a well-formed BCP 47 language tag`);
   return value;
+}
+
+/**
+ * Translator.create()/availability()'s own required `sourceLanguage`/
+ * `targetLanguage` — `TranslatorCreateCoreOptions` declares both
+ * `required`, so WebIDL itself throws a `TypeError` for a missing one
+ * before any algorithm steps run; a present-but-malformed tag is instead
+ * the shared [=validate and canonicalize language tags=] algorithm's own
+ * `RangeError` (writing-assistance-apis#supporting). Used by both create()
+ * (which must throw synchronously-shaped errors) and availability() (which
+ * instead catches these and reports "unavailable" — see
+ * translatorAvailability).
+ */
+function translatorRequiredLanguages(options: WritingAssistanceCreateOptions): { sourceLanguage: string; targetLanguage: string } {
+  if (options.sourceLanguage === undefined) throw new TypeError('sourceLanguage is required');
+  if (options.targetLanguage === undefined) throw new TypeError('targetLanguage is required');
+  if (typeof options.sourceLanguage !== 'string') throw new TypeError('sourceLanguage must be a string');
+  if (typeof options.targetLanguage !== 'string') throw new TypeError('targetLanguage must be a string');
+  if (!isWellFormedLanguageTag(options.sourceLanguage)) throw new RangeError(`"${options.sourceLanguage}" is not a well-formed BCP 47 language tag`);
+  if (!isWellFormedLanguageTag(options.targetLanguage)) throw new RangeError(`"${options.targetLanguage}" is not a well-formed BCP 47 language tag`);
+  return { sourceLanguage: options.sourceLanguage, targetLanguage: options.targetLanguage };
+}
+
+/**
+ * A simplified form of the spec's "language arc can be fulfilled by the
+ * identity translation" (translation-api#translator-availability):
+ * instead of full BCP-47 best-fit matching, Harbor compares each tag's own
+ * primary language subtag once both are canonicalized (so "en-US" and
+ * "en-GB" are an identity arc, matching the spec's own example, as are two
+ * copies of the same tag). A malformed tag (which shouldn't reach here —
+ * both callers validate first) is never an identity arc.
+ */
+function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
+  try {
+    const sourceTag = new Intl.Locale(Intl.getCanonicalLocales(sourceLanguage)[0]).language;
+    const targetTag = new Intl.Locale(Intl.getCanonicalLocales(targetLanguage)[0]).language;
+    return sourceTag === targetTag;
+  } catch {
+    return false;
+  }
+}
+
+/** Translator.translate()/translateStreaming(): the spec's own "no translatable content" rule (empty, or only whitespace/control characters) — kept simple, since a general model gets nothing useful from such input either way. */
+function isEmptyTranslatableInput(input: string): boolean {
+  return input.trim().length === 0;
 }
 
 function normalizeEnum(value: unknown, allowed: readonly string[], fallback: string, member: string): string {
@@ -2083,6 +2150,227 @@ class ProofreaderImpl extends EventTarget {
     // passing `options` itself through.
     options = options ?? {};
     return waRun(this, input, { signal: options.signal }) as Promise<ProofreadResult>;
+  }
+
+  destroy(): void {
+    waDestroy(this);
+  }
+}
+
+// =============================================================================
+// Translator / LanguageDetector
+//
+// https://github.com/webmachinelearning/translation-api. Both share the
+// writing-assistance infrastructure above (waState, waTrackedSignal,
+// waDestroy, sendRequest's `writingAssistance.*` message types, the same
+// `model:prompt` consent, per-call re-check, policy, audit and Text
+// Generation gate, agent-session lifecycle, null-options and
+// signal/monitor handling) with `api: 'translator' | 'languageDetector'`.
+// translatorAvailability/translatorCreate/translatorTranslate(Streaming)
+// are their own functions (not waAvailability/waCreate/waRun) only because
+// Translator's own validation and identity-arc/empty-input short-circuit
+// differ; LanguageDetector reuses waAvailability/waCreate/waRun/
+// waMeasureInputUsage/waDestroy directly — its own create()/availability()
+// have no required fields, and detect() is just a waRun() whose result
+// happens to be an array instead of a string.
+// =============================================================================
+
+interface LanguageDetectionResult {
+  detectedLanguage: string;
+  confidence: number;
+}
+
+/**
+ * Translator.availability()'s own steps
+ * (translation-api#translator-availability): validate first (a malformed
+ * tag reports "unavailable" here, never throws — see
+ * normalizeWAOptions/waAvailability's own comment for why Harbor's
+ * availability() never throws, even though the spec's shared "compute AI
+ * model availability" algorithm runs validation synchronously before
+ * wrapping the rest in a promise); an identity arc is always "available",
+ * with no round trip, even with no model or agent configured at all —
+ * Harbor's identity translation never needs one. Otherwise this is exactly
+ * waAvailability('translator', ...)'s own round trip.
+ */
+async function translatorAvailability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+  options = options ?? {};
+  let languages: { sourceLanguage: string; targetLanguage: string };
+  try {
+    languages = translatorRequiredLanguages(options);
+  } catch {
+    return 'unavailable';
+  }
+  if (translatorIdentityArc(languages.sourceLanguage, languages.targetLanguage)) return 'available';
+  try {
+    return await sendRequest<Availability>('writingAssistance.availability', { api: 'translator', ...languages });
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
+ * Translator.create() (translation-api#translator-creation): sourceLanguage/targetLanguage
+ * are required (translatorRequiredLanguages throws TypeError/RangeError,
+ * becoming a rejection since this function, like waCreate, is async).
+ * Unlike availability(), create() always goes through consent/policy/flag
+ * checks on the backend, even for an identity arc — translate() itself is
+ * what skips the model call for one, not create() (settled decision: an
+ * identity-arc Translator is still a real instance a page had to get
+ * consent to create).
+ */
+async function translatorCreate(options: WritingAssistanceCreateOptions = {}): Promise<TranslatorImpl> {
+  options = options ?? {};
+  if (options.signal?.aborted) throw options.signal.reason;
+  const { sourceLanguage, targetLanguage } = translatorRequiredLanguages(options);
+  const normalized: NormalizedWAOptions = {
+    sourceLanguage,
+    targetLanguage,
+    includeCorrectionTypes: false,
+    includeCorrectionExplanations: false,
+  };
+
+  if (typeof options.monitor === 'function') {
+    try {
+      options.monitor(new EventTarget());
+    } catch (e) {
+      dwarn('translator create monitor callback threw', e);
+    }
+  }
+
+  try {
+    // See waCreate()'s own comment: the field is `sessionId`, matching
+    // LanguageModel.create()'s response shape, for the same reason.
+    const result = await sendRequest<{ sessionId: string }>('writingAssistance.create', { api: 'translator', sourceLanguage, targetLanguage }, options.signal);
+    const instance = new TranslatorImpl(WRITING_ASSISTANCE_INTERNAL, result.sessionId, normalized);
+    options.signal?.addEventListener('abort', () => instance.destroy(), { once: true });
+    return instance;
+  } catch (e) {
+    throw toLanguageModelError(e, options.signal);
+  }
+}
+
+/**
+ * Translator.prototype.translate()/translateStreaming()'s own shared
+ * short-circuit: empty/whitespace-only input, or an identity arc, returns
+ * the input unchanged with no round trip at all (translation-api's own
+ * `translate` algorithm, step "the resulting translation should be
+ * input"). `waRun`'s own destroyed/signal/type checks are replicated here
+ * first, since that decision has to be made before calling it.
+ */
+function translatorShortCircuit(instance: object, input: unknown, options: WritingAssistanceCallOptions): string | null {
+  const state = waState.get(instance)!;
+  if (state.destroyed) throw state.destroyedReason;
+  if (options.signal?.aborted) throw options.signal.reason;
+  if (typeof input !== 'string') throw new TypeError('input must be a string');
+  if (isEmptyTranslatableInput(input) || translatorIdentityArc(state.sourceLanguage!, state.targetLanguage!)) return input;
+  return null;
+}
+
+async function translatorTranslate(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
+  options = options ?? {};
+  const shortCircuit = translatorShortCircuit(instance, input, options);
+  if (shortCircuit !== null) return shortCircuit;
+  return waRun(instance, input, options) as Promise<string>;
+}
+
+function translatorTranslateStreaming(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+  options = options ?? {};
+  let shortCircuit: string | null;
+  try {
+    shortCircuit = translatorShortCircuit(instance, input, options);
+  } catch (e) {
+    return new ReadableStream<string>({ start: (controller) => controller.error(e) });
+  }
+  if (shortCircuit !== null) {
+    return new ReadableStream<string>({
+      start(controller) {
+        controller.enqueue(shortCircuit as string);
+        controller.close();
+      },
+    });
+  }
+  return waRunStreaming(instance, input, options);
+}
+
+class TranslatorImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'translator', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return translatorAvailability(options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<TranslatorImpl> {
+    return translatorCreate(options);
+  }
+
+  // The page's own original inputs, unmodified — see NormalizedWAOptions's
+  // own comment on why these aren't best-fit-matched or canonicalized.
+  get sourceLanguage(): string { return waState.get(this)!.sourceLanguage!; }
+  get targetLanguage(): string { return waState.get(this)!.targetLanguage!; }
+  get inputQuota(): number { return Infinity; }
+
+  async translate(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
+    return translatorTranslate(this, input, options);
+  }
+
+  translateStreaming(input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+    return translatorTranslateStreaming(this, input, options);
+  }
+
+  async measureInputUsage(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+    return waMeasureInputUsage(this, input, options);
+  }
+
+  destroy(): void {
+    waDestroy(this);
+  }
+}
+
+/**
+ * LanguageDetector.prototype.detect()'s own short-circuit for empty/
+ * whitespace input: the spec (translation-api#language-detector-algorithm)
+ * doesn't require one, but is silent on the case, so Harbor skips the
+ * round trip and reports "und" at full confidence — the same answer an
+ * unparseable model reply gets (see language-detection.ts).
+ */
+async function languageDetectorDetect(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<LanguageDetectionResult[]> {
+  options = options ?? {};
+  const state = waState.get(instance)!;
+  if (state.destroyed) throw state.destroyedReason;
+  if (options.signal?.aborted) throw options.signal.reason;
+  if (typeof input !== 'string') throw new TypeError('input must be a string');
+  if (input.trim().length === 0) return [{ detectedLanguage: 'und', confidence: 1 }];
+  return waRun(instance, input, options) as Promise<LanguageDetectionResult[]>;
+}
+
+class LanguageDetectorImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'languageDetector', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return waAvailability('languageDetector', options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<LanguageDetectorImpl> {
+    return waCreate('languageDetector', options, (id, normalized) => new LanguageDetectorImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
+  }
+
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get inputQuota(): number { return Infinity; }
+
+  async detect(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<LanguageDetectionResult[]> {
+    return languageDetectorDetect(this, input, options);
+  }
+
+  async measureInputUsage(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+    return waMeasureInputUsage(this, input, options);
   }
 
   destroy(): void {
@@ -3436,8 +3724,8 @@ try {
   // scripting.registerContentScripts call (chrome-injection.ts), sets
   // this property on `window` when the person's chosen backend means
   // Harbor's own globals — LanguageModel, and, the same way below,
-  // Summarizer/Writer/Rewriter/Proofreader — should replace Chrome's
-  // native ones on this page. Read it and delete it as the very first
+  // Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector —
+  // should replace Chrome's native ones on this page. Read it and delete it as the very first
   // thing this registration block does, before anything else below can
   // run: both scripts run at document_start, strictly before any page
   // script gets a turn, so this never survives long enough for a page to
@@ -3480,8 +3768,8 @@ try {
     console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
   }
 
-  // Summarizer/Writer/Rewriter/Proofreader follow the exact same rule as
-  // LanguageModel just above, reusing the same marker (it's generic —
+  // Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector
+  // follow the exact same rule as LanguageModel just above, reusing the same marker (it's generic —
   // "override: yes" — not specific to LanguageModel) and the same
   // non-configurable-property fallback inside safeDefineProperty: a native
   // implementation already present is left alone, unless the person's
@@ -3491,6 +3779,8 @@ try {
     ['Writer', WriterImpl],
     ['Rewriter', RewriterImpl],
     ['Proofreader', ProofreaderImpl],
+    ['Translator', TranslatorImpl],
+    ['LanguageDetector', LanguageDetectorImpl],
   ] as const) {
     const existing = (window as unknown as Record<string, unknown>)[globalName];
     if (existing === undefined || existing === null) {

@@ -637,9 +637,9 @@ if (await LanguageModel.availability() !== 'unavailable') {
 
 ---
 
-## Summarizer, Writer, Rewriter, Proofreader
+## Summarizer, Writer, Rewriter, Proofreader, Translator, LanguageDetector
 
-Alongside `LanguageModel`, Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, and the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader` — real Web IDL implementations, not Harbor-specific ones. All four run on the same backend `LanguageModel` does and share its `model:prompt` grant. See [docs/WEB_AGENTS_API.md](WEB_AGENTS_API.md#writing-assistance-and-proofreader-apis) for the full shape, including Proofreader's limits (no `includeCorrectionTypes`/`includeCorrectionExplanations`, no `outputLanguage`).
+Alongside `LanguageModel`, Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`, and the [Translation API](https://github.com/webmachinelearning/translation-api)'s `Translator` and `LanguageDetector` — real Web IDL implementations, not Harbor-specific ones. All six run on the same backend `LanguageModel` does and share its `model:prompt` grant. See [docs/WEB_AGENTS_API.md](WEB_AGENTS_API.md#writing-assistance-proofreader-and-translation-apis) for the full shape, including Proofreader's limits (no `includeCorrectionTypes`/`includeCorrectionExplanations`, no `outputLanguage`), Translator's identity-arc short circuit, and LanguageDetector's confidence-list result.
 
 ---
 

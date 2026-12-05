@@ -190,8 +190,8 @@ function connectPort(origin = ORIGIN, tabId = nextTabId++) {
   };
 }
 
-async function createInstance(port: ReturnType<typeof connectPort>, api = 'writer') {
-  const created = await port.request('writingAssistance.create', { api });
+async function createInstance(port: ReturnType<typeof connectPort>, api = 'writer', extraPayload: Record<string, unknown> = {}) {
+  const created = await port.request('writingAssistance.create', { api, ...extraPayload });
   expect(created.ok, created.error?.message).toBe(true);
   const instanceId = (created.result as { sessionId: string }).sessionId;
   const { isAcpTextSession } = await import('../acp-text-session-registry');
@@ -267,6 +267,132 @@ describe('writingAssistance on the ACP backend, through the real port', () => {
     const { Audit } = await import('../../policy/audit');
     const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.agent', effect: 'deny' });
     expect(records.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Translator on the ACP backend, through the real port', () => {
+  it("translate() of an identity arc never opens a prompt turn with the agent, even on the ACP backend — the short circuit is backend-agnostic", async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    let promptCalled = false;
+    registerFakeAgent({ onPrompt: async () => { promptCalled = true; return { stopReason: 'end_turn' }; } });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+
+    const reply = await port.request('writingAssistance.run', { api: 'translator', instanceId, input: 'colour check' });
+    expect(reply.ok).toBe(true);
+    expect(reply.result).toBe('colour check');
+    expect(promptCalled).toBe(false);
+  });
+
+  it('translate() of a non-identity pair reaches the agent for its reply', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    let promptInput: unknown;
+    registerFakeAgent({
+      onPrompt: async (ctx) => {
+        const prompt = (ctx as unknown as { params: { prompt: Array<{ text: string }> } }).params.prompt;
+        promptInput = prompt?.map((block) => block.text).join('\n');
+        return { stopReason: 'end_turn' };
+      },
+    });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'translator', { sourceLanguage: 'en', targetLanguage: 'fr' });
+
+    const reply = await port.request('writingAssistance.run', { api: 'translator', instanceId, input: 'hello' });
+    expect(reply.ok).toBe(true);
+    expect(String(promptInput)).toContain('hello');
+  });
+
+  it("denies a non-identity translate() with ERR_PERMISSION_DENIED, never sends session/prompt, and audits the deny — the identity short circuit doesn't bypass this", async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    let promptCalled = false;
+    registerFakeAgent({ onPrompt: async () => { promptCalled = true; return { stopReason: 'end_turn' }; } });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'translator', { sourceLanguage: 'en', targetLanguage: 'fr' });
+
+    await denyAgentPrompts();
+    const reply = await port.request('writingAssistance.run', { api: 'translator', instanceId, input: 'hello' });
+    expect(reply.ok).toBe(false);
+    expect(reply.error?.code).toBe('ERR_PERMISSION_DENIED');
+    expect(promptCalled).toBe(false);
+
+    const { Audit } = await import('../../policy/audit');
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.agent', effect: 'deny' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it('create() for an identity-arc Translator still opens a real agent session (consent and the agent session are never skipped for identity)', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
+    const port = connectPort();
+    // createInstance() itself already asserts isAcpTextSession(instanceId)
+    // is true — this test's point is that that holds for an identity arc too.
+    await createInstance(port, 'translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+  });
+});
+
+describe('LanguageDetector on the ACP backend, through the real port', () => {
+  it('detect() sends the input to the agent and returns its parsed reply', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'languageDetector');
+
+    // The fake agent above replies with nothing (no session/update chunks),
+    // so promptAcpTextSession's own text is empty — detect() still returns
+    // a well-formed result (unparseable output is "und" at full
+    // confidence), proving this reaches the agent at all without crashing.
+    const reply = await port.request('writingAssistance.run', { api: 'languageDetector', instanceId, input: 'Bonjour le monde' });
+    expect(reply.ok).toBe(true);
+    expect(reply.result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+  });
+
+  it('detect() of empty input never opens a prompt turn with the agent', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    let promptCalled = false;
+    registerFakeAgent({ onPrompt: async () => { promptCalled = true; return { stopReason: 'end_turn' }; } });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'languageDetector');
+
+    const reply = await port.request('writingAssistance.run', { api: 'languageDetector', instanceId, input: '   ' });
+    expect(reply.ok).toBe(true);
+    expect(reply.result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+    expect(promptCalled).toBe(false);
+  });
+
+  it('denies detect() with ERR_PERMISSION_DENIED, never sends session/prompt, and audits the deny', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    let promptCalled = false;
+    registerFakeAgent({ onPrompt: async () => { promptCalled = true; return { stopReason: 'end_turn' }; } });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'languageDetector');
+
+    await denyAgentPrompts();
+    const reply = await port.request('writingAssistance.run', { api: 'languageDetector', instanceId, input: 'Bonjour' });
+    expect(reply.ok).toBe(false);
+    expect(reply.error?.code).toBe('ERR_PERMISSION_DENIED');
+    expect(promptCalled).toBe(false);
+
+    const { Audit } = await import('../../policy/audit');
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.agent', effect: 'deny' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it('runStreaming() refuses LanguageDetector with ERR_NOT_SUPPORTED — it has no streaming form, on either backend', async () => {
+    await setAgentBackend();
+    await grantPrompting();
+    registerFakeAgent({ onPrompt: async () => ({ stopReason: 'end_turn' }) });
+    const port = connectPort();
+    const instanceId = await createInstance(port, 'languageDetector');
+
+    const { terminal } = await port.requestStream('writingAssistance.runStreaming', { api: 'languageDetector', instanceId, input: 'Bonjour' });
+    expect(terminal.event?.error?.code).toBe('ERR_NOT_SUPPORTED');
   });
 });
 

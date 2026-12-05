@@ -150,7 +150,7 @@ describe('create() consent path', () => {
   });
 
   it('rejects an unknown api value', async () => {
-    const res = await handleWritingAssistanceCreate(ctx('writingAssistance.create', { api: 'translator' }));
+    const res = await handleWritingAssistanceCreate(ctx('writingAssistance.create', { api: 'frobnicator' }));
     expect((res as { ok: boolean }).ok).toBe(false);
   });
 });
@@ -326,5 +326,143 @@ describe('instance isolation across apis', () => {
     const res = await run('writer', sessionId, 'text');
     expect(res.ok).toBe(false);
     expect(res.error?.code).toBe('ERR_SESSION_NOT_FOUND');
+  });
+});
+
+describe('Translator: required fields', () => {
+  it('rejects create() missing sourceLanguage', async () => {
+    const res = await create('translator', { targetLanguage: 'fr' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('rejects create() missing targetLanguage', async () => {
+    const res = await create('translator', { sourceLanguage: 'en' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('rejects a malformed sourceLanguage/targetLanguage', async () => {
+    expect((await create('translator', { sourceLanguage: 'not a tag!!', targetLanguage: 'fr' })).ok).toBe(false);
+    expect((await create('translator', { sourceLanguage: 'en', targetLanguage: 'not a tag!!' })).ok).toBe(false);
+  });
+
+  it('rejects sourceLanguage/targetLanguage given to an api other than translator', async () => {
+    const res = await create('summarizer', { sourceLanguage: 'en', targetLanguage: 'fr' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('expectedInputLanguages given to translator — a field it has no IDL member for — is simply never read, not rejected (the same forgiving-dictionary stance Proofreader\'s own outputLanguage gets)', async () => {
+    const res = await create('translator', { sourceLanguage: 'en', targetLanguage: 'fr', expectedInputLanguages: ['en'] });
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe('Translator.availability: the identity arc never reaches checkAvailability', () => {
+  it('reports "available" for an identity arc without calling system.getCapabilities at all', async () => {
+    const { harborRequest } = await import('../harbor-core');
+    vi.mocked(harborRequest).mockClear();
+    const res = await handleWritingAssistanceAvailability(
+      ctx('writingAssistance.availability', { api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' }),
+    );
+    expect((res as { ok: boolean; result?: string }).result).toBe('available');
+    expect(harborRequest).not.toHaveBeenCalledWith('system.getCapabilities');
+  });
+
+  it('a non-identity pair does reach the real "is a model configured" check', async () => {
+    const { harborRequest } = await import('../harbor-core');
+    vi.mocked(harborRequest).mockClear();
+    const res = await handleWritingAssistanceAvailability(
+      ctx('writingAssistance.availability', { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' }),
+    );
+    expect((res as { ok: boolean; result?: string }).result).toBe('available');
+    expect(harborRequest).toHaveBeenCalledWith('system.getCapabilities');
+  });
+
+  it('create() for an identity arc skips the "is a model configured" check too, but still asks for consent', async () => {
+    const { harborRequest } = await import('../harbor-core');
+    vi.mocked(harborRequest).mockClear();
+    const res = await create('translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    expect(res.ok).toBe(true);
+    expect(harborRequest).not.toHaveBeenCalledWith('system.getCapabilities');
+    const { ensureConsent } = await import('../handlers/permission-handlers');
+    expect(vi.mocked(ensureConsent)).toHaveBeenCalledWith(expect.anything(), 'model:prompt', expect.stringContaining('Translator'));
+  });
+});
+
+describe('Translator.prototype.translate(): the background\'s own identity/empty short circuit', () => {
+  it("translate() of an identity arc returns the input unchanged without calling llm.chat", async () => {
+    const { sessionId } = (await create('translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' })).result!;
+    const res = await run('translator', sessionId, 'colour check');
+    expect(res.ok).toBe(true);
+    expect(res.result).toBe('colour check');
+    expect(llm.calls).toHaveLength(0);
+  });
+
+  it('translate() of empty/whitespace input returns it unchanged without calling llm.chat', async () => {
+    const { sessionId } = (await create('translator', { sourceLanguage: 'en', targetLanguage: 'fr' })).result!;
+    const res = await run('translator', sessionId, '   ');
+    expect(res.ok).toBe(true);
+    expect(res.result).toBe('   ');
+    expect(llm.calls).toHaveLength(0);
+  });
+
+  it('translate() of a non-identity, non-empty input calls llm.chat with a translation system prompt', async () => {
+    llm.reply = 'bonjour';
+    const { sessionId } = (await create('translator', { sourceLanguage: 'en', targetLanguage: 'fr' })).result!;
+    const res = await run('translator', sessionId, 'hello');
+    expect(res.ok).toBe(true);
+    expect(res.result).toBe('bonjour');
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].messages[0].content).toMatch(/translat/i);
+    expect(llm.calls[0].messages[1].content).toBe('hello');
+  });
+
+  it('still requires a live model:prompt grant for an identity-arc translate(), even though it never calls the model', async () => {
+    const { hasPermission } = await import('../handlers/permission-handlers');
+    const { sessionId } = (await create('translator', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' })).result!;
+    vi.mocked(hasPermission).mockResolvedValueOnce(false);
+    const res = await run('translator', sessionId, 'colour check');
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_PERMISSION_DENIED');
+  });
+});
+
+describe('LanguageDetector', () => {
+  it('rejects a malformed expectedInputLanguages tag', async () => {
+    const res = await create('languageDetector', { expectedInputLanguages: ['not a tag!!'] });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('rejects sourceLanguage/targetLanguage given to languageDetector — it has no such fields', async () => {
+    const res = await create('languageDetector', { sourceLanguage: 'en', targetLanguage: 'fr' });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('detect() of empty/whitespace input returns [{detectedLanguage: "und", confidence: 1}] without calling llm.chat', async () => {
+    const { sessionId } = (await create('languageDetector')).result!;
+    const res = await run('languageDetector', sessionId, '   ');
+    expect(res.ok).toBe(true);
+    expect(res.result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+    expect(llm.calls).toHaveLength(0);
+  });
+
+  it("detect() of non-empty input calls llm.chat and returns the model's reply parsed into a result list", async () => {
+    llm.reply = '{"fr": 0.9, "unknown": 0.1}';
+    const { sessionId } = (await create('languageDetector')).result!;
+    const res = await run('languageDetector', sessionId, 'Bonjour le monde');
+    expect(res.ok).toBe(true);
+    expect(res.result).toEqual([{ detectedLanguage: 'fr', confidence: 0.9 }, { detectedLanguage: 'und', confidence: 0.1 }]);
+    expect(llm.calls).toHaveLength(1);
+  });
+
+  it('an unparseable model reply becomes [{detectedLanguage: "und", confidence: 1}]', async () => {
+    llm.reply = 'not json at all';
+    const { sessionId } = (await create('languageDetector')).result!;
+    const res = await run('languageDetector', sessionId, 'some text');
+    expect(res.result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
   });
 });

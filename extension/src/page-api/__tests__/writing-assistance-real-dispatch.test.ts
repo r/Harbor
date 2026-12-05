@@ -377,3 +377,232 @@ describe('writingAssistance.run and .destroy follow Text Generation after creati
     expect(posted[1].error?.code).toBe('ERR_FEATURE_DISABLED');
   });
 });
+
+describe('Translator.availability, through the real port', () => {
+  it('reports "unavailable" for a malformed payload, without a round trip', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'translator', sourceLanguage: 'en' } }); // targetLanguage missing
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({ id: 'r1', ok: true, result: 'unavailable' });
+  });
+
+  it('reports "available" for an identity arc even with Text Generation off — identity translation calls no model', async () => {
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({ id: 'r1', ok: true, result: 'available' });
+  });
+
+  it('a non-identity pair resolves "unavailable" when Text Generation is off, same as every other writing-assistance api', async () => {
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({ id: 'r1', ok: true, result: 'unavailable' });
+  });
+
+  it('a non-identity pair reaches the real "is a model configured" check', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ ok: true, result: 'available' });
+  });
+});
+
+describe('Translator.create/run, through the real port, on the built-in model', () => {
+  it('rejects create() with ERR_INVALID_REQUEST for a malformed payload (missing targetLanguage)', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].ok).toBe(false);
+    expect(posted[0].error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('rejects create() with ERR_INVALID_REQUEST for a malformed language tag', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'not a tag!!', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].ok).toBe(false);
+    expect(posted[0].error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('creates an identity-arc Translator through the real consent flow (consent is never skipped for identity)', async () => {
+    const log = vi.spyOn(console, 'log');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' } });
+    await vi.waitFor(() => expect(
+      log.mock.calls.some((args) => String(args[0]).includes('Opening permission prompt')),
+    ).toBe(true));
+    expect(posted).toHaveLength(0);
+    log.mockRestore();
+  });
+
+  it('translate() of an identity arc returns the input unchanged without reaching llm.chat, but still requires a live model:prompt grant', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en-US', targetLanguage: 'en-GB' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: 'colour check' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ id: 'r2', ok: true, result: 'colour check' });
+    expect(bridge.chat).not.toHaveBeenCalled();
+
+    // Still requires the grant: revoking it refuses even this short-circuited call.
+    await denyPermissions(ORIGIN, ['model:prompt']);
+    send({ id: 'r3', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: 'colour check again' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(3));
+    expect(posted[2].ok).toBe(false);
+    expect(posted[2].error?.code).toBe('ERR_PERMISSION_DENIED');
+  });
+
+  it('translate() of empty/whitespace input returns it unchanged without reaching llm.chat', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: '   ' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ id: 'r2', ok: true, result: '   ' });
+    expect(bridge.chat).not.toHaveBeenCalled();
+  });
+
+  it('translate() of a non-identity, non-empty input reaches the real llm.chat policy gate', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    bridge.chat.mockResolvedValueOnce({ content: 'bonjour', model: 'test-model' });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: 'hello' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ id: 'r2', ok: true, result: 'bonjour' });
+
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it("a non-identity translate() is blocked by a policy deny rule, never reaches llm.chat, and the denial is audited", async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { Policy } = await import('../../policy/store');
+    const { compileRule } = await import('../../policy/rules');
+    Policy.__setForTesting([
+      compileRule({ id: 'no-prompts', effect: 'deny', principal: { origin: '*' }, action: 'model.prompt.remote.firstParty', source: 'user' } as never),
+    ]);
+    vi.mocked(bridge.chat).mockClear();
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: 'hello' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_BLOCKED_BY_POLICY');
+    expect(bridge.chat).not.toHaveBeenCalled();
+
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty', effect: 'deny' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+});
+
+describe('LanguageDetector.create/run, through the real port, on the built-in model', () => {
+  it('rejects create() with ERR_INVALID_REQUEST for a malformed expectedInputLanguages tag', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector', expectedInputLanguages: ['not a tag!!'] } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].ok).toBe(false);
+    expect(posted[0].error?.code).toBe('ERR_INVALID_REQUEST');
+  });
+
+  it('detect() of empty/whitespace input returns [{detectedLanguage: "und", confidence: 1}] without reaching llm.chat', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'languageDetector', instanceId, input: '   ' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ id: 'r2', ok: true, result: [{ detectedLanguage: 'und', confidence: 1 }] });
+    expect(bridge.chat).not.toHaveBeenCalled();
+  });
+
+  it('detect() of non-empty input reaches the real llm.chat policy gate and returns the parsed result', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    bridge.chat.mockResolvedValueOnce({ content: '{"fr": 0.9, "unknown": 0.1}', model: 'test-model' });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'languageDetector', instanceId, input: 'Bonjour le monde' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({
+      id: 'r2', ok: true,
+      result: [{ detectedLanguage: 'fr', confidence: 0.9 }, { detectedLanguage: 'und', confidence: 0.1 }],
+    });
+
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it('runStreaming() refuses LanguageDetector with ERR_NOT_SUPPORTED — it has no streaming form', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'languageDetector', instanceId, input: 'Bonjour' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_NOT_SUPPORTED');
+    expect(bridge.stream).not.toHaveBeenCalled();
+  });
+
+  it('runStreaming() with empty input also refuses LanguageDetector with ERR_NOT_SUPPORTED, rather than ever treating its empty-input short circuit as a streamable token', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'languageDetector', instanceId, input: '   ' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_NOT_SUPPORTED');
+    expect(bridge.stream).not.toHaveBeenCalled();
+    // No "token" event was ever posted for this request — the array the
+    // background's own short circuit would have produced never reached
+    // sendEvent as a token.
+    expect(posted.some((p) => p.id === 'r2' && p.event?.type === 'token')).toBe(false);
+  });
+
+  it("detect() is blocked by a policy deny rule, never reaches llm.chat, and the denial is audited", async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'languageDetector' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { Policy } = await import('../../policy/store');
+    const { compileRule } = await import('../../policy/rules');
+    Policy.__setForTesting([
+      compileRule({ id: 'no-prompts', effect: 'deny', principal: { origin: '*' }, action: 'model.prompt.remote.firstParty', source: 'user' } as never),
+    ]);
+    vi.mocked(bridge.chat).mockClear();
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'languageDetector', instanceId, input: 'Bonjour' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_BLOCKED_BY_POLICY');
+    expect(bridge.chat).not.toHaveBeenCalled();
+  });
+});

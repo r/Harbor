@@ -1,0 +1,534 @@
+/**
+ * `globalThis.Translator`/`LanguageDetector` driven through the real
+ * injected.ts in a VM, the same way injected-writing-assistance.test.js
+ * drives Summarizer/Writer/Rewriter/Proofreader.
+ */
+import { webcrypto } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { transformSync } from 'esbuild';
+import { describe, expect, it, vi } from 'vitest';
+
+const source = readFileSync(new URL('../injected.ts', import.meta.url), 'utf8');
+const script = transformSync(source, { loader: 'ts', format: 'iife' }).code;
+const CHANNEL = 'harbor_page_api';
+
+function page(opts = {}) {
+  const listeners = [];
+  const window = {
+    addEventListener: vi.fn((type, l) => { if (type === 'message') listeners.push(l); }),
+    dispatchEvent: vi.fn(),
+    postMessage: vi.fn(),
+  };
+  for (const [name, value] of Object.entries(opts.natives ?? {})) window[name] = value;
+  runInNewContext(script, {
+    window, navigator: {}, crypto: webcrypto, console: { debug: vi.fn(), warn: vi.fn(), log: vi.fn() },
+    document: { readyState: 'complete', querySelector: () => null, getElementById: () => null, addEventListener: () => {}, removeEventListener: () => {} },
+    performance: { getEntriesByType: () => [] },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    setTimeout, clearTimeout, MessageChannel, Map, Set, Date, Math, Intl,
+    EventTarget, Event, DOMException, ReadableStream, AbortController,
+  });
+  const deliver = (data) => listeners.forEach((l) => l({ source: window, data: { channel: CHANNEL, ...data } }));
+  deliver({ contentScriptReady: true });
+  const lastRequest = (type) => window.postMessage.mock.calls.map(([m]) => m.request).filter((r) => r?.type === type).at(-1);
+  return { window, deliver, lastRequest };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function mkTranslator(p, options = { sourceLanguage: 'en', targetLanguage: 'fr' }) {
+  const { deliver, lastRequest } = p;
+  const creating = p.window.Translator.create(options);
+  await tick();
+  deliver({ response: { id: lastRequest('writingAssistance.create').id, ok: true, result: { sessionId: 'wa-1' } } });
+  return creating;
+}
+
+async function mkDetector(p, options) {
+  const { deliver, lastRequest } = p;
+  const creating = p.window.LanguageDetector.create(options);
+  await tick();
+  deliver({ response: { id: lastRequest('writingAssistance.create').id, ok: true, result: { sessionId: 'wa-1' } } });
+  return creating;
+}
+
+describe('globals are registered', () => {
+  it('Translator and LanguageDetector are functions extending EventTarget', () => {
+    const { window } = page();
+    for (const name of ['Translator', 'LanguageDetector']) {
+      expect(typeof window[name]).toBe('function');
+      expect(window[name].prototype instanceof EventTarget).toBe(true);
+    }
+  });
+
+  it('each has exactly availability and create as static members', () => {
+    const { window } = page();
+    for (const name of ['Translator', 'LanguageDetector']) {
+      const statics = Object.getOwnPropertyNames(window[name]).filter((k) => !['length', 'name', 'prototype'].includes(k));
+      expect(statics.sort()).toEqual(['availability', 'create']);
+    }
+  });
+
+  it('throws on direct construction for both', () => {
+    const { window } = page();
+    for (const name of ['Translator', 'LanguageDetector']) {
+      let error;
+      try { new window[name](); } catch (e) { error = e; }
+      expect(error?.constructor?.name).toBe('TypeError');
+    }
+  });
+});
+
+describe('Translator IDL surface', () => {
+  it('has exactly the IDL-declared instance members', () => {
+    const { window } = page();
+    const proto = Object.getOwnPropertyNames(window.Translator.prototype).filter((k) => k !== 'constructor');
+    expect(proto.sort()).toEqual([
+      'destroy', 'inputQuota', 'measureInputUsage', 'sourceLanguage', 'targetLanguage', 'translate', 'translateStreaming',
+    ].sort());
+  });
+
+  it('read-only attributes are getter-only', () => {
+    const { window } = page();
+    for (const key of ['sourceLanguage', 'targetLanguage', 'inputQuota']) {
+      const d = Object.getOwnPropertyDescriptor(window.Translator.prototype, key);
+      expect(typeof d.get).toBe('function');
+      expect(d.set).toBeUndefined();
+    }
+  });
+
+  it('inputQuota is Infinity', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    expect(instance.inputQuota).toBe(Infinity);
+  });
+
+  it('sourceLanguage/targetLanguage return the page\'s original inputs, uncanonicalized', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'fr' });
+    expect(instance.sourceLanguage).toBe('en-US');
+    expect(instance.targetLanguage).toBe('fr');
+  });
+
+  it('create() throws TypeError when sourceLanguage is missing, and sends nothing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    let error;
+    await window.Translator.create({ targetLanguage: 'fr' }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('TypeError');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('create() throws TypeError when targetLanguage is missing, and sends nothing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    let error;
+    await window.Translator.create({ sourceLanguage: 'en' }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('TypeError');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('create() throws TypeError when both are missing entirely', async () => {
+    const { window } = page();
+    let error;
+    await window.Translator.create().catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('TypeError');
+  });
+
+  it('create() throws RangeError for a malformed sourceLanguage, and sends nothing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    let error;
+    await window.Translator.create({ sourceLanguage: 'not a tag!!', targetLanguage: 'fr' }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('RangeError');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('create() throws RangeError for a malformed targetLanguage, and sends nothing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    let error;
+    await window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'not a tag!!' }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('RangeError');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('create() sends sourceLanguage/targetLanguage to the background for a non-identity pair', async () => {
+    const p = page();
+    const creating = p.window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr' });
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    expect(req.payload).toMatchObject({ api: 'translator', sourceLanguage: 'en', targetLanguage: 'fr' });
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    await creating;
+  });
+
+  it('measureInputUsage() estimates usage without a round trip', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const usage = await instance.measureInputUsage('abcd');
+    expect(usage).toBeGreaterThan(0);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe('Translator.availability()', () => {
+  it('reports "unavailable" without a round trip when sourceLanguage/targetLanguage are missing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    await expect(window.Translator.availability({ sourceLanguage: 'en' })).resolves.toBe('unavailable');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('reports "unavailable" without a round trip for a malformed tag', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    await expect(window.Translator.availability({ sourceLanguage: 'not a tag!!', targetLanguage: 'fr' })).resolves.toBe('unavailable');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('reports "available" for an identity arc without sending a request at all', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    await expect(window.Translator.availability({ sourceLanguage: 'en-US', targetLanguage: 'en-GB' })).resolves.toBe('available');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('a non-identity pair reaches the real round trip', async () => {
+    const p = page();
+    const checking = p.window.Translator.availability({ sourceLanguage: 'en', targetLanguage: 'fr' });
+    await tick();
+    const req = p.lastRequest('writingAssistance.availability');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: 'available' } });
+    await expect(checking).resolves.toBe('available');
+  });
+});
+
+describe('Translator.prototype.translate()/translateStreaming(): identity and empty-input short circuits', () => {
+  it('translate() of an identity arc returns the input unchanged without sending a request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    await expect(instance.translate('hello there')).resolves.toBe('hello there');
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('translate() of empty/whitespace-only input returns it unchanged without sending a request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    await expect(instance.translate('   ')).resolves.toBe('   ');
+    await expect(instance.translate('')).resolves.toBe('');
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('translate() of a non-identity, non-empty input sends a request and returns the background\'s answer', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+    const translating = instance.translate('hello');
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req.payload).toMatchObject({ api: 'translator', instanceId: 'wa-1', input: 'hello' });
+    p.deliver({ response: { id: req.id, ok: true, result: 'bonjour' } });
+    await expect(translating).resolves.toBe('bonjour');
+  });
+
+  it('translateStreaming() of an identity arc yields the input as a single chunk, with no request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const reader = instance.translateStreaming('colour check').getReader();
+    const first = await reader.read();
+    expect(first).toEqual({ done: false, value: 'colour check' });
+    const second = await reader.read();
+    expect(second).toEqual({ done: true, value: undefined });
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('translateStreaming() of empty input yields the empty string as a single chunk, with no request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const reader = instance.translateStreaming('').getReader();
+    const first = await reader.read();
+    expect(first).toEqual({ done: false, value: '' });
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('translateStreaming() of a non-identity, non-empty input streams real tokens', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+    const iterator = instance.translateStreaming('hello')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = p.lastRequest('writingAssistance.runStreaming').id;
+    p.deliver({ streamEvent: { id, event: { type: 'token', token: 'bon' } } });
+    expect(await first).toEqual({ done: false, value: 'bon' });
+    const second = iterator.next();
+    p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await second).toEqual({ done: true, value: undefined });
+  });
+
+  it('a destroyed instance throws on translate(), even for an identity arc', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    instance.destroy();
+    await expect(instance.translate('x')).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('an already-aborted signal rejects translate(), even for an identity arc, without sending a request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'en-GB' });
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before translating');
+    controller.abort(reason);
+    await expect(instance.translate('x', { signal: controller.signal })).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe('Translator: signal on translate()/translateStreaming()/measureInputUsage(), and destroy()', () => {
+  it('translate() rejects an already-aborted signal without sending a request', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before calling');
+    controller.abort(reason);
+    await expect(instance.translate('x', { signal: controller.signal })).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('translate() aborting mid-call rejects it', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    const controller = new AbortController();
+    const translating = instance.translate('x', { signal: controller.signal });
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(translating).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('translateStreaming() aborting mid-stream rejects the next read', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    const controller = new AbortController();
+    const reader = instance.translateStreaming('x', { signal: controller.signal }).getReader();
+    const reading = reader.read();
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('destroy() aborts an in-flight translate(), and any later call, with AbortError', async () => {
+    const p = page();
+    const instance = await mkTranslator(p);
+    const translating = instance.translate('x');
+    await tick();
+    instance.destroy();
+    await expect(translating).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(instance.translate('y')).rejects.toThrow(/AbortError|destroyed/);
+  });
+
+  it('create() calls monitor with an EventTarget, synchronously available before create() resolves', async () => {
+    const p = page();
+    let monitorTarget;
+    const creating = p.window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr', monitor: (m) => { monitorTarget = m; } });
+    await tick();
+    expect(monitorTarget).toBeInstanceOf(p.window.EventTarget ?? EventTarget);
+    const req = p.lastRequest('writingAssistance.create');
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    await creating;
+  });
+
+  it('create() rejects an already-aborted signal with its reason, without sending a request', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before creating');
+    controller.abort(reason);
+    await expect(window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr', signal: controller.signal })).rejects.toBe(reason);
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('aborting create()\'s own signal mid-call rejects it', async () => {
+    const { window } = page();
+    const controller = new AbortController();
+    const creating = window.Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr', signal: controller.signal });
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(creating).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('LanguageDetector IDL surface', () => {
+  it('has exactly the IDL-declared instance members', () => {
+    const { window } = page();
+    const proto = Object.getOwnPropertyNames(window.LanguageDetector.prototype).filter((k) => k !== 'constructor');
+    expect(proto.sort()).toEqual([
+      'destroy', 'detect', 'expectedInputLanguages', 'inputQuota', 'measureInputUsage',
+    ].sort());
+  });
+
+  it('has no streaming form', () => {
+    const { window } = page();
+    expect('detectStreaming' in window.LanguageDetector.prototype).toBe(false);
+  });
+
+  it('read-only attributes are getter-only', () => {
+    const { window } = page();
+    for (const key of ['expectedInputLanguages', 'inputQuota']) {
+      const d = Object.getOwnPropertyDescriptor(window.LanguageDetector.prototype, key);
+      expect(typeof d.get).toBe('function');
+      expect(d.set).toBeUndefined();
+    }
+  });
+
+  it('inputQuota is Infinity', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    expect(instance.inputQuota).toBe(Infinity);
+  });
+
+  it('expectedInputLanguages is null when never set', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    expect(instance.expectedInputLanguages).toBeNull();
+  });
+
+  it('expectedInputLanguages is a frozen array of tags when set', async () => {
+    const p = page();
+    const instance = await mkDetector(p, { expectedInputLanguages: ['en', 'fr'] });
+    expect([...instance.expectedInputLanguages]).toEqual(['en', 'fr']);
+    expect(Object.isFrozen(instance.expectedInputLanguages)).toBe(true);
+  });
+
+  it('create() rejects a malformed expectedInputLanguages tag with a RangeError, and sends nothing', async () => {
+    const { window } = page();
+    const callsBefore = window.postMessage.mock.calls.length;
+    let error;
+    await window.LanguageDetector.create({ expectedInputLanguages: ['not a tag!!'] }).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('RangeError');
+    expect(window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('availability() reports "unavailable" for a bad option, never throwing', async () => {
+    const { window } = page();
+    await expect(window.LanguageDetector.availability({ expectedInputLanguages: ['not a tag!!'] })).resolves.toBe('unavailable');
+  });
+
+  it('measureInputUsage() estimates usage without a round trip', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const usage = await instance.measureInputUsage('abcd');
+    expect(usage).toBeGreaterThan(0);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe('LanguageDetector.prototype.detect()', () => {
+  it('detect() of empty/whitespace-only input returns [{ detectedLanguage: "und", confidence: 1 }] without sending a request', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    await expect(instance.detect('   ')).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+    await expect(instance.detect('')).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('detect() of non-empty input sends a request and returns the background\'s parsed array', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const detecting = instance.detect('Bonjour le monde');
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req.payload).toMatchObject({ api: 'languageDetector', instanceId: 'wa-1', input: 'Bonjour le monde' });
+    const result = [{ detectedLanguage: 'fr', confidence: 0.9 }, { detectedLanguage: 'und', confidence: 0.1 }];
+    p.deliver({ response: { id: req.id, ok: true, result } });
+    await expect(detecting).resolves.toEqual(result);
+  });
+
+  it('detect() rejects an already-aborted signal without sending a request', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const callsBefore = p.window.postMessage.mock.calls.length;
+    const controller = new AbortController();
+    const reason = new Error('gave up before detecting');
+    controller.abort(reason);
+    await expect(instance.detect('x', { signal: controller.signal })).rejects.toBe(reason);
+    expect(p.window.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('aborting detect()\'s own signal mid-call rejects it', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const controller = new AbortController();
+    const detecting = instance.detect('x', { signal: controller.signal });
+    await tick();
+    controller.abort(new DOMException('cancelled', 'AbortError'));
+    await expect(detecting).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('destroy() aborts an in-flight detect(), and any later call, with AbortError', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const detecting = instance.detect('x');
+    await tick();
+    instance.destroy();
+    await expect(detecting).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(instance.detect('y')).rejects.toThrow(/AbortError|destroyed/);
+  });
+});
+
+describe('a null options argument is treated as {}, not a TypeError', () => {
+  it('Translator.create(null) throws TypeError for missing sourceLanguage/targetLanguage, not a crash on null', async () => {
+    const { window } = page();
+    let error;
+    await window.Translator.create(null).catch((e) => { error = e; });
+    expect(error?.constructor?.name).toBe('TypeError');
+  });
+
+  it('LanguageDetector.create(null) behaves like create() rather than throwing', async () => {
+    const p = page();
+    const creating = p.window.LanguageDetector.create(null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.create');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'wa-1' } } });
+    await expect(creating).resolves.toBeTruthy();
+  });
+
+  it('LanguageDetector.availability(null) reaches the real round trip rather than being forced unavailable', async () => {
+    const p = page();
+    const checking = p.window.LanguageDetector.availability(null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.availability');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: 'available' } });
+    await expect(checking).resolves.toBe('available');
+  });
+
+  it('detect(input, null) sends the request rather than throwing', async () => {
+    const p = page();
+    const instance = await mkDetector(p);
+    const detecting = instance.detect('x', null);
+    await tick();
+    const req = p.lastRequest('writingAssistance.run');
+    expect(req).toBeTruthy();
+    p.deliver({ response: { id: req.id, ok: true, result: [{ detectedLanguage: 'und', confidence: 1 }] } });
+    await expect(detecting).resolves.toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
+  });
+
+  it('measureInputUsage(input, null) estimates usage rather than throwing, for both classes', async () => {
+    const p = page();
+    const translator = await mkTranslator(p);
+    await expect(translator.measureInputUsage('x', null)).resolves.toBeGreaterThan(0);
+    const detector = await mkDetector(p);
+    await expect(detector.measureInputUsage('x', null)).resolves.toBeGreaterThan(0);
+  });
+});
