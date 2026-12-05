@@ -24,7 +24,7 @@
 
 import type { CancelReason } from './acp-connection';
 
-export type AgentTurnApi = 'languageModel' | 'agent.sessions' | 'agent.run';
+export type AgentTurnApi = 'languageModel' | 'agent.sessions' | 'agent.run' | 'writingAssistance';
 export type AgentTurnOutcome = 'answered' | 'failed' | 'cancelled' | 'timed-out';
 
 export interface AgentTurnToolCall {

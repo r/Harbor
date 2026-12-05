@@ -1161,6 +1161,11 @@ class LanguageModelImpl extends EventTarget {
   }
 
   static async availability(options: LanguageModelCreateCoreOptions = {}): Promise<Availability> {
+    // WebIDL converts `null` (not just `undefined`) to an empty dictionary
+    // for `optional dictionary = {}` — the `= {}` parameter default below
+    // only catches `undefined`, so an explicit `null` needs its own
+    // normalization here.
+    options = options ?? {};
     if (unsupportedOptionsReason(options) !== null) return 'unavailable';
     try {
       return await sendRequest<Availability>('languageModel.availability');
@@ -1170,6 +1175,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   static async create(options: LanguageModelCreateOptions = {}): Promise<LanguageModelImpl> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (options.signal?.aborted) throw options.signal.reason;
     const initialPrompts = normalizeMessages(options.initialPrompts);
     validatePlacement(initialPrompts, { allowPrefix: false, allowSystemAtStart: true });
@@ -1255,12 +1262,21 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async measureContextUsage(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<number> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
+    // No round trip here (unlike prompt()/promptStreaming()/append()), so
+    // there's nothing to cancel mid-call — but the Prompt API's IDL still
+    // allows a signal on this call, and an already-aborted one should
+    // reject with its reason rather than silently estimating anyway.
+    if (options.signal?.aborted) throw options.signal.reason;
     const added = normalizeInput(input);
     return estimateContextUsage([...this.#history, ...added]);
   }
 
   async prompt(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): Promise<string> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
@@ -1300,6 +1316,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   promptStreaming(input: LanguageModelPrompt, options: LanguageModelPromptOptions = {}): ReadableStream<string> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) {
       return new ReadableStream<string>({ start: (controller) => controller.error(this.#destroyedReason) });
     }
@@ -1413,6 +1431,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async append(input: LanguageModelPrompt, options: { signal?: AbortSignal } = {}): Promise<undefined> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const messages = normalizeInput(input);
@@ -1430,6 +1450,8 @@ class LanguageModelImpl extends EventTarget {
   }
 
   async clone(options: { signal?: AbortSignal } = {}): Promise<LanguageModelImpl> {
+    // See availability()'s own comment: `null` needs the same normalization.
+    options = options ?? {};
     if (this.#destroyed) throw this.#destroyedReason;
     if (options.signal?.aborted) throw options.signal.reason;
     const { signal, settle } = this.#trackedSignal(options.signal);
@@ -1455,6 +1477,616 @@ class LanguageModelImpl extends EventTarget {
     for (const entry of this.#inFlight) entry.abort(this.#destroyedReason);
     this.#inFlight.clear();
     sendRequest('languageModel.destroy', { sessionId: this.#sessionId }).catch(() => {});
+  }
+}
+
+// =============================================================================
+// Writing Assistance APIs: Summarizer, Writer, Rewriter, Proofreader
+//
+// Implements https://github.com/webmachinelearning/writing-assistance-apis
+// (Summarizer, Writer, Rewriter) and
+// https://github.com/webmachinelearning/proofreader-api (Proofreader). All
+// four run on the same backend LanguageModel does, under the same
+// `model:prompt` permission, and reuse LanguageModel's own error mapping
+// (`harborErrorToDOMException`/`toLanguageModelError`, above) and stream
+// plumbing (`createStreamIterable`). Unlike LanguageModel, an instance is
+// task-shaped and stateless: there's no append()/clone(), and no
+// conversation history — see handlers/writing-assistance-handlers.ts's
+// header for what "stateless" means on each backend.
+//
+// The four classes are deliberately thin: validation, option storage and
+// the actual request/response/streaming logic are shared functions below,
+// keyed off a small per-instance state object (`waState`, a WeakMap — not
+// private class fields, so the shared functions can operate on any of the
+// four without belonging to one class's own prototype). Each class defines
+// only its own IDL-declared members, each a short call into a shared
+// function, so its own prototype's shape still matches what the spec
+// declares for it (checked by this file's own IDL-surface tests).
+// =============================================================================
+
+type WritingAssistanceApiName = 'summarizer' | 'writer' | 'rewriter' | 'proofreader';
+
+interface WritingAssistanceCallOptions {
+  context?: string;
+  signal?: AbortSignal;
+}
+
+/** `Proofreader.prototype.proofread()`'s own options — per the proofreader-api draft's `ProofreaderProofreadOptions`, just a signal, no `context`. */
+interface ProofreaderProofreadOptions {
+  signal?: AbortSignal;
+}
+
+interface WritingAssistanceCreateOptions {
+  sharedContext?: string;
+  type?: string;
+  tone?: string;
+  format?: string;
+  length?: string;
+  expectedInputLanguages?: readonly string[];
+  expectedContextLanguages?: readonly string[];
+  outputLanguage?: string;
+  includeCorrectionTypes?: boolean;
+  includeCorrectionExplanations?: boolean;
+  // Proofreader only — see normalizeWAOptions. Declared on this shared
+  // dictionary type the same way `type`/`tone` are: each read only by the
+  // api that actually has it, exactly as a real WebIDL dictionary would
+  // ignore a member it doesn't declare, on any of the four.
+  correctionExplanationLanguage?: string;
+  signal?: AbortSignal;
+  monitor?: (monitor: EventTarget) => void;
+}
+
+/**
+ * Normalized (defaulted, validated) create() options, as stored per
+ * instance and sent to the background.
+ *
+ * `expectedInputLanguages`/`expectedContextLanguages`/`outputLanguage`/
+ * `correctionExplanationLanguage` are `undefined` here exactly when the
+ * page didn't set the option — each class's own getter turns that into
+ * `null`, per the specs: "a FrozenArray<DOMString> or null" / "a string or
+ * null", null when unset.
+ */
+interface NormalizedWAOptions {
+  sharedContext?: string;
+  type?: string;
+  tone?: string;
+  format?: string;
+  length?: string;
+  expectedInputLanguages?: readonly string[];
+  expectedContextLanguages?: readonly string[];
+  // Summarizer/Writer/Rewriter only — Proofreader has no outputLanguage
+  // (proofreader-api draft; see normalizeWAOptions, which never reads
+  // options.outputLanguage for 'proofreader', so this stays undefined for
+  // it regardless of what a page passed).
+  outputLanguage?: string;
+  includeCorrectionTypes: boolean;
+  includeCorrectionExplanations: boolean;
+  // Proofreader only. Has no effect on the model's output — Proofreader
+  // never reports correction explanations at all (includeCorrectionTypes/
+  // includeCorrectionExplanations are refused), so there is nothing for
+  // this to be the language of yet. Accepted and exposed anyway, since the
+  // draft declares the attribute unconditionally.
+  correctionExplanationLanguage?: string;
+}
+
+interface WAInstanceState extends NormalizedWAOptions {
+  readonly id: string;
+  readonly api: WritingAssistanceApiName;
+  destroyed: boolean;
+  destroyedReason: unknown;
+  readonly inFlight: Set<{ abort: (reason?: unknown) => void }>;
+}
+
+/** Per-instance state, keyed by the page-facing instance itself — not private class fields, so the four classes below can share the functions that read and act on it. */
+const waState = new WeakMap<object, WAInstanceState>();
+
+/** Only the create()/create() factory functions below may construct an instance — `new Summarizer()` etc. must throw, exactly like `new LanguageModel()`. */
+const WRITING_ASSISTANCE_INTERNAL = Symbol('WritingAssistance internal construction');
+
+const SUMMARIZER_TYPES = ['tldr', 'teaser', 'key-points', 'headline'] as const;
+const GENERATION_FORMATS = ['plain-text', 'markdown'] as const;
+const GENERATION_LENGTHS = ['short', 'medium', 'long'] as const;
+const WRITER_TONES = ['formal', 'neutral', 'casual'] as const;
+const REWRITER_TONES = ['as-is', 'more-formal', 'more-casual'] as const;
+const REWRITER_FORMATS = ['as-is', 'plain-text', 'markdown'] as const;
+const REWRITER_LENGTHS = ['as-is', 'shorter', 'longer'] as const;
+
+/**
+ * Whether `tag` is a well-formed BCP 47 language tag. Any one is accepted
+ * (settled decision: the backend is a general model, not a fixed set of
+ * trained languages) — this only screens out a tag that isn't valid BCP 47
+ * at all, using the same validation `Intl`'s own locale APIs apply.
+ */
+function isWellFormedLanguageTag(tag: string): boolean {
+  try {
+    Intl.getCanonicalLocales(tag);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `undefined` exactly when the page didn't set the option — callers (each class's own getter) turn that into `null`, per the specs. */
+function normalizeLanguageTags(value: unknown, member: string): readonly string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every((t) => typeof t === 'string')) {
+    throw new TypeError(`${member} must be an array of strings`);
+  }
+  for (const tag of value) {
+    if (!isWellFormedLanguageTag(tag)) throw new RangeError(`"${tag}" is not a well-formed BCP 47 language tag`);
+  }
+  return value as string[];
+}
+
+/** Shared by `outputLanguage` (Summarizer/Writer/Rewriter) and `correctionExplanationLanguage` (Proofreader) — both a single BCP 47 tag, `undefined` exactly when unset. */
+function normalizeLanguageTag(value: unknown, member: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new TypeError(`${member} must be a string`);
+  if (!isWellFormedLanguageTag(value)) throw new RangeError(`"${value}" is not a well-formed BCP 47 language tag`);
+  return value;
+}
+
+function normalizeEnum(value: unknown, allowed: readonly string[], fallback: string, member: string): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new TypeError(`${member} must be one of: ${allowed.join(', ')}`);
+  }
+  return value;
+}
+
+function normalizeSharedContext(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new TypeError('sharedContext must be a string');
+  return value;
+}
+
+function normalizeCorrectionFlag(value: unknown, member: string): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== 'boolean') throw new TypeError(`${member} must be a boolean`);
+  return value;
+}
+
+/**
+ * Throws (TypeError for a bad shape/enum, RangeError for a malformed
+ * language tag) exactly as `create()` must; `availability()` below catches
+ * these and reports "unavailable" instead, never throwing.
+ *
+ * `expectedContextLanguages`, `outputLanguage` and `correctionExplanationLanguage`
+ * are each read inside only the api(s) that actually declare them in their
+ * own WebIDL dictionary — Proofreader has no `outputLanguage` or
+ * `expectedContextLanguages` at all (proofreader-api draft), and
+ * `correctionExplanationLanguage` is Proofreader-only. A member a page sets
+ * that its api doesn't declare is simply never read here, the same way a
+ * real dictionary conversion ignores a member it doesn't declare, rather
+ * than validating or throwing on it.
+ */
+function normalizeWAOptions(api: WritingAssistanceApiName, options: WritingAssistanceCreateOptions): NormalizedWAOptions {
+  const normalized: NormalizedWAOptions = {
+    expectedInputLanguages: normalizeLanguageTags(options.expectedInputLanguages, 'expectedInputLanguages'),
+    includeCorrectionTypes: false,
+    includeCorrectionExplanations: false,
+  };
+  switch (api) {
+    case 'summarizer':
+      normalized.sharedContext = normalizeSharedContext(options.sharedContext);
+      normalized.type = normalizeEnum(options.type, SUMMARIZER_TYPES, 'key-points', 'type');
+      normalized.format = normalizeEnum(options.format, GENERATION_FORMATS, 'markdown', 'format');
+      normalized.length = normalizeEnum(options.length, GENERATION_LENGTHS, 'short', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
+      break;
+    case 'writer':
+      normalized.sharedContext = normalizeSharedContext(options.sharedContext);
+      normalized.tone = normalizeEnum(options.tone, WRITER_TONES, 'neutral', 'tone');
+      normalized.format = normalizeEnum(options.format, GENERATION_FORMATS, 'markdown', 'format');
+      normalized.length = normalizeEnum(options.length, GENERATION_LENGTHS, 'short', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
+      break;
+    case 'rewriter':
+      normalized.sharedContext = normalizeSharedContext(options.sharedContext);
+      normalized.tone = normalizeEnum(options.tone, REWRITER_TONES, 'as-is', 'tone');
+      normalized.format = normalizeEnum(options.format, REWRITER_FORMATS, 'as-is', 'format');
+      normalized.length = normalizeEnum(options.length, REWRITER_LENGTHS, 'as-is', 'length');
+      normalized.expectedContextLanguages = normalizeLanguageTags(options.expectedContextLanguages, 'expectedContextLanguages');
+      normalized.outputLanguage = normalizeLanguageTag(options.outputLanguage, 'outputLanguage');
+      break;
+    case 'proofreader':
+      normalized.includeCorrectionTypes = normalizeCorrectionFlag(options.includeCorrectionTypes, 'includeCorrectionTypes');
+      normalized.includeCorrectionExplanations = normalizeCorrectionFlag(options.includeCorrectionExplanations, 'includeCorrectionExplanations');
+      normalized.correctionExplanationLanguage = normalizeLanguageTag(options.correctionExplanationLanguage, 'correctionExplanationLanguage');
+      break;
+  }
+  return normalized;
+}
+
+/** A general model can't reliably report *why* each correction was made — see docs/WEB_AGENTS_API.md's Proofreader section. */
+function isProofreaderUnsupported(api: WritingAssistanceApiName, normalized: NormalizedWAOptions): boolean {
+  return api === 'proofreader' && (normalized.includeCorrectionTypes || normalized.includeCorrectionExplanations);
+}
+
+async function waAvailability(api: WritingAssistanceApiName, options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+  // WebIDL converts `null` (not just `undefined`) to an empty dictionary
+  // for `optional dictionary = {}` — the `= {}` parameter default only
+  // catches `undefined`, so an explicit `null` needs its own
+  // normalization here, the same as LanguageModel.availability() above.
+  options = options ?? {};
+  let normalized: NormalizedWAOptions;
+  try {
+    normalized = normalizeWAOptions(api, options);
+  } catch {
+    return 'unavailable';
+  }
+  if (isProofreaderUnsupported(api, normalized)) return 'unavailable';
+  try {
+    return await sendRequest<Availability>('writingAssistance.availability', { api, ...normalized });
+  } catch {
+    return 'unavailable';
+  }
+}
+
+async function waCreate<T>(
+  api: WritingAssistanceApiName,
+  options: WritingAssistanceCreateOptions,
+  construct: (id: string, normalized: NormalizedWAOptions) => T,
+): Promise<T> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
+  if (options.signal?.aborted) throw options.signal.reason;
+  const normalized = normalizeWAOptions(api, options);
+  if (isProofreaderUnsupported(api, normalized)) {
+    throw new DOMException('Harbor cannot reliably report correction types or explanations for Proofreader', 'NotSupportedError');
+  }
+
+  // Availability is checked server-side as part of this one round trip —
+  // same reasoning as LanguageModel.create() above.
+
+  if (typeof options.monitor === 'function') {
+    try {
+      options.monitor(new EventTarget());
+    } catch (e) {
+      dwarn(`${api} create monitor callback threw`, e);
+    }
+  }
+
+  try {
+    // The field is `sessionId`, matching LanguageModel.create()'s own
+    // response shape — see writing-assistance-handlers.ts's own comment on
+    // why its create() response uses that name.
+    const result = await sendRequest<{ sessionId: string }>('writingAssistance.create', { api, ...normalized }, options.signal);
+    const instance = construct(result.sessionId, normalized);
+    options.signal?.addEventListener('abort', () => (instance as { destroy(): void }).destroy(), { once: true });
+    return instance;
+  } catch (e) {
+    throw toLanguageModelError(e, options.signal);
+  }
+}
+
+/** A signal for one in-flight call: combines the caller's own `options.signal` with this instance's own tracking, so `destroy()` can abort it too — the same shape as LanguageModelImpl's own `#trackedSignal`, operating on the shared `WAInstanceState` instead of private fields. */
+function waTrackedSignal(state: WAInstanceState, external?: AbortSignal): { signal: AbortSignal; settle: () => void } {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) controller.abort(external.reason);
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  state.inFlight.add(controller);
+  const settle = () => {
+    state.inFlight.delete(controller);
+    external?.removeEventListener('abort', onExternalAbort);
+  };
+  return { signal: controller.signal, settle };
+}
+
+/**
+ * summarize()/write()/rewrite()/proofread(): one non-streaming call. The
+ * background returns a plain string for Summarizer/Writer/Rewriter, and
+ * `{correctedInput, corrections}` for Proofreader — this function just
+ * returns whatever it gets back; each class's own method does the casting.
+ */
+async function waRun(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<unknown> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
+  const state = waState.get(instance)!;
+  if (state.destroyed) throw state.destroyedReason;
+  if (options.signal?.aborted) throw options.signal.reason;
+  if (typeof input !== 'string') throw new TypeError('input must be a string');
+  if (options.context !== undefined && typeof options.context !== 'string') throw new TypeError('context must be a string');
+
+  const { signal, settle } = waTrackedSignal(state, options.signal);
+  try {
+    return await sendRequest('writingAssistance.run', { api: state.api, instanceId: state.id, input, context: options.context }, signal);
+  } catch (e) {
+    throw toLanguageModelError(e, signal);
+  } finally {
+    settle();
+  }
+}
+
+/** summarizeStreaming()/writeStreaming()/rewriteStreaming(): a ReadableStream<string> of plain text deltas. Proofreader has no streaming call in the spec. */
+function waRunStreaming(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
+  const state = waState.get(instance)!;
+  if (state.destroyed) {
+    return new ReadableStream<string>({ start: (controller) => controller.error(state.destroyedReason) });
+  }
+  try {
+    if (options.signal?.aborted) throw options.signal.reason;
+    if (typeof input !== 'string') throw new TypeError('input must be a string');
+    if (options.context !== undefined && typeof options.context !== 'string') throw new TypeError('context must be a string');
+  } catch (e) {
+    return new ReadableStream<string>({ start: (controller) => controller.error(e) });
+  }
+
+  const tokenIterable = createStreamIterable<StreamToken>('writingAssistance.runStreaming', {
+    api: state.api, instanceId: state.id, input, context: options.context,
+  });
+  const iterator = tokenIterable[Symbol.asyncIterator]();
+  let settled = false;
+  let readableController: ReadableStreamDefaultController<string> | undefined;
+  const entry = {
+    abort(reason?: unknown) {
+      if (settled) return;
+      settle();
+      void iterator.return?.();
+      try { readableController?.error(reason); } catch { /* already closed or errored */ }
+    },
+  };
+  state.inFlight.add(entry);
+  const onExternalAbort = () => entry.abort(options.signal?.reason);
+  if (options.signal) {
+    if (options.signal.aborted) entry.abort(options.signal.reason);
+    else options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  function settle() {
+    if (settled) return;
+    settled = true;
+    state.inFlight.delete(entry);
+    options.signal?.removeEventListener('abort', onExternalAbort);
+  }
+
+  return new ReadableStream<string>({
+    start(controller) {
+      readableController = controller;
+    },
+    async pull(controller) {
+      try {
+        const result = await iterator.next();
+        if (settled || result.done) return;
+        if (result.value.type === 'done') {
+          settle();
+          controller.close();
+          return;
+        }
+        if (result.value.type === 'token' && result.value.token) {
+          controller.enqueue(result.value.token);
+          return;
+        }
+        if (result.value.type === 'error') {
+          settle();
+          controller.error(toLanguageModelError(
+            Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
+            options.signal,
+          ));
+        }
+      } catch (e) {
+        settle();
+        try { controller.error(toLanguageModelError(e, options.signal)); } catch { /* destroy()/abort() already errored this controller */ }
+      }
+    },
+    async cancel() {
+      settle();
+      await iterator.return?.();
+    },
+  });
+}
+
+/** chars/4 of `input` plus this call's own `context` — the same rough estimate LanguageModelImpl's `estimateContextUsage` uses. */
+async function waMeasureInputUsage(instance: object, input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+  // See waAvailability()'s own comment: `null` needs the same normalization.
+  options = options ?? {};
+  const state = waState.get(instance)!;
+  if (state.destroyed) throw state.destroyedReason;
+  if (typeof input !== 'string') throw new TypeError('input must be a string');
+  if (options.context !== undefined && typeof options.context !== 'string') throw new TypeError('context must be a string');
+  return (input.length + (options.context?.length ?? 0)) / 4;
+}
+
+function waDestroy(instance: object): void {
+  const state = waState.get(instance)!;
+  if (state.destroyed) return;
+  state.destroyed = true;
+  state.destroyedReason = new DOMException('The instance was destroyed', 'AbortError');
+  for (const entry of state.inFlight) entry.abort(state.destroyedReason);
+  state.inFlight.clear();
+  sendRequest('writingAssistance.destroy', { instanceId: state.id }).catch(() => {});
+}
+
+function newWAState(id: string, api: WritingAssistanceApiName, normalized: NormalizedWAOptions): WAInstanceState {
+  return { id, api, destroyed: false, destroyedReason: undefined, inFlight: new Set(), ...normalized };
+}
+
+/** `expectedInputLanguages`/`expectedContextLanguages` getters: null when the option was never set, a frozen copy of the tags when it was — per the specs' "a FrozenArray<DOMString> or null". */
+function frozenLanguageTagsOrNull(tags: readonly string[] | undefined): readonly string[] | null {
+  return tags ? Object.freeze([...tags]) : null;
+}
+
+class SummarizerImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'summarizer', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return waAvailability('summarizer', options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<SummarizerImpl> {
+    return waCreate('summarizer', options, (id, normalized) => new SummarizerImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
+  }
+
+  get sharedContext(): string { return waState.get(this)!.sharedContext ?? ''; }
+  get type(): string { return waState.get(this)!.type!; }
+  get format(): string { return waState.get(this)!.format!; }
+  get length(): string { return waState.get(this)!.length!; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
+  get inputQuota(): number { return Infinity; }
+
+  async summarize(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
+    return waRun(this, input, options) as Promise<string>;
+  }
+
+  summarizeStreaming(input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+    return waRunStreaming(this, input, options);
+  }
+
+  async measureInputUsage(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+    return waMeasureInputUsage(this, input, options);
+  }
+
+  destroy(): void {
+    waDestroy(this);
+  }
+}
+
+class WriterImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'writer', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return waAvailability('writer', options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<WriterImpl> {
+    return waCreate('writer', options, (id, normalized) => new WriterImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
+  }
+
+  get sharedContext(): string { return waState.get(this)!.sharedContext ?? ''; }
+  get tone(): string { return waState.get(this)!.tone!; }
+  get format(): string { return waState.get(this)!.format!; }
+  get length(): string { return waState.get(this)!.length!; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
+  get inputQuota(): number { return Infinity; }
+
+  async write(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
+    return waRun(this, input, options) as Promise<string>;
+  }
+
+  writeStreaming(input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+    return waRunStreaming(this, input, options);
+  }
+
+  async measureInputUsage(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+    return waMeasureInputUsage(this, input, options);
+  }
+
+  destroy(): void {
+    waDestroy(this);
+  }
+}
+
+class RewriterImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'rewriter', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return waAvailability('rewriter', options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<RewriterImpl> {
+    return waCreate('rewriter', options, (id, normalized) => new RewriterImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
+  }
+
+  get sharedContext(): string { return waState.get(this)!.sharedContext ?? ''; }
+  get tone(): string { return waState.get(this)!.tone!; }
+  get format(): string { return waState.get(this)!.format!; }
+  get length(): string { return waState.get(this)!.length!; }
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get expectedContextLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedContextLanguages); }
+  get outputLanguage(): string | null { return waState.get(this)!.outputLanguage ?? null; }
+  get inputQuota(): number { return Infinity; }
+
+  async rewrite(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<string> {
+    return waRun(this, input, options) as Promise<string>;
+  }
+
+  rewriteStreaming(input: unknown, options: WritingAssistanceCallOptions = {}): ReadableStream<string> {
+    return waRunStreaming(this, input, options);
+  }
+
+  async measureInputUsage(input: unknown, options: WritingAssistanceCallOptions = {}): Promise<number> {
+    return waMeasureInputUsage(this, input, options);
+  }
+
+  destroy(): void {
+    waDestroy(this);
+  }
+}
+
+/** A Proofreader's `proofread()` result: the corrected text, and where/how it differs from the input (see proofreader-diff.ts, background-side). */
+interface ProofreadResult {
+  correctedInput: string;
+  corrections: ReadonlyArray<{ startIndex: number; endIndex: number; correction: string }>;
+}
+
+class ProofreaderImpl extends EventTarget {
+  constructor(token: symbol, id: string, normalized: NormalizedWAOptions) {
+    super();
+    if (token !== WRITING_ASSISTANCE_INTERNAL) throw new TypeError('Illegal constructor');
+    waState.set(this, newWAState(id, 'proofreader', normalized));
+  }
+
+  static async availability(options: WritingAssistanceCreateOptions = {}): Promise<Availability> {
+    return waAvailability('proofreader', options);
+  }
+
+  static async create(options: WritingAssistanceCreateOptions = {}): Promise<ProofreaderImpl> {
+    return waCreate('proofreader', options, (id, normalized) => new ProofreaderImpl(WRITING_ASSISTANCE_INTERNAL, id, normalized));
+  }
+
+  // No outputLanguage: the proofreader-api draft declares no such
+  // attribute (unlike Summarizer/Writer/Rewriter) — Proofreader is told to
+  // correct the input, not translate it, and normalizeWAOptions never
+  // reads options.outputLanguage for 'proofreader', so one set on this
+  // instance is simply never acted on.
+  get expectedInputLanguages(): readonly string[] | null { return frozenLanguageTagsOrNull(waState.get(this)!.expectedInputLanguages); }
+  get includeCorrectionTypes(): boolean { return waState.get(this)!.includeCorrectionTypes; }
+  get includeCorrectionExplanations(): boolean { return waState.get(this)!.includeCorrectionExplanations; }
+  // Has no effect on the output: Proofreader never reports a correction's
+  // explanation at all (includeCorrectionExplanations is refused — see
+  // proofreaderUnsupported), so there's nothing for this to be the
+  // language of. Still accepted and exposed, since the draft declares it
+  // unconditionally.
+  get correctionExplanationLanguage(): string | null { return waState.get(this)!.correctionExplanationLanguage ?? null; }
+
+  // No streaming call, and no measureInputUsage()/inputQuota: the
+  // proofreader-api draft doesn't define them (unlike Summarizer/Writer/
+  // Rewriter) — proofreading reads the whole input as one unit, not a
+  // budget to measure against. ProofreaderProofreadOptions has only
+  // `signal`, no `context` (unlike the other three's call options).
+  async proofread(input: unknown, options: ProofreaderProofreadOptions = {}): Promise<ProofreadResult> {
+    // See waAvailability()'s own comment: `null` needs the same
+    // normalization — read here, before waRun(), since this wraps
+    // `options.signal` into a brand new options object rather than
+    // passing `options` itself through.
+    options = options ?? {};
+    return waRun(this, input, { signal: options.signal }) as Promise<ProofreadResult>;
+  }
+
+  destroy(): void {
+    waDestroy(this);
   }
 }
 
@@ -1791,6 +2423,7 @@ const agentApi = Object.freeze({
     };
     surfaces: {
       languageModel: boolean;
+      writingAssistance: boolean;
       run: boolean;
       browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
       mcp: boolean;
@@ -1812,6 +2445,7 @@ const agentApi = Object.freeze({
       },
       surfaces: {
         languageModel: f.textGeneration,
+        writingAssistance: f.textGeneration,
         run: f.toolCalling,
         browser: {
           activeTab: f.browserInteraction,
@@ -2801,13 +3435,14 @@ try {
   // registered immediately before this one in the same
   // scripting.registerContentScripts call (chrome-injection.ts), sets
   // this property on `window` when the person's chosen backend means
-  // Harbor's own LanguageModel should replace Chrome's native one on
-  // this page. Read it and delete it as the very first thing this
-  // registration block does, before anything else below can run: both
-  // scripts run at document_start, strictly before any page script gets
-  // a turn, so this never survives long enough for a page to observe it
-  // or set the same name itself ahead of time. Firefox and Safari never
-  // run that marker script, so this is always false there.
+  // Harbor's own globals — LanguageModel, and, the same way below,
+  // Summarizer/Writer/Rewriter/Proofreader — should replace Chrome's
+  // native ones on this page. Read it and delete it as the very first
+  // thing this registration block does, before anything else below can
+  // run: both scripts run at document_start, strictly before any page
+  // script gets a turn, so this never survives long enough for a page to
+  // observe it or set the same name itself ahead of time. Firefox and
+  // Safari never run that marker script, so this is always false there.
   let overrideNativeLanguageModel = false;
   try {
     const marker = window as unknown as Record<string, unknown>;
@@ -2843,6 +3478,32 @@ try {
     }
   } else {
     console.debug('[Web Agents API] A LanguageModel already exists, not overridden.');
+  }
+
+  // Summarizer/Writer/Rewriter/Proofreader follow the exact same rule as
+  // LanguageModel just above, reusing the same marker (it's generic —
+  // "override: yes" — not specific to LanguageModel) and the same
+  // non-configurable-property fallback inside safeDefineProperty: a native
+  // implementation already present is left alone, unless the person's
+  // chosen backend means Harbor's own should run instead.
+  for (const [globalName, ctor] of [
+    ['Summarizer', SummarizerImpl],
+    ['Writer', WriterImpl],
+    ['Rewriter', RewriterImpl],
+    ['Proofreader', ProofreaderImpl],
+  ] as const) {
+    const existing = (window as unknown as Record<string, unknown>)[globalName];
+    if (existing === undefined || existing === null) {
+      safeDefineProperty(globalName, ctor);
+    } else if (overrideNativeLanguageModel) {
+      if (safeDefineProperty(globalName, ctor)) {
+        console.debug(`[Web Agents API] Replaced the native ${globalName} with Harbor's, per the chosen backend.`);
+      } else {
+        console.warn(`[Web Agents API] Could not replace the native ${globalName} (its property is not configurable); leaving the native one in place.`);
+      }
+    } else {
+      console.debug(`[Web Agents API] A ${globalName} already exists, not overridden.`);
+    }
   }
 
   // Register window.agent

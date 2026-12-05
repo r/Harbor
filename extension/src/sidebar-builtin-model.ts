@@ -70,7 +70,11 @@ export interface SitesBackendNames {
 /**
  * The "Run sites on" hint shown under the backend picker, only on a page
  * that has `hasNativeLanguageModel()`. Plain words, names Chrome, says
- * "Prompt API" and never a protocol name — see docs/POSITIONING.md.
+ * "Prompt API" and never a protocol name — see docs/POSITIONING.md. Chrome
+ * has no native Summarizer/Writer/Rewriter/Proofreader to speak of, so this
+ * hint still only names the Prompt API by name, but the choice it
+ * describes carries to those too (injected.ts's registration block decides
+ * all five together, from the same chosen backend).
  *
  * `changedSinceLoad` is true once the person has changed the backend or
  * default model this session; reloading a tab is the only way to apply

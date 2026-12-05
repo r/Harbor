@@ -31,6 +31,15 @@ import {
 } from './language-model-handlers';
 
 import {
+  handleWritingAssistanceAvailability,
+  handleWritingAssistanceCreate,
+  handleWritingAssistanceRun,
+  handleWritingAssistanceDestroy,
+  forgetWritingAssistanceInstance,
+  endWritingAssistanceInstancesForBackendSwitch,
+} from './writing-assistance-handlers';
+
+import {
   handleRequestPermissions,
   handlePermissionsList,
   hasPermission,
@@ -106,6 +115,17 @@ handlers.set('languageModel.append', handleLanguageModelAppend);
 handlers.set('languageModel.clone', handleLanguageModelClone);
 handlers.set('languageModel.destroy', handleLanguageModelDestroy);
 
+// Summarizer/Writer/Rewriter/Proofreader (globalThis.Summarizer/Writer/
+// Rewriter/Proofreader) — see writing-assistance-handlers.ts. An `api`
+// field on the payload says which of the four a call is for.
+// 'writingAssistance.runStreaming' is streaming (summarize/write/rewrite
+// only — Proofreader has no streaming call) and handled directly in
+// background.ts's port listener, like 'languageModel.promptStreaming'.
+handlers.set('writingAssistance.availability', handleWritingAssistanceAvailability);
+handlers.set('writingAssistance.create', handleWritingAssistanceCreate);
+handlers.set('writingAssistance.run', handleWritingAssistanceRun);
+handlers.set('writingAssistance.destroy', handleWritingAssistanceDestroy);
+
 // Permission handlers
 handlers.set('agent.requestPermissions', handleRequestPermissions);
 handlers.set('agent.permissions.list', handlePermissionsList);
@@ -163,12 +183,13 @@ export async function routeMessage(ctx: RequestContext): HandlerResponse {
   // Enforce the setting at the receiver: a page can send transport messages
   // directly, without going through the injected API's disabled wrapper.
   //
-  // languageModel.availability() is the one exception: it must
-  // always *resolve*, "unavailable" when Text Generation is off rather
-  // than a refusal, so handleLanguageModelAvailability checks the flag
-  // itself and reports that outcome through its normal return value
-  // instead of going through this generic gate.
-  const refusal = handler && ctx.type !== 'languageModel.availability'
+  // languageModel.availability() and writingAssistance.availability() are
+  // the exceptions: they must always *resolve*, "unavailable" when Text
+  // Generation is off rather than a refusal, so their own handlers check
+  // the flag themselves and report that outcome through their normal
+  // return value instead of going through this generic gate.
+  const exemptFromGenericGate = ctx.type === 'languageModel.availability' || ctx.type === 'writingAssistance.availability';
+  const refusal = handler && !exemptFromGenericGate
     ? featureRefusal(ctx.type, await getFeatureFlags())
     : null;
   if (refusal) {
@@ -197,7 +218,7 @@ export function hasHandler(type: string): boolean {
 /**
  * List of message types that require streaming (not handled by routeMessage).
  */
-export const STREAMING_MESSAGE_TYPES = ['session.promptStreaming', 'languageModel.promptStreaming', 'agent.run'] as const;
+export const STREAMING_MESSAGE_TYPES = ['session.promptStreaming', 'languageModel.promptStreaming', 'writingAssistance.runStreaming', 'agent.run'] as const;
 
 /**
  * Check if a message type is a streaming message.
@@ -222,6 +243,10 @@ export { resolveTextSession, recordExplicitPrompt, forgetTextSession, endModelSe
 // LanguageModel utilities (language-model-handlers.ts)
 export { forgetLanguageModelSession, endLanguageModelSessionsForBackendSwitch };
 export { preparePrompt, recordTurn, failsJsonCheck, fullContentFor, SAMPLING_MODE_TEMPERATURE, messagesToAcpInput, type PromptRequest, type LanguageModelMessage } from './language-model-handlers';
+
+// Writing-assistance utilities (writing-assistance-handlers.ts)
+export { forgetWritingAssistanceInstance, endWritingAssistanceInstancesForBackendSwitch };
+export { prepareWritingAssistanceRun, WRITING_ASSISTANCE_TEMPERATURE, type WritingAssistanceRunRequest, type WritingAssistanceApi } from './writing-assistance-handlers';
 
 // Tab utilities
 export {

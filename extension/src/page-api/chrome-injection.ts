@@ -3,9 +3,10 @@
  * instead of declaring it in manifest.chrome.json's own content_scripts.
  *
  * Harbor is a polyfill: in Chrome, a page already has Chrome's native
- * `LanguageModel`, and Harbor leaves it alone — except when the person
+ * `LanguageModel` (and, soon, native Summarizer/Writer/Rewriter/
+ * Proofreader), and Harbor leaves each alone — except when the person
  * has chosen a different backend in Harbor, in which case Harbor's own
- * LanguageModel should replace the native one instead. Because that
+ * versions should replace the native ones instead. Because that
  * choice can change after a page has already loaded (and because a
  * declarative manifest entry can't be conditional at all), injected.js
  * is registered here with `chrome.scripting.registerContentScripts`
@@ -18,9 +19,11 @@
  * native-lm-override.ts, listed ahead of injected.js only when the
  * override applies. It sets a MAIN-world marker that injected.ts reads
  * and deletes before anything else in its own registration block runs
- * (see the comment there) — this file never talks to the page directly,
- * and never injects anything that could leak the person's actual
- * choice of backend, only "override: yes" via the marker's presence.
+ * (see the comment there) — one marker, read once, that governs all five
+ * globals together, since they share the same chosen backend. This file
+ * never talks to the page directly, and never injects anything that
+ * could leak the person's actual choice of backend, only "override:
+ * yes" via the marker's presence.
  *
  * Firefox and Safari are untouched: Firefox still declares injected.js
  * directly in manifest.json, and Safari's own runtime registration

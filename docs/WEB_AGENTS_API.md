@@ -20,15 +20,16 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 2. [Feature Flags](#feature-flags)
 3. [Detecting the API](#detecting-the-api)
 4. [LanguageModel API](#languagemodel-api)
-5. [window.agent API](#windowagent-api)
+5. [Writing Assistance and Proofreader APIs](#writing-assistance-and-proofreader-apis)
+6. [window.agent API](#windowagent-api)
    - [Permissions](#permissions)
    - [Tools](#tools)
    - [Autonomous Agent](#autonomous-agent)
    - [Sessions](#sessions)
    - [Browser APIs](#browser-apis)
-6. [Error Handling](#error-handling)
-7. [TypeScript Definitions](#typescript-definitions)
-8. [Examples](#examples)
+7. [Error Handling](#error-handling)
+8. [TypeScript Definitions](#typescript-definitions)
+9. [Examples](#examples)
 
 ---
 
@@ -204,6 +205,51 @@ session.destroy();
 ```
 
 When the person has chosen their own agent instead of Harbor's built-in model, the session runs on that agent instead. There's no way for the page to tell which backend answered, or to list the backends available: that choice, and any listing of it, belongs to the person, in Harbor.
+
+---
+
+## Writing Assistance and Proofreader APIs
+
+Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, and the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`, the same way it implements `LanguageModel`: by the real specs' shapes, not a Harbor-specific API. All four run on the exact backend `LanguageModel` runs on (the person's chosen agent, or a model Harbor reaches through the bridge) and share its `model:prompt` grant — a page that already has `model:prompt` for `LanguageModel` doesn't see a second prompt for these.
+
+Each is task-shaped rather than conversational: a call only sees its own `create()` options and that call's own input and `context` — Harbor never folds a previous call's input or output in itself. On the built-in model, that means no history at all: every call is exactly one system message plus one user message. On the person's own agent, Harbor still opens one ACP session per instance (so the agent sees Harbor's one steady identity, the way `LanguageModel` does) and phrases each call to it as its own independent task, not a turn in an ongoing conversation — but the agent itself keeps its own session/conversation state the way any ACP session does, and Harbor has no way to make it forget. So on that backend, a later call may still be colored by an earlier one through the agent's own memory of the session, even though Harbor itself sent it nothing but that call's own input.
+
+In Chrome, each follows the exact same native-deferral rule as `LanguageModel`: a page that already has a native `Summarizer`/`Writer`/`Rewriter`/`Proofreader` keeps it, unless the person's chosen backend means Harbor's own should run instead, in which case all five globals are replaced together.
+
+```javascript
+// Summarizer
+if ((await Summarizer.availability({ type: 'tldr' })) !== 'unavailable') {
+  const summarizer = await Summarizer.create({ type: 'tldr', format: 'plain-text', length: 'short' });
+  const summary = await summarizer.summarize(articleText, { context: 'A news article.' });
+  summarizer.destroy();
+}
+
+// Writer
+const writer = await Writer.create({ tone: 'formal', length: 'medium' });
+const draft = await writer.write('A short thank-you note to a colleague.');
+writer.destroy();
+
+// Rewriter
+const rewriter = await Rewriter.create({ tone: 'more-casual' });
+const casual = await rewriter.rewrite(formalParagraph);
+rewriter.destroy();
+
+// Proofreader
+const proofreader = await Proofreader.create();
+const { correctedInput, corrections } = await proofreader.proofread('I seen the dog yesterday.');
+// corrections: [{ startIndex, endIndex, correction }, ...]
+proofreader.destroy();
+```
+
+`Summarizer`, `Writer` and `Rewriter` also have `summarizeStreaming()`/`writeStreaming()`/`rewriteStreaming()` (each a `ReadableStream<string>` of plain-text deltas, readable with `for await`, matching `LanguageModel.promptStreaming()`), and `measureInputUsage()`/`inputQuota` (`inputQuota` is `Infinity`, matching `LanguageModel.inputQuota`, since there's no fixed context window to report).
+
+**Proofreader has no streaming call, no `measureInputUsage()`/`inputQuota`, no `sharedContext`, and no `outputLanguage`**: the draft spec doesn't define any of these for it. Proofreading reads the whole input as one unit rather than a budget to measure against or a longer document to give running context for — and, unlike Summarizer/Writer/Rewriter, Proofreader's job is to correct the input's own language, not translate it, so there's no option to make it answer in a different one. `outputLanguage` isn't a declared member of `Proofreader.create()`'s options at all; Harbor ignores it if a page passes it, the same way a real WebIDL dictionary ignores a member it doesn't declare, and never lets it reach the model.
+
+**Proofreader's `includeCorrectionTypes` and `includeCorrectionExplanations` are not supported.** A general-purpose model can't reliably classify a correction's grammatical type or explain its own correction the way a purpose-built proofreading model can, and Harbor would rather say so than guess. `availability()` reports `'unavailable'` and `create()` rejects with `NotSupportedError` whenever either option is `true`. Harbor computes `corrections` itself, as a text diff between the input and the model's corrected text — so corrections are always exact spans that reproduce the corrected text when applied, but are a best-effort proofread from a general-purpose model, not a dedicated grammar checker's output. Expect it to miss or over-correct more than a purpose-built tool would, especially on a small local model. Proofreader also has its own `correctionExplanationLanguage` attribute (a single BCP 47 tag, `null` until set) — accepted and exposed for spec completeness, but it has no effect on anything Harbor does, since explanations are refused in the first place.
+
+Any well-formed [BCP 47](https://www.rfc-editor.org/info/bcp47) language tag is accepted for `expectedInputLanguages`, `expectedContextLanguages`, `outputLanguage` and `correctionExplanationLanguage` — Harbor's backend is a general model, not a fixed set of supported languages, so there's no fixed allowlist to check against. A malformed tag rejects with the spec's own `RangeError`. `outputLanguage` (Summarizer/Writer/Rewriter only) is passed to the model as an instruction, not enforced structurally. `expectedInputLanguages`/`expectedContextLanguages`/`outputLanguage`/`correctionExplanationLanguage` are each `null` until the page sets them, per the specs.
+
+All four follow the same **Text Generation** feature flag as `LanguageModel`: off, `availability()` always resolves `'unavailable'` (never rejects); everything else refuses.
 
 ---
 

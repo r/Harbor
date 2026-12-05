@@ -251,4 +251,99 @@ describe('LanguageModel IDL surface', () => {
     await expect(prompting).rejects.toThrow();
     await expect(session.prompt('z')).rejects.toThrow(/AbortError|destroyed/);
   });
+
+  // WebIDL converts `null` (not just an omitted argument) to an empty
+  // dictionary for `optional dictionary = {}` — a page that explicitly
+  // passes `null` (common when a caller forwards "no options given" as
+  // `null` rather than `undefined`) must get the same behaviour as
+  // passing nothing at all, not a TypeError from a parameter default that
+  // only fires on `undefined`.
+  describe('a null options argument is treated as {}, not a TypeError', () => {
+    it('availability(null) behaves exactly like availability() / availability(undefined): it reaches the real round trip rather than being forced unavailable', async () => {
+      const p = page();
+      const checking = p.window.LanguageModel.availability(null);
+      await tick();
+      const req = p.lastRequest('languageModel.availability');
+      expect(req).toBeTruthy();
+      p.deliver({ response: { id: req.id, ok: true, result: 'available' } });
+      await expect(checking).resolves.toBe('available');
+    });
+
+    it('create(null) behaves exactly like create() / create(undefined)', async () => {
+      const p = page();
+      const creating = p.window.LanguageModel.create(null);
+      await tick();
+      const req = p.lastRequest('languageModel.create');
+      expect(req).toBeTruthy();
+      p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
+      await expect(creating).resolves.toBeTruthy();
+    });
+
+    it('prompt(input, null) sends the request rather than throwing', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      const prompting = session.prompt('x', null);
+      await tick();
+      const req = p.lastRequest('languageModel.prompt');
+      expect(req).toBeTruthy();
+      p.deliver({ response: { id: req.id, ok: true, result: 'ok' } });
+      await expect(prompting).resolves.toBe('ok');
+    });
+
+    it('promptStreaming(input, null) streams rather than throwing', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      const reader = session.promptStreaming('x', null).getReader();
+      const first = reader.read();
+      await tick();
+      const id = p.lastRequest('languageModel.promptStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'hi' } } });
+      expect(await first).toEqual({ done: false, value: 'hi' });
+    });
+
+    it('append(input, null) sends the request rather than throwing', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      const appending = session.append('x', null);
+      await tick();
+      const req = p.lastRequest('languageModel.append');
+      expect(req).toBeTruthy();
+      p.deliver({ response: { id: req.id, ok: true, result: undefined } });
+      await expect(appending).resolves.toBeUndefined();
+    });
+
+    it('clone(null) sends the request rather than throwing', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      const cloning = session.clone(null);
+      await tick();
+      const req = p.lastRequest('languageModel.clone');
+      expect(req).toBeTruthy();
+      p.deliver({ response: { id: req.id, ok: true, result: { sessionId: 'session-2', samplingMode: 'balanced' } } });
+      await expect(cloning).resolves.toBeTruthy();
+    });
+
+    it('measureContextUsage(input, null) estimates usage rather than throwing', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      await expect(session.measureContextUsage('x', null)).resolves.toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  describe("measureContextUsage()'s signal", () => {
+    it('rejects with the signal\'s own abort reason when already aborted, without estimating', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      const ac = new AbortController();
+      const reason = new Error('gave up before measuring');
+      ac.abort(reason);
+      await expect(session.measureContextUsage('x', { signal: ac.signal })).rejects.toBe(reason);
+    });
+
+    it('with no signal at all, still estimates normally (signal is optional)', async () => {
+      const p = page();
+      const session = await mkSession(p);
+      await expect(session.measureContextUsage('x')).resolves.toBeGreaterThanOrEqual(0);
+    });
+  });
 });

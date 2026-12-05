@@ -1,0 +1,379 @@
+/**
+ * Summarizer/Writer/Rewriter/Proofreader driven through the real dispatch
+ * (background.ts's captured `runtime.onConnect` listener), the way
+ * listener-origin-and-gate.test.ts drives LanguageModel — not by calling
+ * handlers directly, so this exercises the real feature-flag gate, the
+ * real consent flow and the real policy gate a `llm.chat` call goes
+ * through, per docs/agent-workflow.md's "Test a new page-call message type
+ * through harbor-core.ts's dispatch, not the router directly" pitfall.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetMockBrowser } from '../../__tests__/test-setup';
+import type { grantPermissions as GrantPermissions, denyPermissions as DenyPermissions } from '../../policy/permissions';
+import type { Audit as AuditType } from '../../policy/audit';
+
+const bridge = vi.hoisted(() => ({ chat: vi.fn(), stream: vi.fn() }));
+vi.mock('../../llm/chat', () => ({ bridgeChat: bridge.chat }));
+vi.mock('../../llm/bridge-client', () => ({
+  bridgeRequest: vi.fn(async (type: string) => {
+    if (type === 'llm.list_configured_models') return { models: ['test-model'] };
+    return {};
+  }),
+  bridgeStreamRequest: bridge.stream,
+  getBridgeConnectionState: vi.fn(() => ({ connected: true, bridgeReady: true, error: undefined })),
+  checkBridgeHealth: vi.fn(async () => true),
+}));
+vi.mock('../../mcp/host', () => ({
+  listServersWithStatus: vi.fn(async () => []),
+  callTool: vi.fn(),
+  stopServer: vi.fn(),
+  listTools: vi.fn(async () => []),
+}));
+vi.mock('../../llm/native-bridge', () => ({ isNativeBridgeReady: vi.fn(() => true), rpcRequest: vi.fn() }));
+vi.mock('../../llm/provider-registry', () => ({
+  getRuntimeCapabilities: vi.fn(async () => ({ hasConfiguredModel: true })),
+}));
+vi.mock('../../sessions', () => ({
+  SessionRegistry: {
+    subscribe: vi.fn(),
+    createExplicitSession: vi.fn(),
+    createImplicitSession: vi.fn(),
+    getSession: vi.fn(),
+    getValidatedSession: vi.fn(),
+    listSessions: vi.fn(() => []),
+    terminateSession: vi.fn(),
+    recordPrompt: vi.fn(),
+    touchSession: vi.fn(),
+  },
+}));
+
+type Listener = (port: unknown) => void;
+
+let onConnect: Listener;
+let grantPermissions: typeof GrantPermissions;
+let denyPermissions: typeof DenyPermissions;
+let Audit: typeof AuditType;
+
+beforeEach(async () => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  resetMockBrowser();
+  bridge.chat.mockResolvedValue({ content: 'a built-in reply', model: 'test-model' });
+  bridge.stream.mockImplementation(async function* () {
+    yield { type: 'token', token: 'a built-in reply' };
+    yield { type: 'done' };
+  });
+
+  const chromeGlobal = globalThis as unknown as { chrome: Record<string, unknown> };
+  chromeGlobal.chrome.runtime = {
+    ...(chromeGlobal.chrome.runtime as Record<string, unknown>),
+    onConnect: { addListener: (l: Listener) => { onConnect = l; } },
+    onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+  };
+  chromeGlobal.chrome.tabs = {
+    ...(chromeGlobal.chrome.tabs as Record<string, unknown>),
+    onRemoved: { addListener: vi.fn() },
+    get: vi.fn(async () => { throw new Error('no tab'); }),
+  };
+
+  const { initializePageApi } = await import('../background');
+  ({ grantPermissions, denyPermissions } = await import('../../policy/permissions'));
+  ({ Audit } = await import('../../policy/audit'));
+  Audit.clear();
+
+  initializePageApi();
+});
+
+afterEach(async () => {
+  const { Policy } = await import('../../policy/store');
+  Policy.__reset();
+  vi.resetModules();
+});
+
+interface TestPort {
+  send: (message: unknown) => void;
+  posted: Array<{
+    id?: string;
+    ok?: boolean;
+    result?: unknown;
+    error?: { code?: string; message: string };
+    event?: { type: string; token?: string; error?: { code?: string; message: string } };
+    done?: boolean;
+  }>;
+}
+
+function connectPort(senderUrl: string, tabId = 9): TestPort {
+  const messageListeners: Array<(m: unknown) => void> = [];
+  const posted: TestPort['posted'] = [];
+  const port = {
+    name: 'harbor-page-api',
+    sender: { url: senderUrl, tab: { id: tabId } },
+    onMessage: { addListener: (l: (m: unknown) => void) => messageListeners.push(l) },
+    onDisconnect: { addListener: () => {} },
+    postMessage: (m: TestPort['posted'][number]) => posted.push(m),
+  };
+  onConnect(port);
+  return {
+    send: (message: unknown) => messageListeners.forEach((l) => l(message)),
+    posted,
+  };
+}
+
+/** The terminal (`done: true`) event posted for a given request id, once it arrives. */
+async function waitForDone(posted: TestPort['posted'], id: string) {
+  await vi.waitFor(() => expect(posted.some((p) => p.id === id && p.done)).toBe(true));
+  return posted.find((p) => p.id === id && p.done)!;
+}
+
+const ORIGIN = 'https://a.example';
+
+describe('writingAssistance.availability', () => {
+  it('reports "available" when a model is configured, with no grant and no prompt', async () => {
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ ok: true, result: 'available' });
+  });
+
+  it('resolves "unavailable" — never a refusal — when Text Generation is off', async () => {
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.availability', payload: { api: 'proofreader' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({ id: 'r1', ok: true, result: 'unavailable' });
+  });
+});
+
+describe('writingAssistance.create: consent and the policy gate', () => {
+  it('reaches the real consent flow for an origin with no grant (permissions.request, not a bare refusal)', async () => {
+    const log = vi.spyOn(console, 'log');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    // permissions.request opens Harbor's real prompt window and waits on
+    // it; this harness never answers it, so the call never resolves here.
+    // The point of this test is that create() reached that real consent
+    // flow at all (not a handler-level mock standing in for it) — checked
+    // via the real prompt flow's own log line, not the response.
+    await vi.waitFor(() => expect(
+      log.mock.calls.some((args) => String(args[0]).includes('Opening permission prompt')),
+    ).toBe(true));
+    expect(posted).toHaveLength(0);
+    log.mockRestore();
+  });
+
+  it('creates at once for an origin that already holds model:prompt, and run() reaches the real llm.chat policy gate', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].ok).toBe(true);
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+    expect(instanceId).toBeTruthy();
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'summarizer', instanceId, input: 'Some long article text.' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(true);
+    expect(posted[1].result).toBe('a built-in reply');
+
+    // Proves the gate itself ran, not just that the (mocked) model answered:
+    // a real decision for this origin and action is on the audit log.
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it("run() is blocked by a policy deny rule, never reaches llm.chat, and the denial is audited", async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { Policy } = await import('../../policy/store');
+    const { compileRule } = await import('../../policy/rules');
+    Policy.__setForTesting([
+      compileRule({ id: 'no-prompts', effect: 'deny', principal: { origin: '*' }, action: 'model.prompt.remote.firstParty', source: 'user' } as never),
+    ]);
+    const { bridgeChat } = await import('../../llm/chat');
+    vi.mocked(bridgeChat).mockClear();
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'summarizer', instanceId, input: 'Some long article text.' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_BLOCKED_BY_POLICY');
+    expect(bridgeChat).not.toHaveBeenCalled();
+
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty', effect: 'deny' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it('refuses writingAssistance.create for a feature-flagged-off Text Generation, without showing a prompt', async () => {
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    // No grant at all here, unlike the other tests in this block: a grant
+    // would make a flag-disabled call indistinguishable (by this test) from
+    // one that simply never needed a prompt. The point is that the refusal
+    // happens before consent is even considered.
+    const log = vi.spyOn(console, 'log');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'writer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].ok).toBe(false);
+    expect(posted[0].error?.code).toBe('ERR_FEATURE_DISABLED');
+    // The real consent flow (the same one the test above proves is
+    // reached) never ran: no "Opening permission prompt" log line.
+    expect(log.mock.calls.some((args) => String(args[0]).includes('Opening permission prompt'))).toBe(false);
+    log.mockRestore();
+  });
+
+  it('refuses writingAssistance.run once model:prompt is revoked, even on an already-open instance', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'rewriter' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    await denyPermissions(ORIGIN, ['model:prompt']);
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'rewriter', instanceId, input: 'text' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_PERMISSION_DENIED');
+  });
+});
+
+describe('origin comes from the sender, never the message', () => {
+  it("an instance made for a.example can't be reached by a message merely claiming a.example's origin from evil.example's own port", async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const a = connectPort(ORIGIN);
+    a.send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(a.posted).toHaveLength(1));
+    const instanceId = (a.posted[0].result as { sessionId: string }).sessionId;
+
+    const evil = connectPort('https://evil.example');
+    evil.send({ id: 'r1', type: 'writingAssistance.run', payload: { api: 'summarizer', instanceId, input: 'steal this' }, origin: ORIGIN });
+    await vi.waitFor(() => expect(evil.posted).toHaveLength(1));
+    expect(evil.posted[0].ok).toBe(false);
+    expect(evil.posted[0].error?.code).toBe('ERR_PERMISSION_DENIED');
+  });
+});
+
+describe('writingAssistance.runStreaming, through the real port, on the built-in model', () => {
+  it('streams tokens from the real llm.chatStream, then done', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'writer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    bridge.stream.mockImplementation(async function* () {
+      yield { type: 'token', token: 'Hel' };
+      yield { type: 'token', token: 'lo' };
+      yield { type: 'done' };
+    });
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'writer', instanceId, input: 'write me something' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event).toEqual({ type: 'done' });
+    const tokens = posted.filter((p) => p.id === 'r2' && p.event?.type === 'token').map((p) => p.event!.token);
+    expect(tokens).toEqual(['Hel', 'lo']);
+
+    // Reaches the real policy gate, same as run() above.
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+
+  it('refuses runStreaming for Proofreader — the spec has no streaming call for it', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'proofreader' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'proofreader', instanceId, input: 'some text' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_NOT_SUPPORTED');
+    expect(bridge.stream).not.toHaveBeenCalled();
+  });
+
+  it('refuses runStreaming for a feature-flagged-off Text Generation, with its own gate (it bypasses routeMessage)', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'writer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'writer', instanceId, input: 'hi' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_FEATURE_DISABLED');
+    expect(bridge.stream).not.toHaveBeenCalled();
+  });
+
+  it('refuses runStreaming once model:prompt is revoked, even on an already-open instance (the re-check)', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'writer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    await denyPermissions(ORIGIN, ['model:prompt']);
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'writer', instanceId, input: 'hi' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_PERMISSION_DENIED');
+    expect(bridge.stream).not.toHaveBeenCalled();
+  });
+
+  it('is blocked by a policy deny rule, never reaches llm.chatStream, and the denial is audited', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'writer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { Policy } = await import('../../policy/store');
+    const { compileRule } = await import('../../policy/rules');
+    Policy.__setForTesting([
+      compileRule({ id: 'no-prompts', effect: 'deny', principal: { origin: '*' }, action: 'model.prompt.remote.firstParty', source: 'user' } as never),
+    ]);
+
+    send({ id: 'r2', type: 'writingAssistance.runStreaming', payload: { api: 'writer', instanceId, input: 'hi' } });
+    const terminal = await waitForDone(posted, 'r2');
+    expect(terminal.event?.error?.code).toBe('ERR_BLOCKED_BY_POLICY');
+    expect(bridge.stream).not.toHaveBeenCalled();
+
+    const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.remote.firstParty', effect: 'deny' });
+    expect(records.length).toBeGreaterThan(0);
+  });
+});
+
+describe('writingAssistance.run and .destroy follow Text Generation after creation', () => {
+  it('refuses run() made on an instance opened while Text Generation was on, once it is turned off', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'summarizer', instanceId, input: 'hi' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_FEATURE_DISABLED');
+  });
+
+  it('refuses destroy() on an instance while Text Generation is off', async () => {
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    const { setFeatureFlags } = await import('../policy/feature-flags');
+    await setFeatureFlags({ textGeneration: false });
+    send({ id: 'r2', type: 'writingAssistance.destroy', payload: { api: 'summarizer', instanceId } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].ok).toBe(false);
+    expect(posted[1].error?.code).toBe('ERR_FEATURE_DISABLED');
+  });
+});

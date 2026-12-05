@@ -637,6 +637,12 @@ if (await LanguageModel.availability() !== 'unavailable') {
 
 ---
 
+## Summarizer, Writer, Rewriter, Proofreader
+
+Alongside `LanguageModel`, Harbor implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, and the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader` — real Web IDL implementations, not Harbor-specific ones. All four run on the same backend `LanguageModel` does and share its `model:prompt` grant. See [docs/WEB_AGENTS_API.md](WEB_AGENTS_API.md#writing-assistance-and-proofreader-apis) for the full shape, including Proofreader's limits (no `includeCorrectionTypes`/`includeCorrectionExplanations`, no `outputLanguage`).
+
+---
+
 
 ## Error Handling
 
