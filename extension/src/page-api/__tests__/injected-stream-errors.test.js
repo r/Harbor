@@ -45,6 +45,8 @@ function page() {
 
 const denied = { type: 'error', error: { code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' } };
 
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
 /** Resolve to the outcome of `promise`, or 'pending' if it hasn't settled. */
 async function settled(promise) {
   const pending = Symbol('pending');
@@ -99,6 +101,68 @@ describe('a stream refused while the page awaits the next token', () => {
     expect(await next).toEqual({ done: false, value: 'Hel' });
     deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
     expect(await iterator.next()).toEqual({ done: true, value: undefined });
+  });
+});
+
+describe('promptStreaming(): pull() keeps reading past an empty token', () => {
+  // An agent backend can forward an empty-string token mid-run — this is
+  // a real token the model/agent sends, not a short circuit. pull() used
+  // to return without enqueueing or closing for one, and a pull() that
+  // does neither is never called again on its own, so the stream would
+  // stall forever.
+  async function createdSession() {
+    const { window, deliver, lastRequestId } = page();
+    const creating = window.LanguageModel.create();
+    deliver({ response: { id: lastRequestId('languageModel.create'), ok: true, result: { sessionId: 'session-1', samplingMode: 'balanced' } } });
+    const session = await creating;
+    return { session, deliver, lastRequestId };
+  }
+
+  it("['a', ''] then done: the empty token never blocks reaching done", async () => {
+    const { session, deliver, lastRequestId } = await createdSession();
+    const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = lastRequestId('languageModel.promptStreaming');
+    deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+    expect(await first).toEqual({ done: false, value: 'a' });
+    const second = iterator.next();
+    deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+    await tick();
+    deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await second).toEqual({ done: true, value: undefined });
+  });
+
+  it("['', ''] then done: an all-empty stream still reaches done", async () => {
+    const { session, deliver, lastRequestId } = await createdSession();
+    const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = lastRequestId('languageModel.promptStreaming');
+    deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+    await tick();
+    deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+    await tick();
+    deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await first).toEqual({ done: true, value: undefined });
+  });
+
+  it("['a', '', 'b'] then done: an empty token in the middle doesn't drop 'b'", async () => {
+    const { session, deliver, lastRequestId } = await createdSession();
+    const iterator = session.promptStreaming('Hi')[Symbol.asyncIterator]();
+    const first = iterator.next();
+    await tick();
+    const id = lastRequestId('languageModel.promptStreaming');
+    deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+    expect(await first).toEqual({ done: false, value: 'a' });
+    const second = iterator.next();
+    deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+    await tick();
+    deliver({ streamEvent: { id, event: { type: 'token', token: 'b' } } });
+    expect(await second).toEqual({ done: false, value: 'b' });
+    const third = iterator.next();
+    deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+    expect(await third).toEqual({ done: true, value: undefined });
   });
 });
 

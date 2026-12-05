@@ -299,6 +299,33 @@ async function handleWritingAssistanceRunStreaming(
   }
 
   const prepared = await prepareWritingAssistanceRun(ctx);
+  if ('shortCircuitOutput' in prepared) {
+    // Translator's translate() short-circuits (an identity arc or
+    // empty/whitespace input) to a string. LanguageDetector's own
+    // short circuit (empty input) produces an array instead — but
+    // LanguageDetector has no streaming call at all (injected.ts never
+    // exposes one), so a direct call like that is refused the same way
+    // the api === 'languageDetector' check below refuses every other
+    // LanguageDetector streaming attempt, rather than ever treating an
+    // array as a streamable token.
+    if (typeof prepared.shortCircuitOutput !== 'string') {
+      sendEvent({ id: ctx.id, event: { type: 'error', error: { code: 'ERR_NOT_SUPPORTED', message: 'LanguageDetector has no streaming call' } }, done: true });
+      return;
+    }
+    // An empty-input translate() short-circuits to '' — skip the token
+    // event for it rather than send one with an empty string, mostly for
+    // tidiness: injected.ts's own stream relay (waRunStreaming's pull(),
+    // same as LanguageModel.promptStreaming's) now loops past an empty
+    // token on its own rather than returning without enqueueing or
+    // closing, so sending the empty token here would no longer hang the
+    // stream either way. Zero chunks still concatenate to the same '' a
+    // single empty chunk would.
+    if (prepared.shortCircuitOutput !== '') {
+      sendEvent({ id: ctx.id, event: { type: 'token', token: prepared.shortCircuitOutput } });
+    }
+    sendEvent({ id: ctx.id, event: { type: 'done' }, done: true });
+    return;
+  }
   if (!('instance' in prepared)) {
     sendEvent({ id: ctx.id, event: { type: 'error', error: { code: prepared.code, message: prepared.message } }, done: true });
     return;
@@ -306,6 +333,10 @@ async function handleWritingAssistanceRunStreaming(
   const { api, instance, userMessage } = prepared;
   if (api === 'proofreader') {
     sendEvent({ id: ctx.id, event: { type: 'error', error: { code: 'ERR_NOT_SUPPORTED', message: 'Proofreader has no streaming call' } }, done: true });
+    return;
+  }
+  if (api === 'languageDetector') {
+    sendEvent({ id: ctx.id, event: { type: 'error', error: { code: 'ERR_NOT_SUPPORTED', message: 'LanguageDetector has no streaming call' } }, done: true });
     return;
   }
 

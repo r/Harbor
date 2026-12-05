@@ -406,6 +406,62 @@ describe('Writer and Rewriter', () => {
     await expect(next).rejects.toMatchObject({ name: 'NotAllowedError', message: 'Permission model:prompt required' });
   });
 
+  describe('writeStreaming(): pull() keeps reading past an empty token', () => {
+    // An agent backend can forward an empty-string token mid-run — real,
+    // not just a short-circuit artifact. pull() used to return without
+    // enqueueing or closing for one, and a pull() that does neither is
+    // never called again on its own, so the stream would stall forever.
+    it("['a', ''] then done: the empty token never blocks reaching done", async () => {
+      const p = page();
+      const instance = await mkInstance(p, p.window.Writer);
+      const iterator = instance.writeStreaming('a poem')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+      expect(await first).toEqual({ done: false, value: 'a' });
+      const second = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await second).toEqual({ done: true, value: undefined });
+    });
+
+    it("['', ''] then done: an all-empty stream still reaches done", async () => {
+      const p = page();
+      const instance = await mkInstance(p, p.window.Writer);
+      const iterator = instance.writeStreaming('a poem')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await first).toEqual({ done: true, value: undefined });
+    });
+
+    it("['a', '', 'b'] then done: an empty token in the middle doesn't drop 'b'", async () => {
+      const p = page();
+      const instance = await mkInstance(p, p.window.Writer);
+      const iterator = instance.writeStreaming('a poem')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+      expect(await first).toEqual({ done: false, value: 'a' });
+      const second = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'b' } } });
+      expect(await second).toEqual({ done: false, value: 'b' });
+      const third = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await third).toEqual({ done: true, value: undefined });
+    });
+  });
+
   it('streaming works for Summarizer: tokens arrive, then the stream ends', async () => {
     const p = page();
     const instance = await mkInstance(p, p.window.Summarizer);

@@ -3,10 +3,11 @@
  * instead of declaring it in manifest.chrome.json's own content_scripts.
  *
  * Harbor is a polyfill: in Chrome, a page already has Chrome's native
- * `LanguageModel` (and, soon, native Summarizer/Writer/Rewriter/
- * Proofreader), and Harbor leaves each alone — except when the person
- * has chosen a different backend in Harbor, in which case Harbor's own
- * versions should replace the native ones instead. Because that
+ * `LanguageModel`, and Harbor leaves it alone — the same treatment
+ * applies if Chrome ever ships a native Summarizer, Writer, Rewriter,
+ * Proofreader, Translator or LanguageDetector too — except when the
+ * person has chosen a different backend in Harbor, in which case
+ * Harbor's own versions should replace the native ones instead. Because that
  * choice can change after a page has already loaded (and because a
  * declarative manifest entry can't be conditional at all), injected.js
  * is registered here with `chrome.scripting.registerContentScripts`

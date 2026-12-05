@@ -240,7 +240,7 @@ Every page-facing member exists and calls through regardless of these flags; a t
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `textGeneration` | Gates `LanguageModel` (prompts and prompt streaming; `availability()` reports `"unavailable"` instead of refusing) | `true` |
+| `textGeneration` | Gates `LanguageModel`, `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator` and `LanguageDetector` (prompts/runs and their streaming forms; `availability()` reports `"unavailable"` instead of refusing) | `true` |
 | `toolCalling` | Gates `agent.run()` for autonomous tasks | `true` |
 | `toolAccess` | Gates `agent.mcp.register()`, a site registering its own MCP server (`discover()` and `unregister()` aren't gated) | `true` |
 | `browserInteraction` | Gates click/fill/scroll on pages | `false` |

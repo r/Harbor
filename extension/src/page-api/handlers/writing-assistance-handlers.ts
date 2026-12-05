@@ -1,14 +1,19 @@
 /**
- * Writing Assistance Handlers
+ * Writing Assistance and Translation Handlers
  *
- * Background side of `globalThis.Summarizer`, `Writer`, `Rewriter` and
- * `Proofreader` (page-api/injected.ts) — Harbor's implementation of the
- * writing-assistance APIs
- * (https://github.com/webmachinelearning/writing-assistance-apis) and the
+ * Background side of `globalThis.Summarizer`, `Writer`, `Rewriter`,
+ * `Proofreader`, `Translator` and `LanguageDetector` (page-api/injected.ts)
+ * — Harbor's implementation of the writing-assistance APIs
+ * (https://github.com/webmachinelearning/writing-assistance-apis), the
  * proofreader-api draft
- * (https://github.com/webmachinelearning/proofreader-api).
+ * (https://github.com/webmachinelearning/proofreader-api), and the
+ * translation-api draft
+ * (https://github.com/webmachinelearning/translation-api — which depends
+ * on and reuses the writing-assistance-apis spec's own shared
+ * infrastructure, so `Translator`/`LanguageDetector` belong in this file
+ * too, not a separate one).
  *
- * All four run on the same backend `LanguageModel` does (the built-in
+ * All six run on the same backend `LanguageModel` does (the built-in
  * model via the bridge, or the person's chosen ACP agent), under the same
  * `model:prompt` permission, gated by the same Text Generation feature
  * flag. This file reuses language-model-handlers.ts's availability check
@@ -53,23 +58,27 @@ import { acpBackendChangeSignal } from '../acp-backend-generation';
 import { AGENT_CHANGED_MESSAGE } from './ai-handlers';
 import { checkAvailability } from './language-model-handlers';
 import { computeCorrections, type ProofreadCorrection } from '../proofreader-diff';
+import { detectLanguagesFromModelOutput, type LanguageDetectionResult } from '../language-detection';
 
 // Loaded lazily, as language-model-handlers.ts's own `loadAcpTextSession` is.
 async function loadAcpTextSession() {
   return import('../acp-text-session');
 }
 
-export type WritingAssistanceApi = 'summarizer' | 'writer' | 'rewriter' | 'proofreader';
+export type WritingAssistanceApi = 'summarizer' | 'writer' | 'rewriter' | 'proofreader' | 'translator' | 'languageDetector';
 
 const API_LABEL: Record<WritingAssistanceApi, string> = {
   summarizer: 'Summarizer',
   writer: 'Writer',
   rewriter: 'Rewriter',
   proofreader: 'Proofreader',
+  translator: 'Translator',
+  languageDetector: 'LanguageDetector',
 };
 
 function asApi(value: unknown): WritingAssistanceApi | null {
   return value === 'summarizer' || value === 'writer' || value === 'rewriter' || value === 'proofreader'
+    || value === 'translator' || value === 'languageDetector'
     ? value
     : null;
 }
@@ -105,6 +114,10 @@ export interface WritingAssistanceCreatePayload {
   includeCorrectionTypes?: unknown;
   includeCorrectionExplanations?: unknown;
   correctionExplanationLanguage?: unknown;
+  // Translator only — required there (translation-api's
+  // TranslatorCreateCoreOptions); see validateOptions.
+  sourceLanguage?: unknown;
+  targetLanguage?: unknown;
 }
 
 interface NormalizedOptions {
@@ -128,6 +141,10 @@ interface NormalizedOptions {
   // but is still validated and stored, since the draft declares the
   // attribute unconditionally.
   correctionExplanationLanguage?: string;
+  // Translator only — required there; always well-formed BCP 47 by the
+  // time it's stored (validateOptions rejects a malformed one).
+  sourceLanguage?: string;
+  targetLanguage?: string;
 }
 
 /** Whether `tag` is a well-formed BCP 47 language tag — any one is accepted; the backend is a general model, not a fixed set of trained languages. */
@@ -149,6 +166,53 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
 }
 
 /**
+ * Harbor's own stand-in for the spec's `LookupMatchingLocaleByBestFit`,
+ * applied in either direction (translation-api's own algorithm, around
+ * index.bs's "the user agent is permitted" language; best fit is left
+ * implementation-defined there). Script has to matter: `zh-Hans` and
+ * `zh-Hant` are mutually unintelligible written forms of the same spoken
+ * language, not an identity translation, and the same goes for Serbian's
+ * `Latn`/`Cyrl` scripts and Punjabi's `Arab`/`Guru` ones. Harbor's rule:
+ * maximize both tags first — filling in the script a bare tag like `zh`
+ * or `sr` leaves implicit — then treat
+ * the pair as an identity arc iff the maximized `language` *and* `script`
+ * both match; region and variants are ignored, so `en-US` to `en-GB` is
+ * still an identity arc, and so is `zh-Hans` to `zh-CN` (which maximizes
+ * to the same script), but `zh-CN` to `zh-TW` is not (Simplified vs.
+ * Traditional). A tag `maximize()` can't extend (no script to fill in,
+ * such as `zxx`, "no linguistic content") still compares correctly: both
+ * sides leave `script` `undefined`, and `undefined === undefined` is
+ * still true for two copies of the same tag.
+ *
+ * The only copy of this check left: `handleWritingAssistanceAvailability`
+ * (an identity arc is "available" whenever Text Generation is on, with
+ * no model check — but still behind that setting, like everything else
+ * writingAssistance answers) and `handleWritingAssistanceRun`/
+ * `handleWritingAssistanceRunStreaming` (an identity arc's translate()
+ * never calls the model, but still only after the same flag/permission
+ * checks any other call on the instance goes through) both call it here;
+ * injected.ts no longer has its own page-side copy to keep in sync with
+ * this one — translate()/translateStreaming() always ask the background
+ * now, rather than ever deciding the identity arc locally. Exported for
+ * its own table test
+ * (writing-assistance-handlers.test.ts).
+ */
+export function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
+  try {
+    const sourceMax = new Intl.Locale(Intl.getCanonicalLocales(sourceLanguage)[0]).maximize();
+    const targetMax = new Intl.Locale(Intl.getCanonicalLocales(targetLanguage)[0]).maximize();
+    return sourceMax.language === targetMax.language && sourceMax.script === targetMax.script;
+  } catch {
+    return false;
+  }
+}
+
+/** translation-api's own "no translatable content" rule — see injected.ts's `isEmptyTranslatableInput`, duplicated here for the same reason. */
+function isEmptyTranslatableInput(input: string): boolean {
+  return input.trim().length === 0;
+}
+
+/**
  * Validates and normalizes `payload` for `api`. Returns the refusal code to
  * send back on any problem — `ERR_INVALID_REQUEST` covers every validation
  * failure here (bad shape, an unknown enum value, or a malformed language
@@ -160,8 +224,11 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
 function validateOptions(api: WritingAssistanceApi, payload: WritingAssistanceCreatePayload): NormalizedOptions | null {
   const options: NormalizedOptions = { includeCorrectionTypes: false, includeCorrectionExplanations: false };
 
+  // sharedContext belongs to Summarizer/Writer/Rewriter only — neither
+  // Proofreader (proofreader-api) nor Translator/LanguageDetector
+  // (translation-api) declare it.
   if (payload.sharedContext !== undefined) {
-    if (typeof payload.sharedContext !== 'string' || api === 'proofreader') return null;
+    if (typeof payload.sharedContext !== 'string' || api === 'proofreader' || api === 'translator' || api === 'languageDetector') return null;
     options.sharedContext = payload.sharedContext;
   }
   if (payload.type !== undefined) {
@@ -196,22 +263,35 @@ function validateOptions(api: WritingAssistanceApi, payload: WritingAssistanceCr
     }
   }
 
-  const inputLanguages = readLanguageTags(payload.expectedInputLanguages);
-  if (!inputLanguages.ok) return null;
-  if (inputLanguages.tags.length > 0) options.expectedInputLanguages = inputLanguages.tags;
+  // Translator has no expectedInputLanguages (translation-api's
+  // TranslatorCreateCoreOptions declares only sourceLanguage/
+  // targetLanguage) — unlike every other api here, including
+  // LanguageDetector's own. A value given for it is simply never read
+  // (same forgiving-dictionary stance as outputLanguage/
+  // expectedContextLanguages above), not rejected.
+  if (api !== 'translator') {
+    const inputLanguages = readLanguageTags(payload.expectedInputLanguages);
+    if (!inputLanguages.ok) return null;
+    if (inputLanguages.tags.length > 0) options.expectedInputLanguages = inputLanguages.tags;
+  }
 
-  if (api !== 'proofreader') {
+  // Only Summarizer/Writer/Rewriter have expectedContextLanguages and
+  // outputLanguage (proofreader-api's Proofreader and translation-api's
+  // Translator/LanguageDetector each lack both).
+  // A value given for a field this api's own dictionary doesn't declare
+  // is simply never read — the same forgiving-dictionary-conversion
+  // stance injected.ts's own normalizeWAOptions takes (WebIDL drops a
+  // dictionary member an operation's own type doesn't declare; it isn't
+  // an error for the field to be present) — rather than sharedContext's
+  // own stricter reject-if-present rule above.
+  const hasContextAndOutputLanguage = api === 'summarizer' || api === 'writer' || api === 'rewriter';
+  if (hasContextAndOutputLanguage) {
     const contextLanguages = readLanguageTags(payload.expectedContextLanguages);
     if (!contextLanguages.ok) return null;
     if (contextLanguages.tags.length > 0) options.expectedContextLanguages = contextLanguages.tags;
   }
 
-  // Proofreader has no outputLanguage (proofreader-api draft) — a value
-  // given for it is simply never read, the same way injected.ts's own
-  // normalizeWAOptions never reads it for 'proofreader' either, so a
-  // proofreader prompt can never carry a language instruction from this
-  // field, whatever the payload actually contains.
-  if (payload.outputLanguage !== undefined && api !== 'proofreader') {
+  if (payload.outputLanguage !== undefined && hasContextAndOutputLanguage) {
     if (typeof payload.outputLanguage !== 'string' || !isWellFormedLanguageTag(payload.outputLanguage)) return null;
     options.outputLanguage = payload.outputLanguage;
   }
@@ -232,6 +312,20 @@ function validateOptions(api: WritingAssistanceApi, payload: WritingAssistanceCr
       return null;
     }
     options.correctionExplanationLanguage = payload.correctionExplanationLanguage;
+  }
+
+  // Translator's sourceLanguage/targetLanguage are required
+  // (TranslatorCreateCoreOptions) — missing is ERR_INVALID_REQUEST here
+  // (injected.ts's own synchronous TypeError is what a real page sees;
+  // this defensive path has no TypeError/RangeError of its own to throw,
+  // per this file's header). Neither field exists on any other api.
+  if (api === 'translator') {
+    if (typeof payload.sourceLanguage !== 'string' || !isWellFormedLanguageTag(payload.sourceLanguage)) return null;
+    if (typeof payload.targetLanguage !== 'string' || !isWellFormedLanguageTag(payload.targetLanguage)) return null;
+    options.sourceLanguage = payload.sourceLanguage;
+    options.targetLanguage = payload.targetLanguage;
+  } else if (payload.sourceLanguage !== undefined || payload.targetLanguage !== undefined) {
+    return null;
   }
 
   return options;
@@ -339,20 +433,68 @@ function buildSystemPrompt(api: WritingAssistanceApi, options: NormalizedOptions
         + 'no commentary, and no quotation marks around it.',
       );
       break;
+    case 'translator':
+      parts.push(translatorInstruction(options.sourceLanguage!, options.targetLanguage!));
+      break;
+    case 'languageDetector':
+      parts.push(buildLanguageDetectorPrompt(options.expectedInputLanguages));
+      break;
   }
-  if (api !== 'proofreader' && options.sharedContext) {
+  // sharedContext/outputLanguage belong to Summarizer/Writer/Rewriter only
+  // (see validateOptions) — Translator builds its own instruction above,
+  // from sourceLanguage/targetLanguage instead, and LanguageDetector has
+  // no system prompt built by this function at all (see
+  // buildLanguageDetectorPrompt).
+  const hasSharedContextAndOutputLanguage = api === 'summarizer' || api === 'writer' || api === 'rewriter';
+  if (hasSharedContextAndOutputLanguage && options.sharedContext) {
     parts.push(`Background for every request in this session: ${options.sharedContext}`);
   }
-  // Defence in depth, matching validateOptions never storing
-  // outputLanguage for 'proofreader': even if options.outputLanguage were
-  // somehow set here, Proofreader must never be told to answer in another
-  // language — that's a translation instruction, not a proofreading one,
-  // and would make its diff-derived corrections nonsense.
-  if (api !== 'proofreader') {
+  if (hasSharedContextAndOutputLanguage) {
     const language = languageInstruction(options.outputLanguage);
     if (language) parts.push(language);
   }
   return parts.filter(Boolean).join(' ');
+}
+
+/** The `Intl.DisplayNames` English name for `tag`, falling back to the raw tag if it has none (or the runtime lacks `Intl.DisplayNames`). */
+function languageDisplayName(tag: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(tag) ?? tag;
+  } catch {
+    return tag;
+  }
+}
+
+/** Translator's own system prompt: translate from X to Y, output only the translation, preserve formatting. Built once at create() from sourceLanguage/targetLanguage; sent unchanged on every call, like every other writing-assistance api's own system prompt. */
+function translatorInstruction(sourceLanguage: string, targetLanguage: string): string {
+  const from = languageDisplayName(sourceLanguage);
+  const to = languageDisplayName(targetLanguage);
+  return `You translate text from ${from} (language tag "${sourceLanguage}") to ${to} (language tag `
+    + `"${targetLanguage}"). Output only the translation: no preamble, no explanation, no commentary, and no `
+    + "quotation marks around it. Preserve the input's formatting (line breaks, punctuation, markdown or other "
+    + 'markup) exactly, translating only the natural-language text.';
+}
+
+/**
+ * LanguageDetector's own system prompt, built once at create() like every
+ * other api's (buildSystemPrompt's 'languageDetector' case): asks the
+ * model for exactly the JSON shape language-detection.ts's
+ * `detectLanguagesFromModelOutput` parses, folding in
+ * `expectedInputLanguages` as a hint when the page set one.
+ */
+function buildLanguageDetectorPrompt(expectedInputLanguages: readonly string[] | undefined): string {
+  const hint = expectedInputLanguages && expectedInputLanguages.length > 0
+    ? ` The text is likely written in one of: ${expectedInputLanguages.join(', ')} — but it may not be; judge from the text itself.`
+    : '';
+  return 'You detect the language(s) of text the user gives you.'
+    + hint
+    + ' Reply with exactly one JSON object, no other text, no markdown code fence: keys are BCP 47 language '
+    + 'tags for every language you believe the text is written in, each mapped to your confidence (a number from '
+    + '0 to 1) that the text is written in that language, plus one more key, "unknown", mapped to your confidence '
+    + "that the text isn't written in any language you named. Every value, including \"unknown\", must be a "
+    + 'JSON number, never a string. The values need not sum to exactly 1 — only be your best estimate for each. '
+    + 'If the text is multilingual, apportion confidence across the languages you detect. Example reply: '
+    + '{"en": 0.7, "fr": 0.2, "unknown": 0.1}';
 }
 
 const CALL_CONTEXT_LABEL: Record<WritingAssistanceApi, string> = {
@@ -360,11 +502,13 @@ const CALL_CONTEXT_LABEL: Record<WritingAssistanceApi, string> = {
   writer: 'Context for this writing task',
   rewriter: 'Context for this rewrite',
   proofreader: '', // proofread() takes no per-call context
+  translator: '', // translate()/translateStreaming() take no per-call context (TranslatorTranslateOptions is just `signal`)
+  languageDetector: '', // detect() takes no per-call context either (LanguageDetectorDetectOptions is just `signal`)
 };
 
 /** This call's own `context` (not create()'s `sharedContext`) folded in with `input` — never anything from an earlier call. */
 function buildUserMessage(api: WritingAssistanceApi, input: string, context: string | undefined): string {
-  if (!context || api === 'proofreader') return input;
+  if (!context || !CALL_CONTEXT_LABEL[api]) return input;
   return `${CALL_CONTEXT_LABEL[api]}: ${context}\n\n${input}`;
 }
 
@@ -374,10 +518,13 @@ export interface ProofreadResult {
 }
 
 /** The model's raw reply, turned into what the page should get back. */
-function finalizeOutput(api: WritingAssistanceApi, input: string, reply: string): string | ProofreadResult {
-  if (api !== 'proofreader') return reply;
-  const correctedInput = reply.trim();
-  return { correctedInput, corrections: computeCorrections(input, correctedInput) };
+function finalizeOutput(api: WritingAssistanceApi, input: string, reply: string): string | ProofreadResult | LanguageDetectionResult[] {
+  if (api === 'proofreader') {
+    const correctedInput = reply.trim();
+    return { correctedInput, corrections: computeCorrections(input, correctedInput) };
+  }
+  if (api === 'languageDetector') return detectLanguagesFromModelOutput(reply);
+  return reply;
 }
 
 // =============================================================================
@@ -391,6 +538,12 @@ interface WritingAssistanceInstanceState {
   systemPrompt: string;
   labelFlow: LabelFlow;
   createdAt: number;
+  // Translator only — stored so every run()/runStreaming() call can
+  // re-check the identity-arc/empty-input short-circuit without the page
+  // having to resend them: identity is a property of the instance, from
+  // its own create()-time options, same as systemPrompt itself.
+  sourceLanguage?: string;
+  targetLanguage?: string;
 }
 
 const instances = new Map<string, WritingAssistanceInstanceState>();
@@ -418,8 +571,22 @@ export async function handleWritingAssistanceAvailability(ctx: RequestContext): 
   // from the generic featureRefusal gate, the same way it exempts
   // languageModel.availability — this is the only place Text Generation is
   // checked for it, and "unavailable" is a normal, successful answer, never
-  // a refusal.
+  // a refusal. Checked ahead of the identity-arc rule below — an earlier
+  // version of this file checked the identity arc first, so an
+  // identity-arc Translator reported "available" even with the setting
+  // off — because the setting gates the whole feature, not just the
+  // model round trip an identity arc happens to skip.
   if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');
+  // translation-api#translator-availability: an identity arc (same
+  // language and script once each tag is maximized — not just the same
+  // primary language subtag, which would wrongly count a script-differing
+  // pair like zh-Hans/zh-Hant) is "available" with no model check at all
+  // — Harbor's identity translation never calls a model, so there's
+  // nothing for checkAvailability() below to gate here — but only once
+  // Text Generation is confirmed on, above.
+  if (api === 'translator' && translatorIdentityArc(options.sourceLanguage!, options.targetLanguage!)) {
+    return successResponse(ctx.id, 'available');
+  }
   return successResponse(ctx.id, await checkAvailability());
 }
 
@@ -440,15 +607,23 @@ export async function handleWritingAssistanceCreate(ctx: RequestContext): Handle
     return errorResponse(ctx.id, 'ERR_NOT_SUPPORTED', 'Harbor cannot reliably report correction types or explanations');
   }
 
+  const identityArc = api === 'translator' && translatorIdentityArc(options.sourceLanguage!, options.targetLanguage!);
+
   // Availability is checked server-side here, as part of this one round
   // trip — same reasoning as LanguageModel.create() (see
   // language-model-handlers.ts): a separate availability() call first would
   // make create() give up early whenever the background is merely slow to
-  // answer.
-  if (await checkAvailability() === 'unavailable') {
+  // answer. Skipped for an identity arc, matching
+  // handleWritingAssistanceAvailability's own "always available" rule —
+  // otherwise create() could refuse the exact instance availability() just
+  // reported available for.
+  if (!identityArc && await checkAvailability() === 'unavailable') {
     return errorResponse(ctx.id, 'ERR_NOT_SUPPORTED', `The ${API_LABEL[api]} API is not available`);
   }
 
+  // Consent is never skipped for an identity arc: it's still a real
+  // instance the page had to get the person's consent to create, even
+  // though translate() on it will never call a model.
   const denial = await ensureConsent(ctx, 'model:prompt', `the page wants to use the ${API_LABEL[api]} API`);
   if (denial) return errorResponse(ctx.id, denial.code, denial.message);
 
@@ -481,7 +656,16 @@ export async function handleWritingAssistanceCreate(ctx: RequestContext): Handle
     return errorResponse(ctx.id, 'ERR_AGENT_FAILED', AGENT_CHANGED_MESSAGE);
   }
 
-  instances.set(instanceId, { id: instanceId, origin: ctx.origin, api, systemPrompt, labelFlow, createdAt: Date.now() });
+  instances.set(instanceId, {
+    id: instanceId,
+    origin: ctx.origin,
+    api,
+    systemPrompt,
+    labelFlow,
+    createdAt: Date.now(),
+    sourceLanguage: options.sourceLanguage,
+    targetLanguage: options.targetLanguage,
+  });
   // The field is named `sessionId`, not `instanceId`, so background.ts's
   // existing LanguageModel/agent.sessions plumbing (the agent-slot busy
   // retry, back/forward-cache session tracking) handles this create type
@@ -518,8 +702,39 @@ export interface WritingAssistanceRunRequest {
   userMessage: string;
 }
 
+/**
+ * A translate() this run doesn't need to ask a model about at all — an
+ * identity arc, or empty/whitespace-only input (translation-api's own
+ * translate() algorithm, and injected.ts's own translatorShortCircuit on
+ * the page side; this is this file's defense-in-depth half of the same
+ * check, for a page that calls the transport message directly). Returns
+ * the output run()/runStreaming() should answer with, or null if this
+ * call needs the model after all.
+ */
+function writingAssistanceBackgroundShortCircuit(
+  instance: WritingAssistanceInstanceState,
+  input: string,
+): string | LanguageDetectionResult[] | null {
+  if (instance.api === 'translator') {
+    if (isEmptyTranslatableInput(input) || translatorIdentityArc(instance.sourceLanguage!, instance.targetLanguage!)) {
+      return input;
+    }
+    return null;
+  }
+  // LanguageDetector's own empty-input short circuit (its detect()
+  // algorithm, and injected.ts's own languageDetectorDetect on the page
+  // side) — no language can be detected in nothing, so this never asks a
+  // model either.
+  if (instance.api === 'languageDetector' && input.trim().length === 0) {
+    return [{ detectedLanguage: 'und', confidence: 1 }];
+  }
+  return null;
+}
+
 /** Resolves and permission-checks a run/runStreaming call. Every call needs a live `model:prompt` grant, not just the one held at create(). */
-export async function prepareWritingAssistanceRun(ctx: RequestContext): Promise<WritingAssistanceRunRequest | { code: string; message: string }> {
+export async function prepareWritingAssistanceRun(
+  ctx: RequestContext,
+): Promise<WritingAssistanceRunRequest | { code: string; message: string } | { shortCircuitOutput: string | LanguageDetectionResult[] }> {
   const { api: apiRaw, instanceId, input, context } = (ctx.payload || {}) as {
     api?: unknown; instanceId?: unknown; input?: unknown; context?: unknown;
   };
@@ -533,15 +748,23 @@ export async function prepareWritingAssistanceRun(ctx: RequestContext): Promise<
   if (!('instance' in resolved)) return resolved;
   const { instance } = resolved;
 
+  // Kept ahead of the short circuit below, not after: an identity-arc or
+  // empty-input translate() still needs a live model:prompt grant, the
+  // same as any other call on this instance — identity translations
+  // don't skip consent/permission.
   if (!await hasPermission(ctx.origin, 'model:prompt', ctx.tabId)) {
     return { code: 'ERR_PERMISSION_DENIED', message: 'Permission model:prompt required' };
   }
+
+  const shortCircuitOutput = writingAssistanceBackgroundShortCircuit(instance, input);
+  if (shortCircuitOutput !== null) return { shortCircuitOutput };
 
   return { api, instance, input, userMessage: buildUserMessage(api, input, context) };
 }
 
 export async function handleWritingAssistanceRun(ctx: RequestContext): HandlerResponse {
   const prepared = await prepareWritingAssistanceRun(ctx);
+  if ('shortCircuitOutput' in prepared) return successResponse(ctx.id, prepared.shortCircuitOutput);
   if (!('instance' in prepared)) return errorResponse(ctx.id, prepared.code, prepared.message);
   const { api, instance, input, userMessage } = prepared;
 

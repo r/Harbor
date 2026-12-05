@@ -17,7 +17,7 @@
 6. [Permission Model](#permission-model)
 7. [API Reference](#api-reference)
    - [LanguageModel (Prompt API)](#languagemodel-prompt-api)
-   - [Summarizer, Writer, Rewriter, Proofreader](#summarizer-writer-rewriter-proofreader)
+   - [Summarizer, Writer, Rewriter, Proofreader, Translator, LanguageDetector](#summarizer-writer-rewriter-proofreader-translator-languagedetector)
    - [window.agent](#windowagent)
 8. [Web IDL Definitions](#web-idl-definitions)
 9. [Security Considerations](#security-considerations)
@@ -497,9 +497,9 @@ if (await LanguageModel.availability() !== 'unavailable') {
 
 ---
 
-### Summarizer, Writer, Rewriter, Proofreader
+### Summarizer, Writer, Rewriter, Proofreader, Translator, LanguageDetector
 
-Alongside `LanguageModel`, Harbor also implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, and the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`. All four run on the same backend `LanguageModel` does and share its `model:prompt` grant — no separate consent step. See `docs/WEB_AGENTS_API.md`'s own section on them for the full shape and Proofreader's limits (no `includeCorrectionTypes`/`includeCorrectionExplanations`, no `outputLanguage`).
+Alongside `LanguageModel`, Harbor also implements the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)' `Summarizer`, `Writer` and `Rewriter`, the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/)'s `Proofreader`, and the [Translation API](https://github.com/webmachinelearning/translation-api)'s `Translator` and `LanguageDetector`. All six run on the same backend `LanguageModel` does and share its `model:prompt` grant — no separate consent step. See `docs/WEB_AGENTS_API.md`'s own section on them for the full shape, Proofreader's limits (no `includeCorrectionTypes`/`includeCorrectionExplanations`, no `outputLanguage`), Translator's identity-arc short circuit, and how LanguageDetector turns a model's reply into a confidence list.
 
 ---
 
@@ -1433,7 +1433,7 @@ const results = await memory.search('user preferences');
 
 Harbor's `LanguageModel` isn't a surface that merely resembles the [Prompt API](https://webmachinelearning.github.io/prompt-api/): it **is** the Prompt API, as Harbor implements it. The same page code runs unmodified against Harbor and against any browser that ships `LanguageModel` natively — Harbor only defines the global when one doesn't already exist. See [LanguageModel (Prompt API)](#languagemodel-prompt-api) for the few places Harbor's implementation falls short of the spec today (no image/audio, no `tools`, best-effort `responseConstraint`), and for the one addition the spec doesn't have: `create()` asking for the person's consent itself.
 
-The same is true of `Summarizer`, `Writer`, `Rewriter` and `Proofreader` ([Summarizer, Writer, Rewriter, Proofreader](#summarizer-writer-rewriter-proofreader) above): real Web IDL implementations of the Writing Assistance APIs and the Proofreader API draft, not Harbor-specific ones, running on the same backend `LanguageModel` does.
+The same is true of `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator` and `LanguageDetector` ([Summarizer, Writer, Rewriter, Proofreader, Translator, LanguageDetector](#summarizer-writer-rewriter-proofreader-translator-languagedetector) above): real Web IDL implementations of the Writing Assistance APIs, the Proofreader API draft and the Translation API draft, not Harbor-specific ones, running on the same backend `LanguageModel` does.
 
 ### Extensions
 
