@@ -243,7 +243,13 @@ describe('writingAssistance.create: consent and the policy gate', () => {
 
 describe('origin comes from the sender, never the message', () => {
   it("an instance made for a.example can't be reached by a message merely claiming a.example's origin from evil.example's own port", async () => {
+    // Coordinator review (V4): evil.example is granted model:prompt too,
+    // same as a.example — so the only thing left that could produce
+    // ERR_PERMISSION_DENIED is resolveInstance's own origin check, not a
+    // missing grant. Without that, this test passed even with the origin
+    // check deleted entirely, for the wrong reason.
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    await grantPermissions('https://evil.example', ['model:prompt'], 'granted-always');
     const a = connectPort(ORIGIN);
     a.send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'summarizer' } });
     await vi.waitFor(() => expect(a.posted).toHaveLength(1));
@@ -255,6 +261,34 @@ describe('origin comes from the sender, never the message', () => {
     expect(evil.posted[0].ok).toBe(false);
     expect(evil.posted[0].error?.code).toBe('ERR_PERMISSION_DENIED');
   });
+
+  it.each([
+    ['an identity-arc Translator, run()', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' }, 'writingAssistance.run'],
+    ['a non-identity Translator, run()', { sourceLanguage: 'en', targetLanguage: 'fr' }, 'writingAssistance.run'],
+    ['an identity-arc Translator, runStreaming()', { sourceLanguage: 'en-US', targetLanguage: 'en-GB' }, 'writingAssistance.runStreaming'],
+    ['a non-identity Translator, runStreaming()', { sourceLanguage: 'en', targetLanguage: 'fr' }, 'writingAssistance.runStreaming'],
+  ] as const)(
+    "a Translator instance made for a.example (%s) can't be reached by evil.example either, even though resolveInstance's own origin check runs before the identity-arc short circuit",
+    async (_label, languages, type) => {
+      await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+      await grantPermissions('https://evil.example', ['model:prompt'], 'granted-always');
+      const a = connectPort(ORIGIN);
+      a.send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', ...languages } });
+      await vi.waitFor(() => expect(a.posted).toHaveLength(1));
+      const instanceId = (a.posted[0].result as { sessionId: string }).sessionId;
+
+      const evil = connectPort('https://evil.example');
+      evil.send({ id: 'r1', type, payload: { api: 'translator', instanceId, input: 'steal this' }, origin: ORIGIN });
+      if (type === 'writingAssistance.runStreaming') {
+        const terminal = await waitForDone(evil.posted, 'r1');
+        expect(terminal.event?.error?.code).toBe('ERR_PERMISSION_DENIED');
+      } else {
+        await vi.waitFor(() => expect(evil.posted).toHaveLength(1));
+        expect(evil.posted[0].ok).toBe(false);
+        expect(evil.posted[0].error?.code).toBe('ERR_PERMISSION_DENIED');
+      }
+    },
+  );
 });
 
 describe('writingAssistance.runStreaming, through the real port, on the built-in model', () => {

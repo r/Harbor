@@ -268,6 +268,49 @@ describe('writingAssistance on the ACP backend, through the real port', () => {
     const records = Audit.query({ origin: ORIGIN, action: 'model.prompt.agent', effect: 'deny' });
     expect(records.length).toBeGreaterThan(0);
   });
+
+  it('an abort mid-stream reaches the agent as session/cancel, and the stream ends with ERR_ABORTED (coordinator review, 2026-12-04 — L2)', async () => {
+    // No committed test exercised this before: removing waRunStreaming's
+    // `iterator.return()` call on the page side (injected.ts) left the
+    // whole suite green, since nothing checked that an abort reaches the
+    // background at all, let alone the agent.
+    await setAgentBackend();
+    await grantPrompting();
+    let cancelReceived = false;
+    let promptStarted = false;
+    const fakeBridge = createFakeAcpBridge();
+    mocks.bridge.current = fakeBridge;
+    const agentApp = buildAgentApp({ name: 'fake-wa-agent' })
+      .onRequest(AGENT_METHODS.initialize, async () => ({ protocolVersion: 1 }))
+      .onRequest(AGENT_METHODS.session_new, async () => ({ sessionId: 'sess-1' }))
+      .onNotification(AGENT_METHODS.session_cancel, async () => { cancelReceived = true; })
+      .onRequest(AGENT_METHODS.session_prompt, async () => {
+        promptStarted = true;
+        // Never resolves on its own: the backend's own cancellationSignal
+        // (passed with stopWaitingOnCancel: true) is what ends the wait,
+        // exactly as it would if the real agent process just kept running
+        // past the point Harbor gave up on it.
+        return new Promise(() => { /* never settles */ });
+      });
+    fakeBridge.registerAgent(AGENT_ID, agentApp, {});
+
+    const port = connectPort();
+    const instanceId = await createInstance(port);
+
+    const id = crypto.randomUUID();
+    const runPromise = port.receive({ id, type: 'writingAssistance.runStreaming', payload: { api: 'writer', instanceId, input: 'hi' } });
+    await vi.waitFor(() => expect(promptStarted).toBe(true));
+
+    // The same message content-script.ts relays when the page breaks its
+    // for-await loop (injected.ts's createStreamIterable.return()).
+    await port.receive({ type: 'abort', id });
+    await runPromise;
+
+    await vi.waitFor(() => expect(port.posted.some((p) => p.id === id && p.done)).toBe(true));
+    const terminal = port.posted.find((p) => p.id === id && p.done)!;
+    expect(terminal.event?.error?.code).toBe('ERR_ABORTED');
+    expect(cancelReceived).toBe(true);
+  });
 });
 
 describe('Translator on the ACP backend, through the real port', () => {

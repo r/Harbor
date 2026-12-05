@@ -19,7 +19,11 @@
  *     whose value isn't a finite number (a string like `"0.5"` doesn't
  *     count — the model was asked for a JSON number, not a JSON string).
  *  3. Canonicalize each remaining tag (so `"en-US"` and `"en-us"` merge),
- *     summing confidences that land on the same canonical tag.
+ *     summing confidences that land on the same canonical tag. A tag that
+ *     canonicalizes to `"und"` is folded into `unknown` instead, rather
+ *     than kept as its own language entry — a model that names "und" as
+ *     a language means the same thing `unknown` does, and keeping both
+ *     would let the final result carry two separate `"und"` entries.
  *  4. Clamp every value (language entries and `unknown`) to [0, 1].
  *  5. Renormalize so every language value plus `unknown` sums to exactly
  *     1 — unless everything is zero, in which case the result is the same
@@ -93,12 +97,24 @@ interface NormalizedDetection {
  */
 function normalizeDetection(parsed: Record<string, unknown>): NormalizedDetection {
   const languages = new Map<string, number>();
+  // A model that names "und" as a language, rather than using the
+  // "unknown" field Harbor actually asked for, means the same thing: no
+  // language it considered fits. Folded in here (coordinator review,
+  // 2026-12-04 — L3) rather than left in `languages`, or the final
+  // result could carry two separate "und" entries — one from this key
+  // surviving the result algorithm below, one from the "und"/unknown
+  // entry that algorithm always appends last.
+  let undFromLanguages = 0;
   for (const [key, value] of Object.entries(parsed)) {
     if (key === 'unknown') continue;
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
     if (!isWellFormedLanguageTag(key)) continue;
     const clamped = Math.min(1, Math.max(0, value));
     const canonical = canonicalizeTag(key);
+    if (canonical === 'und') {
+      undFromLanguages += clamped;
+      continue;
+    }
     languages.set(canonical, (languages.get(canonical) ?? 0) + clamped);
   }
   // Re-clamp after merging: two entries each already in [0, 1] can sum to
@@ -106,9 +122,10 @@ function normalizeDetection(parsed: Record<string, unknown>): NormalizedDetectio
   for (const [tag, value] of languages) languages.set(tag, Math.min(1, value));
 
   const rawUnknown = parsed.unknown;
-  const unknown = typeof rawUnknown === 'number' && Number.isFinite(rawUnknown)
+  const declaredUnknown = typeof rawUnknown === 'number' && Number.isFinite(rawUnknown)
     ? Math.min(1, Math.max(0, rawUnknown))
     : 0;
+  const unknown = Math.min(1, declaredUnknown + undFromLanguages);
 
   const total = unknown + [...languages.values()].reduce((sum, v) => sum + v, 0);
   if (total <= 0) return { languages: new Map(), unknown: 1 };

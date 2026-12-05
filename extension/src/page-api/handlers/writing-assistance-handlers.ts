@@ -579,10 +579,12 @@ export async function handleWritingAssistanceAvailability(ctx: RequestContext): 
   // the model round trip an identity arc happens to skip.
   if (!(await getFeatureFlags()).textGeneration) return successResponse(ctx.id, 'unavailable');
   // translation-api#translator-availability: an identity arc (same
-  // primary language once canonicalized) is "available" with no model
-  // check at all — Harbor's identity translation never calls a model, so
-  // there's nothing for checkAvailability() below to gate here — but only
-  // once Text Generation is confirmed on, above.
+  // language and script once each tag is maximized — not just the same
+  // primary language subtag, which would wrongly count a script-differing
+  // pair like zh-Hans/zh-Hant) is "available" with no model check at all
+  // — Harbor's identity translation never calls a model, so there's
+  // nothing for checkAvailability() below to gate here — but only once
+  // Text Generation is confirmed on, above.
   if (api === 'translator' && translatorIdentityArc(options.sourceLanguage!, options.targetLanguage!)) {
     return successResponse(ctx.id, 'available');
   }

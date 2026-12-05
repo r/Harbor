@@ -105,10 +105,15 @@ describe('Translator IDL surface', () => {
   });
 
   it('sourceLanguage/targetLanguage return the page\'s original inputs, uncanonicalized', async () => {
+    // Coordinator review (V3): 'en-US'/'fr' are already canonical, so this
+    // test used to pass whether the getter returned the original input or
+    // Intl's own canonicalized form — it couldn't tell the two apart.
+    // 'EN-us' canonicalizes to 'en-US', and 'iw' (deprecated) canonicalizes
+    // to 'he' — both distinguish the two.
     const p = page();
-    const instance = await mkTranslator(p, { sourceLanguage: 'en-US', targetLanguage: 'fr' });
-    expect(instance.sourceLanguage).toBe('en-US');
-    expect(instance.targetLanguage).toBe('fr');
+    const instance = await mkTranslator(p, { sourceLanguage: 'EN-us', targetLanguage: 'iw' });
+    expect(instance.sourceLanguage).toBe('EN-us');
+    expect(instance.targetLanguage).toBe('iw');
   });
 
   it('create() throws TypeError when sourceLanguage is missing, and sends nothing', async () => {
@@ -309,6 +314,63 @@ describe('Translator.prototype.translate()/translateStreaming(): identity and em
     const second = iterator.next();
     p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
     expect(await second).toEqual({ done: true, value: undefined });
+  });
+
+  describe('translateStreaming(): pull() keeps reading past an empty token (coordinator review, 2026-12-04 — L1)', () => {
+    // An agent backend can forward an empty-string token mid-run — this
+    // is about a real token the model/agent sends, not the identity/
+    // empty-input short circuit above. pull() used to return without
+    // enqueueing or closing for one, and a pull() that does neither is
+    // never called again on its own, so the stream would stall forever.
+    it("['a', ''] then done: the empty token never blocks reaching done", async () => {
+      const p = page();
+      const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+      const iterator = instance.translateStreaming('hello')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+      expect(await first).toEqual({ done: false, value: 'a' });
+      const second = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await second).toEqual({ done: true, value: undefined });
+    });
+
+    it("['', ''] then done: an all-empty stream still reaches done", async () => {
+      const p = page();
+      const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+      const iterator = instance.translateStreaming('hello')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await first).toEqual({ done: true, value: undefined });
+    });
+
+    it("['a', '', 'b'] then done: an empty token in the middle doesn't drop 'b'", async () => {
+      const p = page();
+      const instance = await mkTranslator(p, { sourceLanguage: 'en', targetLanguage: 'fr' });
+      const iterator = instance.translateStreaming('hello')[Symbol.asyncIterator]();
+      const first = iterator.next();
+      await tick();
+      const id = p.lastRequest('writingAssistance.runStreaming').id;
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'a' } } });
+      expect(await first).toEqual({ done: false, value: 'a' });
+      const second = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: '' } } });
+      await tick();
+      p.deliver({ streamEvent: { id, event: { type: 'token', token: 'b' } } });
+      expect(await second).toEqual({ done: false, value: 'b' });
+      const third = iterator.next();
+      p.deliver({ streamEvent: { id, event: { type: 'done' }, done: true } });
+      expect(await third).toEqual({ done: true, value: undefined });
+    });
   });
 
   it('a destroyed instance throws on translate(), even for an identity arc', async () => {

@@ -87,6 +87,21 @@ describe('detectLanguagesFromModelOutput', () => {
     expect(result).toEqual([{ detectedLanguage: 'und', confidence: 1 }]);
   });
 
+  it('folds a model-supplied "und" key into the unknown share, rather than reporting "und" twice (coordinator review, 2026-12-04 — L3)', () => {
+    // A model that names "und" as a language instead of using the
+    // "unknown" field Harbor actually asked for means the same thing —
+    // without this fold, {"und": 0.3, "en": 0.7} would carry "und" twice:
+    // once surviving the result algorithm as a language entry in its own
+    // right (0.3, after 0.7's own entry), once from the "und"/unknown
+    // entry the algorithm always appends last (confidence 0, since
+    // nothing was declared under the "unknown" key itself).
+    const result = detectLanguagesFromModelOutput('{"und": 0.3, "en": 0.7}');
+    expect(result).toEqual([
+      { detectedLanguage: 'en', confidence: 0.7 },
+      { detectedLanguage: 'und', confidence: 0.3 },
+    ]);
+  });
+
   it('merges duplicate entries that canonicalize to the same tag, summing their confidence', () => {
     // "en-US" and "en-us" canonicalize to the same tag.
     const result = detectLanguagesFromModelOutput('{"en-US": 0.5, "en-us": 0.3, "unknown": 0.2}');

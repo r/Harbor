@@ -313,15 +313,13 @@ async function handleWritingAssistanceRunStreaming(
       return;
     }
     // An empty-input translate() short-circuits to '' — skip the token
-    // event for it, not just send one with an empty string: injected.ts's
-    // own stream relay (waRunStreaming's pull()) treats a falsy token the
-    // same as no token at all, neither enqueueing nor closing. Confirmed
-    // with a standalone ReadableStream repro (coordinator review,
-    // 2026-12-04 — F3): a pull() that returns without enqueueing or
-    // closing is never called again on its own — one outstanding
-    // reader.read() and no further read() calls, "pull call 1" only, even
-    // 200ms later. Zero chunks concatenate to the same '' a single empty
-    // chunk would, without relying on pull() ever running a second time.
+    // event for it rather than send one with an empty string, mostly for
+    // tidiness: injected.ts's own stream relay (waRunStreaming's pull(),
+    // same as LanguageModel.promptStreaming's) now loops past an empty
+    // token on its own rather than returning without enqueueing or
+    // closing (coordinator review, 2026-12-04 — L1), so sending the empty
+    // token here would no longer hang the stream either way. Zero chunks
+    // still concatenate to the same '' a single empty chunk would.
     if (prepared.shortCircuitOutput !== '') {
       sendEvent({ id: ctx.id, event: { type: 'token', token: prepared.shortCircuitOutput } });
     }

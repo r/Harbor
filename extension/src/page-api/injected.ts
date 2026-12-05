@@ -1382,39 +1382,53 @@ class LanguageModelImpl extends EventTarget {
       },
       async pull(controller) {
         try {
-          const result = await iterator.next();
-          // `result.done` with no value is the *iterator's own* end — from
-          // `iterator.return()` (abort()/destroy()/cancel() below, or
-          // settle() already having run) — never a genuine server 'done'.
-          // Treating it as one (the bug this fixes) would both push a
-          // partial reply into history and call close() on a controller
-          // this same abort already errored.
-          if (settled || result.done) return;
-          if (result.value.type === 'done') {
-            settle();
-            // Validate before recording — a reply that fails the
-            // responseConstraint check adds nothing to history — and do it
-            // outside any catch that would re-map checkJsonOrThrow's own
-            // DOMException. With a prefix, validates the whole response
-            // (prefix + continuation), not just the streamed continuation.
-            if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
-              checkJsonOrThrow(fullContentFor(messages, fullText));
+          // Loops rather than returning after one iterator result: an
+          // empty-string token is real (an agent backend can forward one
+          // mid-run), but enqueueing '' tells the reader nothing happened,
+          // and returning here without enqueueing or closing means this
+          // `pull()` is never called again on its own — confirmed with a
+          // standalone ReadableStream repro (coordinator review,
+          // 2026-12-04 — L1). So this keeps reading until it finds
+          // something to enqueue, closes, or errors.
+          while (true) {
+            const result = await iterator.next();
+            // `result.done` with no value is the *iterator's own* end —
+            // from `iterator.return()` (abort()/destroy()/cancel() below,
+            // or settle() already having run) — never a genuine server
+            // 'done'. Treating it as one (the bug this fixes) would both
+            // push a partial reply into history and call close() on a
+            // controller this same abort already errored.
+            if (settled || result.done) return;
+            if (result.value.type === 'done') {
+              settle();
+              // Validate before recording — a reply that fails the
+              // responseConstraint check adds nothing to history — and do
+              // it outside any catch that would re-map checkJsonOrThrow's
+              // own DOMException. With a prefix, validates the whole
+              // response (prefix + continuation), not just the streamed
+              // continuation.
+              if (options.responseConstraint !== undefined && !options.omitResponseConstraintInput) {
+                checkJsonOrThrow(fullContentFor(messages, fullText));
+              }
+              pushTurn(session.#history, messages, fullText);
+              controller.close();
+              return;
             }
-            pushTurn(session.#history, messages, fullText);
-            controller.close();
-            return;
-          }
-          if (result.value.type === 'token' && result.value.token) {
-            fullText += result.value.token;
-            controller.enqueue(result.value.token);
-            return;
-          }
-          if (result.value.type === 'error') {
-            settle();
-            controller.error(toLanguageModelError(
-              Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
-              options.signal,
-            ));
+            if (result.value.type === 'token' && result.value.token) {
+              fullText += result.value.token;
+              controller.enqueue(result.value.token);
+              return;
+            }
+            if (result.value.type === 'error') {
+              settle();
+              controller.error(toLanguageModelError(
+                Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
+                options.signal,
+              ));
+              return;
+            }
+            // An empty/falsy token: loop and read the next event instead
+            // of returning with nothing enqueued and nothing closed.
           }
         } catch (e) {
           settle();
@@ -1898,23 +1912,34 @@ function waRunStreaming(instance: object, input: unknown, options: WritingAssist
     },
     async pull(controller) {
       try {
-        const result = await iterator.next();
-        if (settled || result.done) return;
-        if (result.value.type === 'done') {
-          settle();
-          controller.close();
-          return;
-        }
-        if (result.value.type === 'token' && result.value.token) {
-          controller.enqueue(result.value.token);
-          return;
-        }
-        if (result.value.type === 'error') {
-          settle();
-          controller.error(toLanguageModelError(
-            Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
-            options.signal,
-          ));
+        // Loops rather than returning after one iterator result: an
+        // empty-string token is real (an agent backend can forward one
+        // mid-run), but returning here without enqueueing or closing
+        // means this `pull()` is never called again on its own —
+        // confirmed with a standalone ReadableStream repro (coordinator
+        // review, 2026-12-04 — L1). So this keeps reading until it finds
+        // something to enqueue, closes, or errors.
+        while (true) {
+          const result = await iterator.next();
+          if (settled || result.done) return;
+          if (result.value.type === 'done') {
+            settle();
+            controller.close();
+            return;
+          }
+          if (result.value.type === 'token' && result.value.token) {
+            controller.enqueue(result.value.token);
+            return;
+          }
+          if (result.value.type === 'error') {
+            settle();
+            controller.error(toLanguageModelError(
+              Object.assign(new Error(result.value.error?.message || 'Stream error'), { code: result.value.error?.code }),
+              options.signal,
+            ));
+            return;
+          }
+          // An empty/falsy token: loop and read the next event.
         }
       } catch (e) {
         settle();
