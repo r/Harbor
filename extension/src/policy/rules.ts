@@ -130,7 +130,7 @@ export interface ContextPredicate {
 // =============================================================================
 
 export interface Rule {
-  /** Stable identifier, used in audit logs and the simulator. */
+  /** Stable identifier, used in audit logs and decision traces. */
   id: string;
   /** What happens when this rule matches. */
   effect: RuleEffect;

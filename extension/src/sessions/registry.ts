@@ -10,18 +10,14 @@
 import type {
   AgentSession,
   SessionCapabilities,
-  SessionStatus,
-  SessionType,
   SessionSummary,
   SessionEvent,
   SessionEventListener,
   CreateSessionOptions,
   CreateSessionResult,
   ListSessionsOptions,
-  SessionUsage,
 } from './types';
 import { buildCapabilitiesFromRequest } from './types';
-import type { ConversationMessage } from '../agents/types';
 import { LabelFlow } from '../policy/label-flow';
 
 // =============================================================================
@@ -81,7 +77,6 @@ class SessionRegistryImpl {
       capabilities,
       name: request.name,
       reason: request.reason,
-      history: [],
       options: request.options || {},
       usage: {
         promptCount: 0,
@@ -176,19 +171,6 @@ class SessionRegistryImpl {
     return results;
   }
 
-  /**
-   * Get all sessions for an origin.
-   */
-  getSessionsForOrigin(origin: string): AgentSession[] {
-    const results: AgentSession[] = [];
-    for (const session of this.sessions.values()) {
-      if (session.origin === origin && session.status === 'active') {
-        results.push(session);
-      }
-    }
-    return results;
-  }
-
   // ===========================================================================
   // Session Operations
   // ===========================================================================
@@ -210,8 +192,6 @@ class SessionRegistryImpl {
     const session = this.sessions.get(sessionId);
     if (!session) return;
 
-    session.history.push({ role: 'user', content: userMessage });
-    session.history.push({ role: 'assistant', content: assistantMessage });
     session.usage.promptCount++;
     session.lastActiveAt = Date.now();
 
@@ -220,25 +200,6 @@ class SessionRegistryImpl {
       sessionId,
       capability: 'llm',
     });
-  }
-
-  /**
-   * Add a message to session history.
-   */
-  addToHistory(sessionId: string, message: ConversationMessage): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.history.push(message);
-      session.lastActiveAt = Date.now();
-    }
-  }
-
-  /**
-   * Get session history.
-   */
-  getHistory(sessionId: string): ConversationMessage[] {
-    const session = this.sessions.get(sessionId);
-    return session?.history ?? [];
   }
 
   // ===========================================================================
@@ -259,92 +220,6 @@ class SessionRegistryImpl {
 
     console.log('[SessionRegistry] Terminated session:', sessionId);
     return true;
-  }
-
-  /**
-   * Destroy a session completely (remove from registry).
-   */
-  destroySession(sessionId: string, origin: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.origin !== origin) {
-      return false;
-    }
-
-    this.sessions.delete(sessionId);
-    this.emit({ type: 'session_terminated', sessionId, origin });
-
-    console.log('[SessionRegistry] Destroyed session:', sessionId);
-    return true;
-  }
-
-  /**
-   * Clone a session (creates a new session with same options but fresh history).
-   */
-  cloneSession(sessionId: string, origin: string): string | null {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.origin !== origin) {
-      return null;
-    }
-
-    const result = this.createExplicitSession(
-      origin,
-      {
-        name: session.name ? `${session.name} (copy)` : undefined,
-        reason: session.reason,
-        capabilities: {
-          llm: session.capabilities.llm.allowed
-            ? { provider: session.capabilities.llm.provider, model: session.capabilities.llm.model }
-            : undefined,
-          browser: [
-            ...(session.capabilities.browser.readActiveTab ? ['read' as const] : []),
-            ...(session.capabilities.browser.interact ? ['interact' as const] : []),
-            ...(session.capabilities.browser.screenshot ? ['screenshot' as const] : []),
-          ],
-        },
-        limits: session.capabilities.limits
-          ? {
-              ttlMinutes: session.capabilities.limits.expiresAt
-                ? Math.ceil((session.capabilities.limits.expiresAt - Date.now()) / 60000)
-                : undefined,
-            }
-          : undefined,
-        options: session.options,
-      },
-      session.tabId,
-    );
-    return result.sessionId || null;
-  }
-
-  // ===========================================================================
-  // Capability Checking
-  // ===========================================================================
-
-  /**
-   * Check if a session can use LLM.
-   */
-  canUseLLM(sessionId: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') return false;
-    return session.capabilities.llm.allowed;
-  }
-
-  /**
-   * Check if a session can use a browser API.
-   */
-  canUseBrowser(sessionId: string, action: 'read' | 'interact' | 'screenshot'): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') return false;
-
-    switch (action) {
-      case 'read':
-        return session.capabilities.browser.readActiveTab;
-      case 'interact':
-        return session.capabilities.browser.interact;
-      case 'screenshot':
-        return session.capabilities.browser.screenshot;
-      default:
-        return false;
-    }
   }
 
   // ===========================================================================
@@ -439,34 +314,6 @@ class SessionRegistryImpl {
       },
       usage: session.usage,
     };
-  }
-
-  /**
-   * Get statistics about the registry.
-   */
-  getStats(): {
-    totalSessions: number;
-    activeSessions: number;
-    sessionsByOrigin: Record<string, number>;
-    sessionsByType: Record<SessionType, number>;
-  } {
-    const stats = {
-      totalSessions: this.sessions.size,
-      activeSessions: 0,
-      sessionsByOrigin: {} as Record<string, number>,
-      sessionsByType: { explicit: 0 } as Record<SessionType, number>,
-    };
-
-    for (const session of this.sessions.values()) {
-      if (session.status === 'active') {
-        stats.activeSessions++;
-      }
-
-      stats.sessionsByOrigin[session.origin] = (stats.sessionsByOrigin[session.origin] || 0) + 1;
-      stats.sessionsByType[session.type]++;
-    }
-
-    return stats;
   }
 }
 

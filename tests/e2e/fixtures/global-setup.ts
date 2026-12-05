@@ -28,7 +28,10 @@ export default async function globalSetup() {
   console.log('\n🚀 Harbor E2E Test Setup\n');
 
   // 1. Check extension build
-  const extensionDist = path.join(ROOT, 'extension/dist/manifest.json');
+  // `npm run build` (the default, Firefox target) writes extension/dist-firefox/,
+  // never extension/dist/. Checking the wrong path made this rebuild, and
+  // recompile the Rust bridge below, on every single run.
+  const extensionDist = path.join(ROOT, 'extension/dist-firefox/manifest.json');
   if (!(await fileExists(extensionDist))) {
     console.log('📦 Extension not built. Building...');
     try {

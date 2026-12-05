@@ -509,7 +509,7 @@ The person can deny the request, allow it for ten minutes, or grant ongoing acce
 
 - **Origin Isolation**: Permissions are scoped to the requesting origin (scheme + host + port)
 - **User Consent**: Every permission requires explicit user action in the prompt
-- **Revocation**: Users can revoke permissions at any time via the extension sidebar
+- **Revocation**: Users can revoke permissions at any time via the extension sidebar. On Harbor's built-in model, a running `agent.run` sees a revoked or expired grant, or a narrowed tool allowlist, on its next model turn
 - **Expiration**: `granted-once` permissions expire after 10 minutes or when the tab closes
 - **Tool Filtering**: Even with `mcp:tools.call`, tools must be in the allowlist to be called
 - **No Silent Grants**: There's no way to bypass the permission prompt

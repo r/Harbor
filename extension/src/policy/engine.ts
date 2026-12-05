@@ -144,7 +144,7 @@ export interface PolicyDecision {
   manifestTrusted?: boolean;
   /** Error code when effect is `deny`. */
   errorCode?: DecisionErrorCode;
-  /** Tier-by-tier trace. Used by the decision simulator and the "Why?" UI. */
+  /** Tier-by-tier trace. Shown by the "Why?" UI. */
   trace: TraceStep[];
 }
 

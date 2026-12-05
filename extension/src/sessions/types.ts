@@ -6,7 +6,7 @@
  * 2. Session-level capabilities (ephemeral) - what can this specific agent do?
  */
 
-import type { PermissionScope, PermissionGrant, ConversationMessage } from '../agents/types';
+import type { PermissionScope, PermissionGrant } from '../agents/types';
 
 // =============================================================================
 // Session Capability Types
@@ -112,9 +112,6 @@ export interface AgentSession {
 
   /** Reason provided when requesting capabilities */
   reason?: string;
-
-  /** Conversation history (for text sessions) */
-  history: ConversationMessage[];
 
   /** Session options (temperature, systemPrompt, etc.) */
   options: SessionOptions;
