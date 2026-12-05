@@ -166,25 +166,42 @@ function readLanguageTags(value: unknown): LanguageTagsResult {
 }
 
 /**
- * The same simplified identity-arc check injected.ts's own
- * `translatorIdentityArc` makes (primary language subtag equality, once
- * each tag is canonicalized) — duplicated here, independently, for the
- * same reason `isWellFormedLanguageTag` above is duplicated: this file's
- * validation can't depend on a page's own, possibly-bypassed, injected.ts
- * checks. Used by both `handleWritingAssistanceAvailability` (an identity
- * arc is "available" whenever Text Generation is on, with no model check
- * — but still behind that setting, like everything else writingAssistance
- * answers) and `handleWritingAssistanceRun`/
+ * Harbor's own stand-in for the spec's `LookupMatchingLocaleByBestFit`,
+ * applied in either direction (translation-api's own algorithm, around
+ * index.bs's "the user agent is permitted" language; best fit is left
+ * implementation-defined there). Script has to matter: `zh-Hans` and
+ * `zh-Hant` are mutually unintelligible written forms of the same spoken
+ * language, not an identity translation, and the same goes for Serbian's
+ * `Latn`/`Cyrl` scripts and Punjabi's `Arab`/`Guru` ones. Harbor's rule
+ * (coordinator review, 2026-12-04): maximize both tags first — filling in
+ * the script a bare tag like `zh` or `sr` leaves implicit — then treat
+ * the pair as an identity arc iff the maximized `language` *and* `script`
+ * both match; region and variants are ignored, so `en-US` to `en-GB` is
+ * still an identity arc, and so is `zh-Hans` to `zh-CN` (which maximizes
+ * to the same script), but `zh-CN` to `zh-TW` is not (Simplified vs.
+ * Traditional). A tag `maximize()` can't extend (no script to fill in,
+ * such as `zxx`, "no linguistic content") still compares correctly: both
+ * sides leave `script` `undefined`, and `undefined === undefined` is
+ * still true for two copies of the same tag.
+ *
+ * The only copy of this check left: `handleWritingAssistanceAvailability`
+ * (an identity arc is "available" whenever Text Generation is on, with
+ * no model check — but still behind that setting, like everything else
+ * writingAssistance answers) and `handleWritingAssistanceRun`/
  * `handleWritingAssistanceRunStreaming` (an identity arc's translate()
  * never calls the model, but still only after the same flag/permission
- * checks any other call on the instance goes through) — this file's own
- * defense-in-depth half of a check injected.ts also makes.
+ * checks any other call on the instance goes through) both call it here;
+ * injected.ts no longer has its own page-side copy to keep in sync with
+ * this one (coordinator fix, 2026-12-04 — translate()/translateStreaming()
+ * always ask the background now, rather than ever deciding the identity
+ * arc locally). Exported for its own table test
+ * (writing-assistance-handlers.test.ts).
  */
-function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
+export function translatorIdentityArc(sourceLanguage: string, targetLanguage: string): boolean {
   try {
-    const sourceTag = new Intl.Locale(Intl.getCanonicalLocales(sourceLanguage)[0]).language;
-    const targetTag = new Intl.Locale(Intl.getCanonicalLocales(targetLanguage)[0]).language;
-    return sourceTag === targetTag;
+    const sourceMax = new Intl.Locale(Intl.getCanonicalLocales(sourceLanguage)[0]).maximize();
+    const targetMax = new Intl.Locale(Intl.getCanonicalLocales(targetLanguage)[0]).maximize();
+    return sourceMax.language === targetMax.language && sourceMax.script === targetMax.script;
   } catch {
     return false;
   }

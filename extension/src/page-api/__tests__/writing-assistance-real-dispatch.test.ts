@@ -573,6 +573,23 @@ describe('Translator.create/run, through the real port, on the built-in model', 
     expect(records.length).toBeGreaterThan(0);
   });
 
+  it('translate() from zh-Hans to zh-Hant reaches the model — same language, different script, not an identity arc', async () => {
+    // Coordinator review, 2026-12-04 (F1): translatorIdentityArc used to
+    // compare only the primary language subtag, so this pair wrongly
+    // counted as an identity arc and never reached the model at all.
+    await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
+    bridge.chat.mockResolvedValueOnce({ content: '你好', model: 'test-model' });
+    const { send, posted } = connectPort(ORIGIN);
+    send({ id: 'r1', type: 'writingAssistance.create', payload: { api: 'translator', sourceLanguage: 'zh-Hans', targetLanguage: 'zh-Hant' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    const instanceId = (posted[0].result as { sessionId: string }).sessionId;
+
+    send({ id: 'r2', type: 'writingAssistance.run', payload: { api: 'translator', instanceId, input: 'hello' } });
+    await vi.waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ id: 'r2', ok: true, result: '你好' });
+    expect(bridge.chat).toHaveBeenCalled();
+  });
+
   it("a non-identity translate() is blocked by a policy deny rule, never reaches llm.chat, and the denial is audited", async () => {
     await grantPermissions(ORIGIN, ['model:prompt'], 'granted-always');
     const { send, posted } = connectPort(ORIGIN);

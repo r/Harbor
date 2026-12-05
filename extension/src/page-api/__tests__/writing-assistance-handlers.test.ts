@@ -80,6 +80,7 @@ import {
   handleWritingAssistanceCreate,
   handleWritingAssistanceRun,
   handleWritingAssistanceDestroy,
+  translatorIdentityArc,
   __writingAssistanceInstancesForTests,
 } from '../handlers/writing-assistance-handlers';
 
@@ -357,6 +358,26 @@ describe('Translator: required fields', () => {
     const res = await create('translator', { sourceLanguage: 'en', targetLanguage: 'fr', expectedInputLanguages: ['en'] });
     expect(res.ok).toBe(true);
   });
+});
+
+describe('translatorIdentityArc: script has to match too, not just language (coordinator review, 2026-12-04)', () => {
+  const cases: Array<[string, string, boolean, string]> = [
+    ['en-US', 'en-GB', true, 'same language and script once maximized, different region — identity'],
+    ['en', 'en', true, 'two copies of the same tag — identity'],
+    ['pt-BR', 'pt-PT', true, 'same language and script, different region — identity'],
+    ['zh-Hans', 'zh-CN', true, 'zh-CN maximizes to Hans — identity'],
+    ['zh-Hans', 'zh-Hant', false, 'Simplified vs. Traditional script — not an identity translation'],
+    ['zh-CN', 'zh-TW', false, 'zh-CN/zh-TW maximize to Hans/Hant — not an identity translation'],
+    ['sr-Latn', 'sr-Cyrl', false, 'Latin vs. Cyrillic Serbian — not an identity translation'],
+    ['sr', 'sr-Latn', false, 'bare "sr" maximizes to Cyrl, not Latn — not an identity translation'],
+    ['pa-Arab', 'pa-Guru', false, 'Arabic vs. Gurmukhi script Punjabi — not an identity translation'],
+    ['zxx', 'zxx', true, 'maximize() cannot add a script to "zxx" (no linguistic content); two copies of it still compare equal'],
+  ];
+  for (const [source, target, expected, why] of cases) {
+    it(`${source} -> ${target}: ${expected} (${why})`, () => {
+      expect(translatorIdentityArc(source, target)).toBe(expected);
+    });
+  }
 });
 
 describe('Translator.availability: the identity arc never reaches checkAvailability', () => {
