@@ -5,7 +5,7 @@ Self-contained demos that exercise active-tab interaction APIs. Each step increa
 ## Demos
 
 - **Basic Actions** (`basic-actions/`) — Click, fill, and select on a simple form.
-- **Multi-step Form** (`multi-step-form/`) — Validation + delayed transitions with `waitForSelector`.
+- **Multi-step Form** (`multi-step-form/`) — Validation and step transitions; the page waits on its own DOM changes, not a Web Agent API call.
 - **Research Agent** (`research-agent/`) — Search the web (falling back to Wikipedia search), fetch the result pages with `agent.browser.fetch`, and synthesize with AI.
 
 ## APIs Covered
@@ -15,7 +15,6 @@ Self-contained demos that exercise active-tab interaction APIs. Each step increa
 - `agent.browser.activeTab.fill(selector, value)`
 - `agent.browser.activeTab.select(selector, value)`
 - `agent.browser.activeTab.scroll(options)`
-- `agent.browser.activeTab.waitForSelector(selector)`
 
 ### Tab Management (multi-tab)
 - `agent.browser.tabs.create({ url, active })` — Create new tabs
@@ -27,7 +26,7 @@ Self-contained demos that exercise active-tab interaction APIs. Each step increa
 ## Permissions & Flags
 
 - `browser:activeTab.interact` — Required for click/fill/select/scroll.
-- `browser:activeTab.read` — Required for `waitForSelector` and `readability` on active tab.
+- `browser:activeTab.read` — Required for `readability` on active tab.
 - `browser:tabs.create` — Required for creating and controlling spawned tabs.
 - `browser:tabs.read` — Required for listing tabs.
 - Feature flag: "Browser Interaction" must be enabled for active-tab interactions.

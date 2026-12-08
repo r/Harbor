@@ -39,10 +39,11 @@ session.destroy();
 
 1. Start the demo server from the `demo/` directory:
    ```bash
-   ./serve.sh
+   npm install
+   npm start
    ```
 
-2. Open `http://localhost:8000/summarizer/` in Firefox
+2. Open `http://localhost:8000/web-agents/summarizer/` in Firefox
 
 3. Make sure a Web Agent API implementation (like Harbor) is installed and running
 
