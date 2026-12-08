@@ -89,6 +89,24 @@ test('a page tool reached through a list and a call tool passes, with the page h
   assert.equal(run.status, 'passed');
 });
 
+test('a host whose runner opens the page skips open steps', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const runnerOpens = { ...adapter, opensPages: false, find: (tools, step) => (step.open ? undefined : adapter.find(tools, step)) };
+  const run = model.begin(
+    { id: 'x', steps: [{ open: '/a' }, { page: 'echo', expect: 'echo:hi' }] },
+    runnerOpens,
+    'http://site'
+  );
+  const chat = conversation();
+  // No open tool offered, and none asked for: the first call is the page tool.
+  const echo = await ask(model, { tools: ['echo'], messages: chat.messages });
+  assert.equal(echo.tool_calls[0].function.name, 'echo');
+  chat.answer(echo.tool_calls[0], 'echo:hi');
+  assert.equal((await ask(model, { tools: ['echo'], messages: chat.messages })).content, 'CASE_DONE');
+  assert.equal(run.status, 'passed');
+});
+
 test('a listed page that never offers the tool waits, then fails', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
