@@ -71,9 +71,27 @@ export function installWebAgentsMock(global) {
       || (state.permissionPolicy instanceof Set && state.permissionPolicy.has(scope));
   }
 
-  // Like Harbor, a request grants exactly the scopes it names, never more.
-  async function requestPermissions(options = {}) {
-    const requested = [...new Set(options.scopes || [])];
+  // Like Harbor, a malformed call rejects with TypeError before asking
+  // anything, and a request grants exactly the scopes it names, never more.
+  async function requestPermissions(options) {
+    if (!options || typeof options !== 'object') {
+      throw new TypeError('requestPermissions needs an options object with a scopes list');
+    }
+    const { scopes, reason, tools } = options;
+    if (!Array.isArray(scopes) || scopes.length === 0) {
+      throw new TypeError('requestPermissions needs a non-empty scopes list');
+    }
+    const unknown = scopes.find(s => !ALL_SCOPES.includes(s));
+    if (unknown !== undefined) {
+      throw new TypeError(`requestPermissions was given an unknown scope: ${String(unknown)}`);
+    }
+    if (reason !== undefined && typeof reason !== 'string') {
+      throw new TypeError('requestPermissions reason must be a string');
+    }
+    if (tools !== undefined && (!Array.isArray(tools) || !tools.every(t => typeof t === 'string'))) {
+      throw new TypeError('requestPermissions tools must be a list of strings');
+    }
+    const requested = [...new Set(scopes)];
     const denied = requested.filter(s => !state.granted.has(s) && !userAllows(s));
     if (denied.length > 0) {
       const scopes = scopesResult();

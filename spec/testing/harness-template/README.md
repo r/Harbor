@@ -35,7 +35,7 @@ mock.permissions.grantScopes(['model:prompt']);
 mock.languageModel.nextError = { message: 'Model unavailable' };
 ```
 
-Like Harbor, `requestPermissions()` grants exactly the scopes it names. `grantAll()` doesn't grant anything up front; it means the user says yes when the page asks. `grantScopes([...])` stands for scopes the site already holds. `LanguageModel.create()` asks for `model:prompt` itself, the same way, instead of requiring `requestPermissions()` first.
+Like Harbor, `requestPermissions()` grants exactly the scopes it names. A malformed call (no options, an empty or unknown scope, a `reason` or `tools` of the wrong type) rejects with `TypeError`, as Harbor's does. `grantAll()` doesn't grant anything up front; it means the user says yes when the page asks. `grantScopes([...])` stands for scopes the site already holds. `LanguageModel.create()` asks for `model:prompt` itself, the same way, instead of requiring `requestPermissions()` first.
 
 `requestPermissions({ tools: [...] })` accumulates an `allowedTools` list, the same way Harbor's does; `requestPermissions()`'s result and `permissions.list()` both report it. Read or set it directly with `mock.permissions.allowedTools`.
 
