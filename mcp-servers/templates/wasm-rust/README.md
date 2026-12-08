@@ -26,7 +26,7 @@ A starter template for building WASM MCP servers in Rust for Harbor.
    ```
 
 6. Test with Harbor:
-   - There's no "Add Server" dialog. Use the sidebar's **Tools → + File** and pick the built `.wasm` file directly — a URL or zip install currently falls back to a non-functional stub for WASM servers (see [MCP_WASM_MANIFEST_SPEC.md](../../../docs/MCP_WASM_MANIFEST_SPEC.md)).
+   - There's no "Add Server" dialog. Use **Settings → Harbor's built-in model → Tools → + File** (shown only while Harbor's built-in model is selected) and pick the built `.wasm` file directly — a URL or zip install currently falls back to a non-functional stub for WASM servers (see [MCP_WASM_MANIFEST_SPEC.md](../../../docs/MCP_WASM_MANIFEST_SPEC.md)).
    - Call your tools from the sidebar
 
 ## Prerequisites

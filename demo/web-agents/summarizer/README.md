@@ -5,7 +5,7 @@ A bookmarklet that summarizes the page you're on, using the Prompt API's `Langua
 ## How It Works
 
 This demo page gives you a "Summarize Page" bookmarklet to drag to your
-bookmarks bar. Dragged onto any page, it:
+bookmarks bar. Click it from your bookmarks bar on any page, and it:
 
 1. **Checks for the API** — Confirms `window.agent` and `LanguageModel` exist on the page.
 2. **Reads page text** — Takes `document.body.innerText` directly, no permission request needed.

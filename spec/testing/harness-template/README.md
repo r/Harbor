@@ -79,7 +79,7 @@ Like Harbor, which injects into the top frame only: `registerTool()` validates e
 To run E2E tests against a **real** browser with the Harbor extension loaded:
 
 1. **Build Harbor** (or use a pre-built artifact). You need:
-   - Harbor extension: e.g. `path/to/harbor/extension/dist-firefox` or `dist-chrome`
+   - Harbor extension: e.g. `path/to/harbor/extension/dist-chrome` — this fixture launches Chromium only, so `dist-firefox` doesn't apply here
 
 2. **Install Playwright** in your project if needed:
    ```bash

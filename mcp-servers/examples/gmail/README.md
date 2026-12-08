@@ -103,12 +103,12 @@ Permanently delete an email.
 
 ## Installation
 
-This server is bundled with Harbor, as the Gmail card in the sidebar's **Tools → Directory**. That's currently the only install path that can sign in: a URL- or file-installed copy of this manifest can't start the OAuth flow.
+This server is bundled with Harbor, as the Gmail card in **Settings → Harbor's built-in model → Tools → Directory** (shown only while Harbor's built-in model is selected). That's currently the only install path that can sign in: a URL- or file-installed copy of this manifest can't start the OAuth flow.
 
 ### Via Harbor UI
 
-1. Open Settings → **App credentials** and enter a Google Client ID/secret, if you haven't already (Harbor doesn't ship its own — see [OAUTH_GUIDE.md](../../../docs/OAUTH_GUIDE.md)).
-2. Open the Harbor sidebar's **Tools → Directory**.
+1. Open Settings → Harbor's built-in model → **App credentials** and enter a Google Client ID/secret, if you haven't already (Harbor doesn't ship its own — see [OAUTH_GUIDE.md](../../../docs/OAUTH_GUIDE.md)).
+2. Open **Tools → Directory**.
 3. Click **Install** on the Gmail card.
 4. Complete the Google OAuth authorization in the tab Harbor opens.
 
@@ -143,7 +143,7 @@ Combine queries: `from:boss@company.com subject:urgent after:2024/01/01`
 ## Security
 
 - Runs in the native bridge's QuickJS, not the browser
-- Declares `gmail.googleapis.com` as its only network host
+- Declares `gmail.googleapis.com` as its only network host (which today turns on `fetch` to any host, not just this one — see [MCP_HOST.md](../../../docs/MCP_HOST.md))
 - No filesystem access — WASM servers get none; this is a JS server and doesn't ask for any
 - OAuth tokens are managed and injected by Harbor
 - Never stores credentials in the server code
@@ -173,7 +173,7 @@ Combine queries: `from:boss@company.com subject:urgent after:2024/01/01`
 
 1. **No attachments** - The sandbox doesn't have filesystem access
 2. **No batch operations** - Simplified implementation
-3. **Token refresh** - Harbor must handle token refresh
+3. **Token refresh** - Harbor refreshes the token only when the server starts; a long-running server keeps its original token and can start getting 401s — stop and start it to refresh
 
 ## Source
 

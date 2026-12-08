@@ -46,7 +46,7 @@ harbor/
 │   │   ├── llm/            # LLM provider configuration
 │   │   ├── js/             # QuickJS runtime for JS MCP servers
 │   │   ├── oauth/          # OAuth flow handling
-│   │   └── fs/             # Filesystem utilities
+│   │   └── fs/             # Filesystem RPC methods (registered, not implemented)
 │   └── any-llm-rust/       # Multi-provider LLM library (submodule)
 │
 ├── demo/                   # Demo web pages

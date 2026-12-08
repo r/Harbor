@@ -579,10 +579,17 @@ allowlist) or `agent.chat.open()` on the person's own agent.
 
 ```javascript
 // Ask the agent to use an installed tool on your behalf
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'To check the time'
+});
+
 for await (const event of window.agent.run({
   task: 'What time is it in New York?',
 })) {
   if (event.type === 'tool_result') console.log('Current time:', event.result);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -692,7 +699,7 @@ const [tool] = (await document.modelContext.getTools()).filter(t => t.name === '
 const cart = await document.modelContext.executeTool(tool, { includeMetadata: true });
 ```
 
-Page tool errors produce `ERR_TOOL_FAILED` errors, matching the behavior of MCP tool errors, when the person's agent calls them during `agent.run()` or `agent.chat.open()`.
+When the person's agent calls a page tool during `agent.run()` or `agent.chat.open()`, a failure carries the internal code `ERR_TOOL_FAILED` on its way to the agent, the same as an MCP tool error — but the page never catches that code itself: `agent.run()` reports it as a `tool_result` event whose `result` is `{ error: message }`, and `agent.chat.open()` keeps it inside the agent's own tool-call turn.
 
 #### Page tools and the person's agent
 
@@ -701,7 +708,7 @@ A page's tools also reach the agent work that page starts: `agent.run()`, and `a
 - **Harbor's built-in agent** sees them in `agent.run()` as `page:<host>/<tool>`, beside Harbor's installed tools.
 - **The person's own ACP agent** (goose, Claude Code, Codex) gets them as an MCP server named after the site's host (for example `tale.example`), alongside the tools of the site's registered MCP servers (as `<server>__<tool>`), which Harbor serves on `127.0.0.1` for that session only. The agent needs to support HTTP MCP servers.
 - **No grant of their own.** The grant that lets the page start the run or chat covers them. `mcp:tools.list` and `mcp:tools.call` aren't needed, since those would also open the person's own MCP servers. A policy rule can still refuse them (`tool.list` or `tool.call` on the `page:<host>` server), and every check is in the audit log.
-- **Lifetime.** Tools last as long as the page's document. A reload or real navigation drops them, and a call in flight then fails with `ERR_TOOL_FAILED`. A same-document hash or `pushState` change keeps them. A call also fails with `ERR_TOOL_FAILED` when the handler throws (its message is passed on), the result is over 1 MB, or the page doesn't answer within 60 seconds. Calls are never retried.
+- **Lifetime.** Tools last as long as the page's document. A reload or real navigation drops them, and a call in flight then fails the same way described above — as an error the agent sees, not a code the page catches. A same-document hash or `pushState` change keeps them. A call also fails the same way when the handler throws (its message is passed on), the result is over 1 MB, or the page doesn't answer within 60 seconds. Calls are never retried.
 - **Budget.** An `agent.run`'s `maxToolCalls` counts page tool calls too.
 - **Untrusted output.** A tool's result reaches the agent as tool output only, never as instructions. An object result is also sent to an ACP agent as MCP `structuredContent`.
 - `LanguageModel` sessions never get page tools.
@@ -725,6 +732,12 @@ Execute an autonomous agent task. Returns an async iterator of events.
 When the person has chosen their own agent (over the Agent Client Protocol) instead of Harbor's built-in model, `maxToolCalls` caps only the site's page tools and its registered servers' tools, served to that agent through Harbor's own endpoint — not the agent's own tools, which aren't counted.
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'Check the time',
+});
+
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
   maxToolCalls: 5,
@@ -809,7 +822,7 @@ for await (const token of session.promptStreaming('Summarize your findings')) {
 await session.terminate();
 ```
 
-When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider`, `model` and `temperature` are ignored. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. Any change to which backend answers — switching agents, switching back to the built-in model, or picking an agent for the first time — ends every session, `LanguageModel` session and writing-assistance instance that holds model access. A `session.prompt()` here gets `ERR_SESSION_NOT_FOUND`, and the session no longer appears in `agent.sessions.list()`; `LanguageModel`'s own calls reject with `InvalidStateError` (mapped from the same code). Create a new one. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
+When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider` and `model`, and the session's own `options.temperature`, are ignored. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. Any change to which backend answers — switching agents, switching back to the built-in model, or picking an agent for the first time — ends every session, `LanguageModel` session and writing-assistance instance that holds model access. A `session.prompt()` here gets `ERR_SESSION_NOT_FOUND`, and the session no longer appears in `agent.sessions.list()`; `LanguageModel`'s own calls reject with `InvalidStateError` (mapped from the same code). Create a new one. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
 
 #### agent.sessions.list()
 
@@ -965,11 +978,12 @@ Connects Harbor to a server the page names, and offers its tools to this origin'
 const result = await window.agent.mcp.register({
   url: 'https://shop.example/mcp',
   name: 'Shop Assistant',
-  tools: ['search', 'add_to_cart'],
   transport: 'streamable-http', // 'streamable-http' (default) | 'sse' | 'websocket'
 });
 // → { success: true, serverId, tools }
 ```
+
+`options.tools` is accepted but currently ignored — nothing reads it. The `tools` on the result is the server's real tool list, not a filter you can set.
 
 **Requires:** `mcp:servers.register` and the `toolAccess` feature flag. The server's `url` must be on the registering page's own origin, or — only when the page itself is also loopback — `localhost`/`127.0.0.1`/`[::1]`. Anything else fails with `ERR_PERMISSION_DENIED` before the permission check even runs.
 
@@ -993,21 +1007,22 @@ Harbor currently resolves the bare string `'readily'` instead — a known bug, n
 
 #### agent.chat.open(options?)
 
-Opens Harbor's chat UI, pre-configured with the origin's system prompt, tools and styling.
+Opens Harbor's chat UI, pre-configured with the origin's system prompt and styling.
 
 ```javascript
 const chat = await window.agent.chat.open({
   systemPrompt: 'You are a shopping assistant.',
   initialMessage: 'How can I help?',
-  tools: ['search', 'add_to_cart'],
   style: { theme: 'light', accentColor: '#ff9900', position: 'right' },
 });
 // → { success: true, chatId }
 ```
 
-**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. `chat.open()` can show its own consent prompt before this resolves. On the person's own agent over ACP, an open chat holds a per-site agent slot, counted together with `agent.run()` and every open `LanguageModel` session on that backend.
+`options.tools` is accepted but currently ignored — nothing reads it. What tools the chat actually has depends on who's answering: on the person's own agent, the chat gets the site's page tools and any servers it registered through `mcp.register()`, the same as `agent.run()`; on Harbor's built-in model, the chat has no tools at all.
 
-`chat.open()` and `mcp.register()` are the two calls that can raise a consent prompt outside `requestPermissions()`. Both still use the page's normal 30-second request timeout, so a person who hasn't answered within 30 seconds leaves the page with `ERR_TIMEOUT` — but unlike `requestPermissions()`, an Allow after that timeout is still stored, since nothing tells the prompt the page stopped waiting.
+**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. `chat.open()` can show its own consent prompt before this resolves. On the person's own agent over ACP, an open chat holds a per-site agent slot from its first message — counted together with `agent.run()`, every open `LanguageModel` session, every open `agent.sessions` session backed by the person's agent, and Harbor's own writing-assistance calls, all on that backend.
+
+Several calls can raise their own consent prompt outside `requestPermissions()`: `chat.open()`, `mcp.register()`, `LanguageModel.create()`, each of the six writing-assistance `create()` calls, and the first message sent through an open chat. `chat.open()` and `mcp.register()` use the page's normal 30-second request timeout, so a person who hasn't answered within 30 seconds leaves the page with `ERR_TIMEOUT` — but unlike `requestPermissions()`, an Allow after that timeout is still stored, since nothing tells the prompt the page stopped waiting. `LanguageModel.create()` waits up to 7 minutes instead. The writing-assistance `create()` calls currently get only the same 30-second default as `chat.open()`/`mcp.register()`, which is tight for a person reading a consent prompt.
 
 #### agent.chat.close(chatId)
 
@@ -1061,7 +1076,7 @@ try {
 | `ERR_UNKNOWN_ACTION` | The policy engine doesn't know the requested action, so it refuses it |
 | `ERR_HARBOR_NOT_FOUND` | Harbor extension not found |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_ABORTED` | The page aborted an `agent.run` or a `LanguageModel` prompt, its tab closed, or its port disconnected |
+| `ERR_ABORTED` | The page aborted an `agent.run`, its tab closed, or its port disconnected. A `LanguageModel` prompt hits the same case internally, but the page only ever sees it as an `AbortError` `DOMException` (see [Error Handling](#error-handling), above), never this code |
 | `ERR_INVALID_REQUEST` | The request was missing a required parameter or otherwise malformed |
 | `ERR_INTERNAL` | Internal error |
 | `ERR_NOT_IMPLEMENTED` | The requested method isn't implemented |
@@ -1085,7 +1100,7 @@ These, and `ERR_NOT_SUPPORTED`, also cover a `LanguageModel` session running on 
 | `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `LanguageModel` session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
 | `ERR_AGENT_REFUSED` | An ACP agent's turn ended with `stopReason: "refusal"` |
 | `ERR_AGENT_LIMIT` | An ACP agent's turn ended with `stopReason: "max_tokens"` or `"max_turn_requests"` |
-| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run` and `LanguageModel` sessions together), or the person's bridge-wide limit |
+| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run`, `LanguageModel` sessions, `agent.sessions` sessions, page chat, and Harbor's own writing-assistance calls together), or the person's bridge-wide limit |
 
 **Chat and MCP**
 
@@ -1223,7 +1238,7 @@ interface CreateSessionOptions {
   name?: string;
   reason?: string;
   capabilities: {
-    llm?: { provider?: string; model?: string; temperature?: number };
+    llm?: { provider?: string; model?: string };
     browser?: Array<'read' | 'interact' | 'screenshot'>;
   };
   limits?: { ttlMinutes?: number };

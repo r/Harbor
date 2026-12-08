@@ -148,10 +148,17 @@
       </div>
 
       <div class="codecard">
-        <div class="codecard-head"><span>2 · run an agent that can call tools the user has approved</span><span class="num">window.agent</span></div>
-<pre><code><span class="tk-k">for await</span> (<span class="tk-k">const</span> <span class="tk-n">ev</span> <span class="tk-k">of</span> <span class="tk-n">window</span>.<span class="tk-p">agent</span>.<span class="tk-f">run</span>({ <span class="tk-p">task</span>: <span class="tk-s">"find a fingering for an F chord on guitar"</span> })) {
+        <div class="codecard-head"><span>2 · run an agent that can call tools the user has approved (experimental)</span><span class="num">window.agent</span></div>
+<pre><code><span class="tk-k">await</span> <span class="tk-n">window</span>.<span class="tk-p">agent</span>.<span class="tk-f">requestPermissions</span>({
+  <span class="tk-p">scopes</span>: [<span class="tk-s">"model:prompt"</span>, <span class="tk-s">"model:tools"</span>, <span class="tk-s">"mcp:tools.list"</span>, <span class="tk-s">"mcp:tools.call"</span>],
+  <span class="tk-p">tools</span>: [<span class="tk-s">"chords/lookup"</span>],
+  <span class="tk-p">reason</span>: <span class="tk-s">"Look up a chord fingering"</span>,
+});
+
+<span class="tk-k">for await</span> (<span class="tk-k">const</span> <span class="tk-n">ev</span> <span class="tk-k">of</span> <span class="tk-n">window</span>.<span class="tk-p">agent</span>.<span class="tk-f">run</span>({ <span class="tk-p">task</span>: <span class="tk-s">"find a fingering for an F chord on guitar"</span> })) {
   <span class="tk-k">if</span> (<span class="tk-n">ev</span>.<span class="tk-p">type</span> === <span class="tk-s">"tool_call"</span>) <span class="tk-n">console</span>.<span class="tk-f">log</span>(<span class="tk-s">"→"</span>, <span class="tk-n">ev</span>.<span class="tk-p">tool</span>);
   <span class="tk-k">if</span> (<span class="tk-n">ev</span>.<span class="tk-p">type</span> === <span class="tk-s">"final"</span>)     <span class="tk-n">console</span>.<span class="tk-f">log</span>(<span class="tk-n">ev</span>.<span class="tk-p">output</span>);
+  <span class="tk-k">if</span> (<span class="tk-n">ev</span>.<span class="tk-p">type</span> === <span class="tk-s">"error"</span>)     <span class="tk-n">console</span>.<span class="tk-f">error</span>(<span class="tk-n">ev</span>.<span class="tk-p">error</span>.<span class="tk-p">code</span>, <span class="tk-n">ev</span>.<span class="tk-p">error</span>.<span class="tk-p">message</span>);
 }</code></pre>
       </div>
 

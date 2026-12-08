@@ -79,9 +79,15 @@ session.destroy();
 
 ### Run an Agent Task
 
-`agent.run()` yields **typed events**, and requires the `toolCalling` feature flag in Harbor's sidebar.
+`agent.run()` yields **typed events**, and requires the `toolCalling` feature flag in Harbor's sidebar, plus `requestPermissions()` for `model:prompt`/`model:tools` (and, to use an installed tool, `mcp:tools.list`/`mcp:tools.call` and a `tools` allowlist naming it).
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['brave-search/search'],
+  reason: 'Find information',
+});
+
 for await (const event of window.agent.run({
   task: 'Find information about...',
   maxToolCalls: 5

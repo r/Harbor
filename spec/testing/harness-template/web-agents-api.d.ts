@@ -210,7 +210,7 @@ interface CreateSessionOptions {
   name?: string;
   reason?: string;
   capabilities: {
-    llm?: { provider?: string; model?: string; temperature?: number };
+    llm?: { provider?: string; model?: string };
     browser?: Array<'read' | 'interact' | 'screenshot'>;
   };
   limits?: { ttlMinutes?: number };
@@ -407,33 +407,21 @@ declare global {
       permissions: { list(): Promise<PermissionStatus> };
       /** Synchronous. The recommended way to feature-detect before making other calls. */
       capabilities(): AgentCapabilities;
-      /**
-       * Makes a session from grants the site already holds. An optional
-       * capability it hasn't been granted is left out; a required one it
-       * lacks fails the request with ERR_PERMISSION_DENIED. Doesn't prompt.
-       */
-      requestCapabilities(options: {
-        require: CapabilityRequest[];
-        optional?: CapabilityRequest[];
-        budget?: { ttlMinutes?: number };
-        name?: string;
-        reason?: string;
-      }): Promise<AgentSession>;
       // No `tools` namespace: agent.tools.list()/call() are gone, with no
       // alias.
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
-      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      /** Typed from the real API, where this is always present, not optional; the `?` here only models the mock's missing implementation — see the file header. */
       sessions?: {
         create(options: CreateSessionOptions): Promise<AgentSession>;
         get(sessionId: string): Promise<SessionSummary | null>;
         list(): Promise<SessionSummary[]>;
         terminate(sessionId: string): Promise<boolean>;
       };
-      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      /** Typed from the real API, where this is always present, not optional; the `?` here only models the mock's missing implementation — see the file header. */
       browser?: AgentBrowser;
-      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      /** Typed from the real API, where this is always present, not optional; the `?` here only models the mock's missing implementation — see the file header. */
       mcp?: AgentMcp;
-      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      /** Typed from the real API, where this is always present, not optional; the `?` here only models the mock's missing implementation — see the file header. */
       chat?: AgentChat;
     };
   }

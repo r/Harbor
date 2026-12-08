@@ -15,13 +15,13 @@ This guide covers how OAuth authentication works in Harbor, how to set it up, an
 
 ## Overview
 
-Harbor can handle OAuth flows on behalf of MCP servers, so users don't need to create their own OAuth apps for every service. When an MCP server needs to access an API like Gmail or GitHub, Harbor:
+Harbor can handle OAuth flows on behalf of MCP servers, so users don't need to create their own OAuth apps for every service — when whoever runs the bridge has supplied app credentials for that provider (see [Who owns the OAuth credentials?](#1-who-owns-the-oauth-credentials) below; Harbor ships none of its own). When an MCP server needs to access an API like Gmail or GitHub, Harbor:
 
 1. Initiates the OAuth authorization flow
 2. Opens the provider's login page
 3. Handles the callback
 4. Securely stores tokens
-5. Refreshes tokens automatically when they expire
+5. Refreshes the token when the server next starts
 6. Injects tokens into MCP server environments
 
 ### Supported Providers
@@ -72,7 +72,7 @@ You need to sign in via OAuth when installing an MCP server whose manifest inclu
 
 ### Before you install: Google credentials
 
-Google OAuth needs a client ID/secret configured first — Harbor doesn't ship its own. Open Settings → **App credentials** and enter a Google Client ID/secret before installing Gmail (see [For Developers Setting Up Harbor](#for-developers-setting-up-harbor) for where to get one). Without this, installing fails with "OAuth provider 'google' is not configured".
+Google OAuth needs a client ID/secret configured first — Harbor doesn't ship its own. Open Settings → Harbor's built-in model → **App credentials** (shown only while Harbor's built-in model is selected) and enter a Google Client ID/secret before installing Gmail (see [For Developers Setting Up Harbor](#for-developers-setting-up-harbor) for where to get one). Without this, installing fails with "OAuth provider 'google' is not configured".
 
 ### How It Happens
 
@@ -109,7 +109,7 @@ firefox   # or your browser's launch command
 
 `config/oauth.env.example` documents the variable names; nothing loads that file automatically. Env vars are read once, at the bridge's startup, and only take precedence over the sidebar's saved credentials until the bridge next restarts — saving through the sidebar replaces the in-memory credentials immediately, so it wins from that point on, even with the env vars still set.
 
-For Safari, which doesn't launch the bridge for you, export the vars before you start it yourself: `set -a; source config/oauth.env; set +a; harbor-bridge --http-server`. See the warning about `--http-server` under [OAuth Callback Port](#oauth-callback-port) below.
+For Safari, which doesn't launch the bridge for you, export the vars before you start it yourself: `set -a; source config/oauth.env; set +a; bridge-rs/target/release/harbor-bridge --http-server`. See the warning about `--http-server` under [OAuth Callback Port](#oauth-callback-port) below.
 
 ### Google OAuth Setup
 
@@ -150,9 +150,9 @@ HARBOR_GITHUB_CLIENT_SECRET="your-client-secret"
 
 ### OAuth Callback Port
 
-Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — `config/oauth.env.example`'s `HARBOR_OAUTH_CALLBACK_PORT` variable is nothing the bridge reads, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
+Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — there's no callback-port variable the bridge reads, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
 
-**A separate warning, if you run `harbor-bridge --http-server` (the Safari build's mode):** that mode accepts requests, including `oauth.get_tokens`, from any web origin, not just the extension. Run it only while you need it, and not while browsing untrusted sites.
+**A separate warning, if you run `bridge-rs/target/release/harbor-bridge --http-server` (the Safari build's mode):** that mode accepts requests, including `oauth.get_tokens`, from any web origin, not just the extension. Run it only while you need it, and not while browsing untrusted sites.
 
 ### Runtime Overrides (for end users)
 
@@ -216,7 +216,7 @@ This is the full shape (`McpServerOAuth`, `extension/src/wasm/types.ts`) — the
 
 ### Token Refresh
 
-Harbor automatically refreshes tokens when they expire. Your server should handle 401 responses gracefully in case of any timing issues:
+Harbor refreshes a token when the server starts (on Start, or on an autostart) — not while it keeps running. A long-running server's token can expire before the server is restarted; your server should handle 401 responses, since retrying alone won't fix an expired token:
 
 ```javascript
 async function callApi() {
@@ -226,8 +226,10 @@ async function callApi() {
   });
   
   if (response.status === 401) {
-    // Token might be expired, harbor will refresh on next request
-    throw new Error('Token expired, please retry');
+    // The token has likely expired. Harbor only refreshes it when the
+    // server (re)starts, so retrying here won't help — surface the
+    // failure and ask the person to stop and start the server.
+    throw new Error('Token expired; stop and start this server to refresh it');
   }
   
   return response.json();
@@ -262,14 +264,15 @@ The OAuth callback port (8765) is being used by another application.
 
 ### "Token expired" errors
 
-Usually Harbor refreshes tokens automatically, but sometimes:
+Starting the server refreshes its token, but sometimes a restart alone won't fix it:
 - The refresh token itself has expired (user must re-authorize)
 - Network issues prevented refresh
 - Provider revoked the token
 
 **Solutions:**
-1. Uninstalling and reinstalling the server does *not* force a new sign-in: removal doesn't touch stored tokens, and `oauth.status` still reports you as authenticated on reinstall. To force a real re-auth, quit Harbor's bridge, delete the server's entry from `~/.harbor/oauth_tokens.json`, then reinstall the server.
-2. Check if the app still has access in the provider's settings
+1. First, try stopping and starting the server — that alone refreshes its token.
+2. Uninstalling and reinstalling the server does *not* force a new sign-in: removal doesn't touch stored tokens, and `oauth.status` still reports you as authenticated on reinstall. To force a real re-auth: quit the bridge (quit the browser — Firefox or Chrome — or stop the `--http-server` process on Safari), delete the server's entry from `~/.harbor/oauth_tokens.json`, then reinstall the server.
+3. Check if the app still has access in the provider's settings
 
 ### "Unverified app" warning (Google)
 

@@ -112,13 +112,15 @@ default model configured".
 cargo run --bin harbor-bridge
 ```
 
-Without `--native-messaging` or `--http-server`, the binary doesn't do anything useful from a terminal (`src/main.rs`); see [Run in HTTP Mode](#safari) above for a way to exercise it with `curl`.
+**Warning:** with no flags, this still starts native-messaging mode (`src/main.rs`), which deletes and rebinds `~/.harbor/agent.sock`. Run this while Firefox or Chrome's own bridge is up and it takes over that socket, so `harbor-mcp` and anything else reaching the browser's bridge over it stop working until the browser restarts its own bridge. Prefer letting the browser launch the bridge for you; use this only when you need a terminal-launched process, and close it (or restart the browser) when you're done. See [Run in HTTP Mode](#safari) above for a way to exercise it with `curl` instead, which doesn't touch the socket.
 
 ### Watch Mode
 
 ```bash
 cargo watch -x 'run --bin harbor-bridge'
 ```
+
+Same warning as above: with no flags, each restart still runs native-messaging mode and retakes `~/.harbor/agent.sock` from the browser's own bridge.
 
 ### Run Tests
 
@@ -151,7 +153,7 @@ cargo test
 └─────────────────────────────────────────────────────────────┘
                                 │
                                 ▼
-                    Local Resources (Ollama, files, etc.)
+                    Local Resources (Ollama, etc. — `fs.*` is registered but still a stub)
 ```
 
 ---
@@ -225,7 +227,8 @@ bridge-rs/
 │   ├── paths.rs               # OS config/data directory resolution
 │   ├── rpc/                  # JSON-RPC handlers
 │   └── bin/
-│       └── harbor_mcp.rs      # harbor-mcp: lets an outside agent reach open tabs
+│       ├── harbor_mcp.rs      # harbor-mcp: lets an outside agent reach open tabs
+│       └── acp_fake_agent.rs  # Stdio stand-in for an ACP agent, used only by tests
 ├── any-llm-rust/            # LLM abstraction layer (submodule)
 ├── native-messaging/         # Manifest templates
 ├── install.sh               # Installation script

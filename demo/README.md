@@ -21,7 +21,7 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 | **Page Tools** | A page offers its own functions with `document.modelContext.registerTool()`, and your own agent calls them through Harbor. There's no Ask button: you ask your agent | `/demo/web-agents/page-tools/` |
 | **Basic Actions** | Practice click, fill, and select | `/demo/web-agent-control/basic-actions/` |
 | **Multi-step Form** | Form validation and step navigation | `/demo/web-agent-control/multi-step-form/` |
-| **Research Agent** | Multi-tab search and synthesis | `/demo/web-agent-control/research-agent/` |
+| **Research Agent** | Fetch-based search and synthesis across sites, no tabs or cookies | `/demo/web-agent-control/research-agent/` |
 
 ## Quick Start
 
@@ -95,9 +95,15 @@ console.log(response);
 
 ### Agent with Tools
 
-`agent.run()` requires the `toolCalling` feature flag in Harbor's sidebar. It yields **typed events** (not raw tokens):
+`agent.run()` requires the `toolCalling` feature flag in Harbor's sidebar, plus `requestPermissions()` for `model:prompt` and `model:tools` (and, to use an installed tool, `mcp:tools.list`/`mcp:tools.call` and a `tools` allowlist naming it — with no allowlist, the agent sees no installed tools). It yields **typed events** (not raw tokens):
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'Search for recent news'
+});
+
 for await (const event of window.agent.run({
   task: 'Search for recent news about AI',
   maxToolCalls: 5,
@@ -106,6 +112,7 @@ for await (const event of window.agent.run({
   if (event.type === 'tool_call')   console.log('calling:', event.tool, event.args);
   if (event.type === 'tool_result') console.log('result:', event.tool, event.result);
   if (event.type === 'final')       console.log('answer:', event.output);
+  if (event.type === 'error')       console.error('error:', event.error.code, event.error.message);
 }
 ```
 

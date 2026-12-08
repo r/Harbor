@@ -190,7 +190,7 @@ rollup src/server.js --file dist/server.js --format=iife
 ### Project Setup
 
 ```bash
-# Create new project (cargo new refuses a non-empty directory; use init instead)
+# Create new project (cargo new refuses an existing directory, even an empty one; use init instead)
 cargo init --name my-mcp-server .
 
 # Add wasm target
@@ -563,7 +563,7 @@ const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/mes
 Harbor handles:
 - OAuth authorization flow
 - Token storage
-- Token refresh
+- Token refresh when the server starts (Start, or an autostart). A running server keeps its original token until it's restarted — on a 401, stop and start it
 
 ---
 
@@ -575,7 +575,7 @@ There's no local harness for a JS server today: it depends on the `MCP` global t
 
 ### Testing with Harbor
 
-There's no "Add Server" dialog. From the sidebar's **Tools** panel:
+There's no "Add Server" dialog. From **Settings → Harbor's built-in model → Tools** (shown only while Harbor's built-in model is selected):
 
 1. **JS server:** serve your directory over HTTP and install by URL in the Directory, or zip `manifest.json` with your script and install the zip. Either way, set `runtime: "js"` explicitly.
 2. **WASM server:** use **+ File** and pick the built `.wasm` directly — a URL or zip install currently falls back to a non-functional stub for WASM (see [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md)).

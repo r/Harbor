@@ -29,7 +29,7 @@ This repository contains a browser extension plus a small native bridge that imp
 - **Standards** like [WebMCP](https://webmachinelearning.github.io/webmcp/) (April 2026) and the [Prompt API](https://developer.chrome.com/docs/ai/built-in-apis) solve slices — page-side tools, and, in today's Chrome, one on-device model — but neither answers the central question: *how does an arbitrary website call the user's chosen AI, with the user's chosen tools, on whatever browser the user happens to be on?*
 - **Agent-to-company protocols** (remote MCP servers, [A2A](https://a2a-protocol.org), the [Personal Agent Protocol](https://personalagentprotocol.org)) let your agent reach a company's servers. None defines how the company's web page talks to your agent once the page is open.
 
-**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through the standard `LanguageModel` and `document.modelContext` APIs, plus Harbor's experimental `window.agent`. Permissions are per-origin and revocable — `LanguageModel.create()` asks you for consent itself if a site doesn't already have it. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
+**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through the emerging-standard `LanguageModel` and `document.modelContext` APIs, plus Harbor's experimental `window.agent`. Permissions are per-origin and revocable — `LanguageModel.create()` asks you for consent itself if a site doesn't already have it. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
 
 ```javascript
 // Any website can use AI — no API keys, no backend, no vendor lock-in
@@ -123,10 +123,11 @@ cd my-tool && edit server.js
 
 ### Key Concepts
 
-**Permissions:** All capabilities require user consent. Request what you need:
+**Permissions:** Most capabilities require user consent. Request what you need — `agent.run()` needs both `model:prompt` and `model:tools`, plus `mcp:tools.list`/`mcp:tools.call` and a `tools` allowlist to use an installed tool:
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['model:prompt', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
   reason: 'Enable AI features'
 });
 ```

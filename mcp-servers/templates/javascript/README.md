@@ -20,7 +20,7 @@ A starter template for building JavaScript MCP servers for Harbor.
    - Add business logic
 
 4. Test with Harbor (there's no "Add Server" dialog or local stdio harness — `MCP` is only defined inside Harbor's bridge):
-   - Serve this directory over HTTP and install by URL in the sidebar's **Tools → Directory**, or zip `manifest.json` with `server.js` and install the zip. Either way, set `"runtime": "js"` in the manifest.
+   - Serve this directory over HTTP and install by URL in **Settings → Harbor's built-in model → Tools → Directory** (shown only while Harbor's built-in model is selected), or zip `manifest.json` with `server.js` and install the zip. Either way, set `"runtime": "js"` in the manifest.
    - Call your tools from the sidebar
 
 ## Files

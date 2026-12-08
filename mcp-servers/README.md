@@ -48,7 +48,7 @@ These servers demonstrate real-world integrations and patterns.
 
 ### From Harbor UI
 
-There's no "MCP Servers" panel or "Add Server" dialog. Open the Harbor sidebar's **Tools** panel, and use one of:
+There's no "MCP Servers" panel or "Add Server" dialog. Open **Settings → Harbor's built-in model → Tools** (shown only while Harbor's built-in model is selected), and use one of:
 
 - **Directory** — one-click install of bundled servers, plus a URL field and a drag-and-drop/file-picker for `.json`/`.mcp.json`/`.zip` packages. A URL or zip install needs `runtime` set explicitly in the manifest.
 - **+ File** — upload a `.wasm` file, or a raw `.json` manifest with its code embedded (or an absolute `scriptUrl`/`moduleUrl`).

@@ -122,7 +122,7 @@ const session = await LanguageModel.create({
 });
 ```
 
-**`window.agent`** — Tools and autonomous capabilities. Choose which MCP servers and tools to integrate.
+**`window.agent`** — Tools and autonomous capabilities. Choose the tools you ask to use, from whatever MCP servers the person has installed.
 ```javascript
 // Choose your tools: request only the scopes you need
 await window.agent.requestPermissions({
@@ -139,6 +139,7 @@ for await (const event of window.agent.run({
   if (event.type === 'thinking')  console.log(event.content);
   if (event.type === 'tool_call') console.log('→', event.tool, event.args);
   if (event.type === 'final')     console.log('Done:', event.output);
+  if (event.type === 'error')     console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -185,7 +186,7 @@ Developers are not locked into any tool ecosystem. Which model or agent answers 
 
 ### 2. User Consent Required
 
-Every AI operation requires explicit user permission:
+Most AI operations require explicit user permission; a few — like `agent.capabilities()`, `document.modelContext`, and `agent.mcp.discover()`/`unregister()` — need none:
 
 | Scope | What It Allows |
 |-------|---------------|
@@ -232,11 +233,18 @@ const improved = await session.prompt(`Improve: ${selectedText}`);
 ### Research Agents
 ```javascript
 // Agent that can search and synthesize
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['brave-search/search'],
+  reason: 'Research assistant needs search access'
+});
+
 for await (const event of window.agent.run({
   task: 'Research quantum computing breakthroughs in 2025',
   maxToolCalls: 10
 })) {
   // Streams tool calls and final answer
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -253,10 +261,11 @@ const summary = await session.prompt(`Summarize: ${page.text}`);
 await window.agent.mcp.register({
   url: 'https://shop.example/mcp',
   name: 'Acme Shop',
-  tools: ['search_products', 'add_to_cart']
 });
 await window.agent.chat.open();  // Opens user's AI chatbot
 ```
+
+(`register()` also takes a `tools` option, but Harbor ignores it today — the server's real tool list is what reaches the agent.)
 
 ---
 
@@ -275,7 +284,7 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 
 | Implementation | Platform | Status |
 |----------------|----------|--------|
-| **[Harbor](../)** | Firefox, Chrome | Working implementation. See [conformance results](conformance/#results). |
+| **[Harbor](../)** | Firefox, Chrome; also built and loaded locally on Safari as a proof it runs on WebKit, not distributed there | Working implementation. See [conformance results](conformance/#results). |
 | **[Skink](https://github.com/samuelcole/goose/tree/skink)** | Desktop app (built on goose) | WebMCP and site MCP servers; `window.agent` not yet. `LanguageModel` is available already, from Chromium, not from Skink itself. See [conformance results](conformance/#results). |
 
 ---
@@ -324,7 +333,7 @@ You could, but then:
 ### What about security?
 
 See [Security & Privacy](security-privacy.md) for the full threat model. Key protections:
-- All operations require user consent
+- Most operations require user consent (a few, like discovering or unregistering a site's declared MCP server, need none)
 - Permissions are scoped per-origin
 - Tool access is granular (users can allow specific tools)
 - `agent.run()` caps tool calls per run (`maxToolCalls`), and the number of agents a site can keep busy at once is capped — there's no general per-origin rate limiter

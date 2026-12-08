@@ -71,6 +71,7 @@ for await (const ev of window.agent.run({
   maxToolCalls: 20,
 })) {
   if (ev.type === 'final') answer = ev.output;
+  if (ev.type === 'error') console.error(ev.error.code, ev.error.message);
 }
 await session.terminate();
 ```
@@ -217,11 +218,13 @@ A site doesn't orchestrate other sites itself. It hands the task to the person's
 ```javascript
 await window.agent.requestPermissions({
   scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['brave-search/search'],
   reason: 'Research this topic using your other tools'
 });
 
 for await (const ev of window.agent.run({ task: 'Research AI safety in 2026 and write a short summary' })) {
   if (ev.type === 'final') console.log(ev.output);
+  if (ev.type === 'error') console.error(ev.error.code, ev.error.message);
 }
 ```
 

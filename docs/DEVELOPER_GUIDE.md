@@ -356,7 +356,7 @@ Run an autonomous agent task with access to tools. Returns an async iterator of 
 
 The agent is offered every tool the site may use: the installed tools it was granted, plus the site's own tools. A page can't narrow that list for a single run.
 
-**Requires:** `model:tools` permission, plus `mcp:tools.list` and `mcp:tools.call` for tool access
+**Requires:** both `model:prompt` and `model:tools` permissions, plus `mcp:tools.list` and `mcp:tools.call` for tool access
 
 **Signature:**
 ```typescript
@@ -380,6 +380,12 @@ type RunEvent =
 **Example:**
 ```javascript
 // Basic agent run
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['github/list_repos'],
+  reason: 'List your GitHub repos',
+});
+
 for await (const event of window.agent.run({
   task: 'What GitHub repos do I have?'
 })) {
@@ -505,7 +511,7 @@ The full, current list is the handler registry in `bridge-rs/src/rpc/mod.rs` —
 | `llm.*` | `health`, `chat`, `chat_stream`, `cancel_stream`, `list_providers`, `list_provider_types`, `check_provider`, `configure_provider`, `add_provider`, `remove_provider`, `set_default_provider`, `set_type_default`, `get_config`, `set_default_model`, `list_models`, `list_configured_models`, `get_configured_models_metadata`, `model_locality`, `add_configured_model`, `remove_configured_model`, `set_configured_model_default` |
 | `js.*` | `start_server`, `stop_server`, `call` (one call into a running JS server), `list_servers` — the QuickJS sandbox; see [MCP_HOST.md](MCP_HOST.md) |
 | `oauth.*` | `start_flow`, `get_tokens`, `status`, `revoke`, `list_providers`, `get_credentials_status`, `set_credentials`, `remove_credentials` — see [OAUTH_GUIDE.md](OAUTH_GUIDE.md) |
-| `mcp.*` | `register_tools`, `unregister_tools`, `list_tools`, `call_tool`, `poll_pending_calls`, `submit_call_result` — the Safari-only tool registry sync (the extension's WASM/remote servers can't reach Web Agents directly over HTTP there), not a bridge-side MCP client |
+| `mcp.*` | `register_tools`, `unregister_tools`, `list_tools`, `call_tool`, `poll_pending_calls`, `submit_call_result` — the tool registry sync built for Safari (where the extension's WASM/remote servers can't reach Web Agents directly over HTTP), but it runs in any browser whenever the bridge is up, not just Safari; not a bridge-side MCP client |
 | `fs.*` | `read`, `write`, `list` — registered stubs; each one currently answers `-32002 "Filesystem access not implemented"`. JS servers have no filesystem access today. |
 | `acp.*` | `list_agents`, `get_agents`, `resolve_command`, `close`, plus the streaming `open` and the inline-dispatched `send`/`save_agents` — never answered over the Safari HTTP/WebSocket surface |
 | `page_tools.*` | `open`, `close` — the person's outside agent opening/using a page's tools (`AGENT_REACHES_TABS.md`); also never over HTTP |
@@ -622,7 +628,7 @@ There's no package installer, runtime detection, or process-isolation mode: noth
 
 ### Server Types and Where They Come From
 
-There's no "MCP Servers" panel or "Add Server" dialog. Install happens from the sidebar's **Tools** panel, which has three entry points: **Directory** (one-click install of bundled servers, plus a URL/file field that goes through `package-loader.ts`, resolving `scriptUrl`/`moduleUrl` and fetching or embedding the code), **+ Remote** (a form for `remote`-runtime servers), and **+ File** (uploads a `.wasm` or `.json` file directly to the background, without going through `package-loader.ts` — a raw manifest's `scriptUrl`/`moduleUrl` is stored as-is and resolved later, which fails for a relative URL).
+There's no "MCP Servers" panel or "Add Server" dialog. Install happens from **Settings → Harbor's built-in model → Tools** (shown only while Harbor's built-in model is selected), which has three entry points: **Directory** (one-click install of bundled servers, plus a URL/file field that goes through `package-loader.ts`, resolving `scriptUrl`/`moduleUrl` and fetching or embedding the code), **+ Remote** (a form for `remote`-runtime servers), and **+ File** (uploads a `.wasm` or `.json` file directly to the background, without going through `package-loader.ts` — a raw manifest's `scriptUrl`/`moduleUrl` is stored as-is and resolved later, which fails for a relative URL).
 
 | Runtime | Source | Runs in |
 |---|---|---|

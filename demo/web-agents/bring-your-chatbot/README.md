@@ -32,11 +32,12 @@ browser — opens the chat surface instead. The page writes no chat UI of its ow
 
 ### 1. Start the demo server
 
-`npm run dev` also starts this demo's MCP server, which needs its own dependencies installed first, from the repo root:
+`npm run dev` also starts this demo's MCP server, which needs its own dependencies installed first, from the repo root. `demo/` itself also needs its dependencies installed if you haven't already run that step (e.g. from the Quickstart):
 
 ```bash
 npm install --prefix demo/web-agents/bring-your-chatbot/mcp-server
 cd demo
+npm install
 npm run dev
 ```
 

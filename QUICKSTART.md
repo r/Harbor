@@ -196,11 +196,12 @@ Open http://localhost:8000 in your browser.
 
 ## Build Your First App
 
-Harbor exposes two JavaScript APIs to web pages:
+Harbor exposes several JavaScript APIs to web pages:
 
 ```javascript
-LanguageModel  // Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/)
-window.agent   // Tools, permissions, browser access, sessions
+LanguageModel            // Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/)
+window.agent             // Tools, permissions, browser access, sessions
+document.modelContext    // Page-declared tools (WebMCP: https://webmachinelearning.github.io/webmcp/)
 ```
 
 ### Minimal Example
@@ -278,6 +279,9 @@ for await (const event of window.agent.run({
   if (event.type === 'final') {
     console.log(event.output);
   }
+  if (event.type === 'error') {
+    console.error(event.error.code, event.error.message);
+  }
 }
 ```
 
@@ -334,7 +338,7 @@ node -e "console.log(Buffer.from(require('fs').readFileSync('server.js')).toStri
 Paste the output into `manifest.json` as `"scriptBase64": "<paste here>"` in
 place of `"scriptUrl": "server.js"`. Then:
 
-1. Open Harbor's sidebar → **Settings → Tools**
+1. Open Harbor's sidebar → **Settings → Harbor's built-in model → Tools** (shown only while Harbor's built-in model is selected)
 2. Click **+ File**
 3. Select your `manifest.json` file
 
@@ -353,6 +357,7 @@ for await (const event of window.agent.run({
   task: 'Process this with my_tool: hello world',
 })) {
   if (event.type === 'final') console.log(event.output);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 

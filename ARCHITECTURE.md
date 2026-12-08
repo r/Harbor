@@ -55,12 +55,14 @@ const response = await session.prompt('Hello!');
 
 // window.agent — Tools, browser access, autonomous agents
 await window.agent.requestPermissions({
-  scopes: ['model:prompt', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
   reason: 'Enable AI features'
 });
 
 for await (const event of window.agent.run({ task: 'Search for news' })) {
   console.log(event);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -385,10 +387,10 @@ User: "Find my recent GitHub PRs and summarize them"
 "You have 3 open PRs: #123 fixes auth bug, #124 adds dark mode..."
 ```
 
-### 4. In-Browser Tool Call (WASM/JS, inside an agent.run())
+### 4. In-Browser Tool Call (WASM, and `echo-js`'s built-in worker fallback, inside an agent.run())
 
 ```
-Web Page                    Extension                   WASM/JS Runtime
+Web Page                    Extension                   WASM/Worker Runtime
    │                           │                              │
    │ agent.run({ task: 'What time is it?' })                   │
    ├──────────────────────────►│                              │
@@ -402,7 +404,7 @@ Web Page                    Extension                   WASM/JS Runtime
    │ { iso: "2026-01-27T..." } │                              │
 ```
 
-Note: In-browser tools execute entirely within the extension — no native bridge communication is required, making them faster and available offline.
+Note: A WASM tool runs entirely within the extension — no native bridge communication is required, making it faster and available offline. The same is true of `echo-js`, the one bundled JS server with an in-browser Web Worker fallback. Every other JS tool goes over `js.call` to the bridge, as in diagram 2.
 
 ---
 
@@ -609,7 +611,7 @@ function createStreamIterable(type, payload) {
 | `js/sandbox.rs` | Capability-based sandboxing |
 | `oauth/` | OAuth flow management |
 | `mcp/` | MCP tool registry (Safari compatibility) |
-| `fs/` | Filesystem utilities |
+| `fs/` | Filesystem RPC methods — registered, not implemented (all return "not implemented") |
 | `http_server.rs` | HTTP server mode (Safari) |
 | `any-llm-rust/` | Multi-provider LLM library (submodule) |
 

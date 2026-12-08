@@ -175,6 +175,7 @@ for await (const event of window.agent.run({
 })) {
   if (event.type === 'tool_call') console.log('Calling', event.tool, event.args);
   if (event.type === 'final') console.log('Result:', event.output);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -1358,6 +1359,12 @@ instead.
 
 **Example: Basic Agent Run:**
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['weather/forecast'],
+  reason: 'Check the weather',
+});
+
 for await (const event of window.agent.run({
   task: 'What is the weather in Paris?'
 })) {

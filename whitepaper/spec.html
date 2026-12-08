@@ -101,6 +101,7 @@ const reply = await session.prompt(`Summarize this article: ${article}`);</pre>
     </p>
     <pre class="ex-code" style="white-space: pre">await window.agent.requestPermissions({
   scopes: ["model:prompt", "model:tools", "mcp:tools.list", "mcp:tools.call"],
+  tools: ["brave-search/search"],
   reason: "Research assistant needs search.",
 });
 

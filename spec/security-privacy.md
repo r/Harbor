@@ -66,7 +66,7 @@ Each permission scope grants the minimum access needed:
 
 ### Denial Behavior
 
-This is true only for the two calls that can deny-and-remember: `requestPermissions()` and `LanguageModel.create()`. When a user denies through one of these:
+This is true only for the calls that can deny-and-remember: `requestPermissions()`, `LanguageModel.create()`, and each of the six writing-assistance `create()` calls. When a user denies through one of these:
 - The decision is persisted
 - The origin will NOT be re-prompted automatically for that scope
 - User must manually clear the denial to re-request
@@ -95,8 +95,8 @@ https://trusted-app.com     https://untrusted-site.com
 │  mcp:tools.call ✓│         │                 │
 │                 │          │                 │
 │ Allowed Tools:  │          │ Allowed Tools:  │
-│  memory/*       │          │  (none)         │
-│  github/*       │          │                 │
+│  memory/save    │          │  (none)         │
+│  github/search  │          │                 │
 └─────────────────┘          └─────────────────┘
         │                            │
         │ Can use AI + tools         │ Cannot access any APIs
@@ -312,7 +312,7 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 |--------|------------|
 | Infinite tool loops | `maxToolCalls` limit (default: 5) |
 | Denial of service | `maxToolCalls` per run, and the per-site agent cap below. There is no general per-origin rate limiter |
-| Concurrent abuse | At most 2 live agent processes per origin at once, when the person's own agent is selected over ACP (`extension/src/page-api/acp-agent-limits.ts`). All of these count against that cap together: a running `agent.run()`, an open `LanguageModel` session, an `agent.sessions` session with LLM access, each writing-assistance instance, and an open page chat |
+| Concurrent abuse | At most 2 live agent processes per origin at once, when the person's own agent is selected over ACP (`extension/src/page-api/acp-agent-limits.ts`). All of these count against that cap together: a running `agent.run()`, an open `LanguageModel` session, an `agent.sessions` session with LLM access, each writing-assistance instance, and a page chat, which takes its slot on its first message rather than at `open()` |
 | Slow tool calls | Timeouts per call: 60 seconds for a page's own tools (`extension/src/mcp/page-tools.ts`), 120 seconds for an installed MCP tool reached through the native bridge (`extension/src/llm/native-bridge.ts`) |
 
 ### Against Data Exfiltration

@@ -4,7 +4,7 @@
 
 The Web Agent API is provided by **Harbor**: a single browser extension that injects `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper/whitepaper.pdf).
 
-**The core idea: you choose everything you can, and the person chooses the rest.** The person picks which model or agent answers, in Harbor — not your code. You choose the MCP servers to integrate (Brave Search, GitHub, filesystem, or your own), the integration style (`agent.run()`, page-registered tools via `document.modelContext`, or BYOC), and which permissions to ask for. The API gives you building blocks, not opinions.
+**The core idea: you choose everything you can, and the person chooses the rest.** The person picks which model or agent answers, and which MCP servers (Brave Search, GitHub, filesystem, or others) they've installed, in Harbor — not your code. You choose the integration style (`agent.run()` with an allowlist naming the tools you want, page-registered tools via `document.modelContext`, or your own BYOC MCP server), and which permissions to ask for. The API gives you building blocks, not opinions.
 
 **Standards-aligned.** Harbor implements `document.modelContext` from the [W3C WebMCP proposal](https://github.com/webmachinelearning/webmcp) — the emerging standard (incubating at the W3C Web Machine Learning CG, published by engineers at Google and Microsoft) for pages to register client-side JavaScript tools that AI agents can call. Same API shape the standards track is converging on, available today.
 
@@ -31,7 +31,7 @@ Must be installed (e.g. load unpacked from Harbor’s `extension/dist-firefox/`)
 | **Browser: tabs & fetch** | `agent.browser.navigate()`, `tabs.list/create/close`, `agent.browser.fetch()` | Multi-tab workflows and CORS-bypass fetch |
 | **BYOC (site MCP)** | `agent.mcp.discover()`, `agent.mcp.register()`, `agent.chat.open()` | How your site provides tools to the user's AI |
 
-All of the above are gated by **permissions** (user must grant per origin) and some by **feature flags** in the extension (e.g. `toolCalling`, `browserControl`).
+Most of the above are gated by **permissions** (user must grant per origin) and some by **feature flags** in the extension (e.g. `toolCalling`, `browserControl`). A few need neither: `document.modelContext.registerTool()`/`getTools()`, `agent.mcp.discover()`/`unregister()`, and `agent.capabilities()`.
 
 ---
 
@@ -77,9 +77,12 @@ All of the above are gated by **permissions** (user must grant per origin) and s
 
 ```javascript
 // Check availability
-if (!self.LanguageModel || !window.agent) {
-  console.log('Web Agents API not available');
-  return;
+function webAgentApiAvailable() {
+  if (!self.LanguageModel || !window.agent) {
+    console.log('Web Agents API not available');
+    return false;
+  }
+  return true;
 }
 
 // Optional: wait for ready event
@@ -95,11 +98,9 @@ window.addEventListener('agent-ready', (e) => {
 
 ---
 
-## Permissions (required before use)
+## Permissions (required before most use)
 
-Every origin must declare what it intends to do before any tool, model,
-or browser API is reachable. There are two ways to do this — pick the
-one that fits your codebase.
+Most of what an origin can do needs a declared intent first. `capabilities()`, `document.modelContext`, and `agent.mcp.discover()`/`unregister()` need none; `LanguageModel.create()` and the writing-assistance globals ask for `model:prompt` themselves. For everything else, there are two ways to declare intent — pick the one that fits your codebase.
 
 ### Recommended: `agent.requestCapabilities()` (typed actions)
 
@@ -201,8 +202,9 @@ session.destroy();
 There is no `window.agent.tools`. A page reaches its own tools through
 WebMCP (`document.modelContext`, below). A page cannot list or call the
 person's installed tools directly — only the person's agent does, inside
-`agent.run()` or `agent.chat.open()`, gated by the `mcp:tools.list` and
-`mcp:tools.call` scopes and the per-origin tool allowlist.
+`agent.run()` (gated by the `mcp:tools.list` and `mcp:tools.call` scopes
+and the per-origin tool allowlist) or `agent.chat.open()` on the person's
+own agent.
 
 ---
 
@@ -253,6 +255,12 @@ Page tools run in your page's JavaScript context, with no network or MCP server 
 The model can call tools to complete a task. Requires the `toolCalling` feature flag, and both the `model:prompt` and `model:tools` scopes (`agent.run()` checks both before it starts), plus `mcp:tools.list`/`mcp:tools.call` for the person's installed tools.
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'Check the time',
+});
+
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
   maxToolCalls: 5,
@@ -472,15 +480,15 @@ If a feature is off, calling it refuses with `ERR_FEATURE_DISABLED` — except `
 
 ## BYOC (Bring Your Own Chatbot)
 
-Sites can declare an MCP server and open a chat that uses the user’s model plus site tools.
+Sites can declare an MCP server and, on the person's own agent, open a chat that uses it plus the site's page tools. On Harbor's built-in model, the chat gets no tools.
 
 - **HTML:** `<link rel="mcp-server" href="https://site.example/mcp" title="Site" data-tools="tool1,tool2">` (`rel="mcp"` works too; add `data-transport="sse"` or `"websocket"` if the server doesn't speak streamable HTTP)
 - **Discover:** `agent.mcp.discover()`
-- **Register:** `agent.mcp.register({ url, name, tools })`
-- **Open chat:** `agent.chat.open({ systemPrompt, tools, style })`
+- **Register:** `agent.mcp.register({ url, name })`
+- **Open chat:** `agent.chat.open({ systemPrompt, style })`
 - **Unregister:** `agent.mcp.unregister(serverId)`
 
-Your server's tools reach the person's agent the same way your page's tools do: no `mcp:tools.*` permission to ask for, a policy check on every call, and Harbor makes the calls itself, so the person's agent never gets your server's URL.
+Both `register()` and `chat.open()` also take a `tools` option, but Harbor ignores it today — it doesn't filter or configure anything. Your server's tools reach the person's agent the same way your page's tools do: no `mcp:tools.*` permission to ask for, a policy check on every call, and Harbor makes the calls itself, so the person's agent never gets your server's URL.
 
 ---
 

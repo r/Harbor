@@ -74,8 +74,8 @@ Your agent can only call the tools a page offers. It can't click, type or read t
 
 MCP servers give the AI tools like timezone conversion, email, or a server of your own.
 
-1. Open the sidebar's **Tools** panel and click **Directory** to browse the bundled servers (Time Server, Echo Server, Gmail).
-2. Time Server and Echo Server are already installed and running — they're bundled with Harbor and start automatically. Gmail is the one that needs an **Install** click, which also takes you through Google sign-in (see [OAUTH_GUIDE.md](OAUTH_GUIDE.md)).
+1. Open **Settings → Harbor's built-in model → Tools** and click **Directory** to browse the bundled servers (Time Server, Echo Server, Gmail). This panel is shown only while Harbor's built-in model is selected; switch to it first if you've picked your own agent.
+2. Time Server and Echo Server are both pre-installed. Time Server starts automatically on a fresh install. Echo Server starts when you press **Start**. Gmail is the one that needs an **Install** click, which also takes you through Google sign-in (see [OAUTH_GUIDE.md](OAUTH_GUIDE.md)).
 3. To try starting and stopping a server yourself, use the Tools panel directly: find Time Server or Echo Server in the list and use its Stop/Start control.
 
 ---
@@ -109,8 +109,7 @@ The Harbor sidebar lets you:
 - **Activity** — Every permission decision, newest first, with a **Why?** link; above it, every turn a site ran on your own agent, with its tool calls
 - **Site permissions** — What you've allowed or denied, site by site, with **Revoke All**
 - **Browser agent capabilities** — Switches for whole families of the API: Text generation, Tool access, Agentic tool use, Browser interaction, Browser control
-- **Tools** — Install, start and stop MCP servers, and open the Directory to browse bundled ones
-- **Settings** — Your agent (built-in model or an ACP agent), Harbor's built-in model, and app credentials for OAuth
+- **Settings** — Your agent (built-in model or an ACP agent); and, nested under **Harbor's built-in model** and shown only while it's selected, **Model**, **Tools** (install, start and stop MCP servers, and open the Directory to browse bundled ones) and **App credentials** for OAuth
 
 A site's own chat (opened with `agent.chat.open()`) appears on the page itself, not in the sidebar.
 
@@ -193,7 +192,7 @@ Some MCP servers need credentials (an API key, for example):
 
 **Safari:**
 
-1. **Make sure the bridge is running in HTTP mode:** `harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you. This mode accepts requests from any web origin, not just Safari's extension, so run it only while you need it and not while browsing untrusted sites.
+1. **Make sure the bridge is running in HTTP mode:** `bridge-rs/target/release/harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you. This mode accepts requests from any web origin, not just Safari's extension, so run it only while you need it and not while browsing untrusted sites.
 
 → See [Safari Setup](QUICKSTART_SAFARI.md) for details.
 
@@ -220,7 +219,7 @@ Some MCP servers need credentials (an API key, for example):
 ### "Server Won't Start"
 
 1. **Check for missing credentials**: some servers need a secret configured first. Click **Configure** next to the server to see what it needs.
-2. **Check the server's runtime**: a `js`-runtime server needs the native bridge connected — if it isn't, the server shows as **Running (Stub)** instead of failing outright. A `wasm`-runtime server needs no bridge.
+2. **Check the server's runtime**: a `js`-runtime server needs the native bridge connected — if it isn't, the server shows as **Running (Stub)** instead of failing outright. A `wasm`-runtime server needs no bridge. A `js` server can also fall back to a stub with the bridge connected (a relative `scriptUrl` that 404s, or an `oauth` server that isn't signed in) — in that case the sidebar still shows plain **Running**, not "(Stub)", so **Running** alone doesn't guarantee the server's real tools are there.
 3. **Check the Browser Console** (`Cmd+Shift+J`) for errors — there's no separate per-server log view yet.
 
 ### "Permission Denied" on Websites
