@@ -26,7 +26,7 @@ A starter template for building WASM MCP servers in Rust for Harbor.
    ```
 
 6. Test with Harbor:
-   - Load the manifest in Harbor
+   - There's no "Add Server" dialog. Use **Settings → Harbor's built-in model → Tools → + File** (shown only while Harbor's built-in model is selected) and pick the built `.wasm` file directly — a URL or zip install currently falls back to a non-functional stub for WASM servers (see [MCP_WASM_MANIFEST_SPEC.md](../../../docs/MCP_WASM_MANIFEST_SPEC.md)).
    - Call your tools from the sidebar
 
 ## Prerequisites
@@ -66,14 +66,15 @@ cargo build --release --target wasm32-wasip1
 ```
 
 The WASM binary will be at:
-- Debug: `target/wasm32-wasip1/debug/my_mcp_server.wasm`
-- Release: `target/wasm32-wasip1/release/my_mcp_server.wasm`
+- Debug: `target/wasm32-wasip1/debug/my-mcp-server.wasm`
+- Release: `target/wasm32-wasip1/release/my-mcp-server.wasm`
+
+(Cargo keeps the hyphens from the package name in `Cargo.toml` — rename both together if you change one.)
 
 ## Customization Checklist
 
 - [ ] Update `Cargo.toml` with your package info
 - [ ] Update `manifest.json` with your server info
-- [ ] Add required capabilities if needed
 - [ ] Implement your tools in `src/main.rs`
 - [ ] Update tool definitions in both manifest and code
 - [ ] Build and test
@@ -116,7 +117,7 @@ Example:
 
 ### Getting System Time
 
-WASM can't access the system clock. If you need the current time, have the host pass it as a parameter or use the time server as a dependency.
+WASM can't access the system clock. If you need the current time, have the host pass it as a parameter — this is how the bundled `time-wasm` server works. Servers can't call each other, so there's no "depend on the time server" option.
 
 ## Optimizing WASM Size
 

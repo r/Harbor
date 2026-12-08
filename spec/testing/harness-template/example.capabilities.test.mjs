@@ -69,7 +69,10 @@ describe('policy refusals in the mock', () => {
 
   beforeEach(() => {
     mock = installWebAgentsMock(globalThis);
-    mock.permissions.grantAll();
+    // agent.run() checks model:prompt and model:tools before it ever
+    // reaches a policy refusal, the way Harbor does — grant both so these
+    // tests exercise the policy check, not the permission one.
+    mock.permissions.grantScopes(['model:prompt', 'model:tools']);
   });
 
   afterEach(() => {

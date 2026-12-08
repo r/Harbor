@@ -81,4 +81,4 @@ This server demonstrates:
 
 ## Manifest
 
-The manifest is embedded in Harbor at build time. See [manifest.json](./manifest.json) for the structure.
+Harbor's build doesn't read this directory. The extension carries its own hand-written copy of this server (`extension/src/storage/servers.ts`'s `ensureBuiltinServers`, with the worker fallback in `extension/src/js-runtime/builtin-echo-worker.js`) and installs it automatically on startup. [manifest.json](./manifest.json) here documents the same shape, for reference, but editing it has no effect on the installed server.

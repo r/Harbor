@@ -72,7 +72,7 @@
       
       <pre class="demo-code"><span class="comment">// First, ask permission for this specific tool.</span>
 await window.agent.requestPermissions({
-  scopes: ['mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
   tools: ['time-wasm/time.now']
 });
 <span class="comment">// The page never lists or calls the tool itself; your agent does, inside run().</span>
@@ -81,6 +81,7 @@ await window.agent.requestPermissions({
   <span class="property">maxToolCalls</span>: <span class="number">1</span>
 })) {
   <span class="keyword">if</span> (event.<span class="property">type</span> === <span class="string">'tool_result'</span>) console.<span class="method">log</span>(event.<span class="property">result</span>);
+  <span class="keyword">if</span> (event.<span class="property">type</span> === <span class="string">'error'</span>) console.<span class="method">error</span>(event.<span class="property">error</span>.<span class="property">code</span>, event.<span class="property">error</span>.<span class="property">message</span>);
 }</pre>
     </div>
 

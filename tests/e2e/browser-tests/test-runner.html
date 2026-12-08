@@ -272,7 +272,7 @@
         }
       });
       
-      // ---- Page Tools (document.modelContext, the WebMCP draft's surface — HBR-180) ----
+      // ---- Page Tools (document.modelContext, the WebMCP draft's surface) ----
       await test('Page Tools', 'document.modelContext exists, navigator.modelContext does not', async () => {
         assert(typeof document.modelContext === 'object', 'document.modelContext should be defined');
         assert(typeof document.modelContext.registerTool === 'function', 'registerTool should be a function');

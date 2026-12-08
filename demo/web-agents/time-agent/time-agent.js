@@ -11,7 +11,7 @@ button.addEventListener('click', async () => {
     // built-in time server. The agent is the one that actually calls it.
     const tool = 'time-wasm/time.now';
     const permission = await window.agent.requestPermissions({
-      scopes: ['mcp:tools.call'],
+      scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
       tools: [tool],
       reason: 'Let your agent call the built-in time tool to show the current UTC time.',
     });

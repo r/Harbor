@@ -1,66 +1,33 @@
 # JavaScript MCP Server Specification
 
-**Version:** 1.0.0  
-**Status:** Draft
-
 ## Overview
 
-Harbor supports running JavaScript-based MCP servers in sandboxed Web Workers. This document specifies the interface that JS MCP servers must implement and the sandbox environment they run in.
+A JavaScript MCP server is plain JS that speaks MCP's JSON-RPC over `MCP.readLine()` / `MCP.writeLine()` instead of real stdio. Harbor runs it inside the native bridge's QuickJS engine (`bridge-rs/src/js`), a real process on the person's machine, separate from the browser.
 
-## Why JS MCP Servers?
+- **Lower barrier to entry** — no compilation step, familiar language
+- **Faster iteration** — bundle and deploy JS without a build toolchain
+- **Capability-gated, mostly** — the bridge decides what the script can reach for most things; `MCP.requestHost('http.get', ...)` is the one exception, open to every JS server regardless of its declared capabilities (see below)
 
-- **Lower barrier to entry** — No compilation step, familiar language
-- **Faster iteration** — Bundle and deploy JS without build toolchain
-- **Ecosystem access** — Leverage npm packages (when bundled)
-- **Good enough security** — Web Worker isolation with capability enforcement
-
-## Sandbox Environment
-
-JS MCP servers run inside Web Workers with a security sandbox that:
-
-1. **Removes dangerous globals** — `fetch`, `XMLHttpRequest`, `WebSocket`, `importScripts` are neutered
-2. **Provides controlled fetch** — All network requests go through the host for capability enforcement
-3. **Enforces capability restrictions** — Only allowed hosts can be accessed
-4. **Isolates from extension APIs** — Workers have no access to `chrome.*` APIs
-
-### Security Model
+## Where it runs
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│  Host (Extension Background)                            │
-│  ┌───────────────────────────────────────────────────┐  │
-│  │  Capability Enforcer                              │  │
-│  │  - Validates fetch requests against allowlist     │  │
-│  │  - Injects secrets as environment variables       │  │
-│  │  - Routes MCP stdio via postMessage               │  │
-│  └───────────────────────┬───────────────────────────┘  │
-│                          │ postMessage                  │
-│  ┌───────────────────────▼───────────────────────────┐  │
-│  │  Web Worker (Sandboxed)                           │  │
-│  │  ┌─────────────────────────────────────────────┐  │  │
-│  │  │  Sandbox Preamble                           │  │  │
-│  │  │  - Replaces fetch with proxied version      │  │  │
-│  │  │  - Provides MCP.readLine / MCP.writeLine    │  │  │
-│  │  │  - Sets up process.env                      │  │  │
-│  │  └─────────────────────────────────────────────┘  │  │
-│  │  ┌─────────────────────────────────────────────┐  │  │
-│  │  │  Your MCP Server Code                       │  │  │
-│  │  └─────────────────────────────────────────────┘  │  │
-│  └───────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────┘
+┌───────────────────────────────┐        ┌──────────────────────────────────┐
+│  Firefox Extension            │        │  Native Bridge (Rust process)     │
+│  (js-runtime/session.ts)      │  JSON  │  (bridge-rs/src/js)                │
+│  sends js.start_server,       │◄──────►│  QuickJS context per server:      │
+│  js.call, js.stop_server      │        │  MCP, process.env, console, fetch │
+└───────────────────────────────┘        └──────────────────────────────────┘
 ```
 
----
+If the bridge isn't connected, Harbor falls back to a stub that tells the person how to start it. One bundled server (`echo-js`) also ships a pre-bundled Web Worker as a fallback so it still works without the bridge; that worker has its own minimal environment (see [Builtin-worker fallback](#builtin-worker-fallback)) and isn't how custom servers run.
 
-## Available Globals
+## Available Globals (QuickJS, in the bridge)
 
-### `MCP` — MCP Protocol Interface
-
-The primary interface for MCP communication.
+### `MCP` — MCP protocol interface
 
 #### `MCP.readLine(): Promise<string>`
 
-Reads the next JSON-RPC request from stdin. Returns a promise that resolves with the raw JSON string.
+Resolves with the next JSON-RPC request as a raw string.
 
 ```javascript
 const line = await MCP.readLine();
@@ -69,65 +36,59 @@ const request = JSON.parse(line);
 
 #### `MCP.writeLine(json: string): void`
 
-Writes a JSON-RPC response to stdout.
+Sends a JSON-RPC response.
 
 ```javascript
 MCP.writeLine(JSON.stringify(response));
 ```
 
-### `fetch(url, options)` — Proxied Fetch
+#### `MCP.requestHost(method: string, params?: object): Promise<unknown>`
 
-A controlled version of `fetch` that routes all requests through the host for capability enforcement.
+Asks the Harbor extension to do something the sandbox can't do itself. Two different gates apply, depending on the method:
 
-- Only hosts listed in `manifest.capabilities.network.hosts` are allowed
-- Requests to other hosts will reject with a network access error
-- Supports standard fetch options: `method`, `headers`, `body`, etc.
+- `browser.capturePage`, `browser.getCookies`, `browser.loginThenCapture`, `browser.ensureLogin` — browser-capture methods. The extension checks the call's origin and only answers these from the Harbor sidebar/Tool Tester.
+- `http.get` — a GET request run from the extension instead of the sandbox. This one is open to **any** JS server: there's no origin check and no tie to the manifest's declared `capabilities.network.hosts`. It only requires an `https://` URL and sends no cookies.
+
+Most servers never need this.
+
+### `fetch(url, options)` — gated fetch
+
+Only defined at all when the manifest's `capabilities.network.hosts` is non-empty. Supports the usual `method`, `headers`, `body` options; requests run from the bridge process, not the browser.
 
 ```javascript
-// Only works if "api.example.com" is in allowed hosts
+// Only defined if capabilities.network.hosts is non-empty.
 const response = await fetch('https://api.example.com/data');
 const data = await response.json();
 ```
 
-### `process.env` — Environment Variables
+`capabilities.network.hosts` is currently an on/off switch for `fetch`, not yet a per-host filter — declaring any host turns on network access to any host. Request only what you need; Harbor will tighten this to a real allowlist.
 
-Contains secrets and configuration injected by the host.
+### `process.env` / `process.platform`
 
 ```javascript
 const apiKey = process.env.API_KEY;
 ```
 
-### `console` — Logging
+`process.platform` is the string `"harbor-bridge"`.
 
-Standard console methods that forward to the host.
+### `console`
 
-```javascript
-console.log('Starting server...');
-console.warn('Deprecation warning');
-console.error('Something went wrong:', error);
-```
+`log`, `warn`, `error`, `info`, `debug`. Logs go to the bridge's own log and are forwarded to the extension, which prints them in the browser console prefixed `[JS:<server-id>]`.
 
-### Standard Globals
+### `setTimeout` / `setInterval` / `clearTimeout` / `clearInterval`
 
-These are available without modification:
+Polyfilled; timers are drained between MCP calls, not on a real event loop tick.
 
-- `JSON` — JSON parsing/serialization
-- `crypto.randomUUID()` — Generate UUIDs
-- `TextEncoder` / `TextDecoder` — Text encoding
-- `setTimeout` / `setInterval` — Timers
-- `Promise` — Async operations
-- `Map` / `Set` — Collections
-- `URL` — URL parsing
+### Native QuickJS globals
 
-### Removed/Blocked Globals
+`JSON`, `Promise`, `Map`, `Set`, `Math`, `Date`, `RegExp` — ordinary ECMAScript, not anything Harbor adds.
 
-These are not available:
+### Not available
 
-- `fetch` (original) — Replaced with proxied version
-- `XMLHttpRequest` — Removed
-- `WebSocket` — Removed
-- `importScripts` — Removed
-- `chrome.*` — Never available in Workers
+- `eval` — removed
+- `crypto`, `TextEncoder` / `TextDecoder`, `URL` — not polyfilled; don't rely on them
+- `XMLHttpRequest`, `WebSocket`, `importScripts` — never defined
+- `chrome.*` / `browser.*` — the bridge has no browser extension APIs
 
 ---
 
@@ -136,20 +97,20 @@ These are not available:
 ```javascript
 async function main() {
   console.log('MCP server starting...');
-  
+
   while (true) {
     const line = await MCP.readLine();
     let request;
-    
+
     try {
       request = JSON.parse(line);
     } catch (e) {
       console.error('Failed to parse request:', e);
       continue;
     }
-    
+
     let response;
-    
+
     switch (request.method) {
       case 'tools/list':
         response = {
@@ -172,11 +133,11 @@ async function main() {
           }
         };
         break;
-        
+
       case 'tools/call':
         const toolName = request.params?.name;
         const args = request.params?.arguments || {};
-        
+
         if (toolName === 'greet') {
           response = {
             jsonrpc: '2.0',
@@ -195,7 +156,7 @@ async function main() {
           };
         }
         break;
-        
+
       default:
         response = {
           jsonrpc: '2.0',
@@ -203,7 +164,7 @@ async function main() {
           error: { code: -32601, message: 'Method not found' }
         };
     }
-    
+
     MCP.writeLine(JSON.stringify(response));
   }
 }
@@ -218,13 +179,13 @@ main().catch(err => console.error('Server error:', err));
 ```javascript
 async function main() {
   const API_KEY = process.env.WEATHER_API_KEY;
-  
+
   while (true) {
     const line = await MCP.readLine();
     const request = JSON.parse(line);
-    
+
     let response;
-    
+
     if (request.method === 'tools/list') {
       response = {
         jsonrpc: '2.0',
@@ -250,7 +211,7 @@ async function main() {
           `https://api.openweathermap.org/data/2.5/weather?q=${city}&appid=${API_KEY}`
         );
         const data = await res.json();
-        
+
         response = {
           jsonrpc: '2.0',
           id: request.id,
@@ -275,7 +236,7 @@ async function main() {
         error: { code: -32601, message: 'Method not found' }
       };
     }
-    
+
     MCP.writeLine(JSON.stringify(response));
   }
 }
@@ -287,7 +248,7 @@ main();
 
 ## Manifest Configuration
 
-JS MCP servers are configured via the manifest:
+JS-specific fields on the manifest Harbor reads (see [MCP_MANIFEST_SPEC.md](./MCP_MANIFEST_SPEC.md) for the fields every server shares):
 
 ```json
 {
@@ -295,19 +256,19 @@ JS MCP servers are configured via the manifest:
   "name": "Weather Server",
   "version": "1.0.0",
   "runtime": "js",
-  
+
   "scriptUrl": "https://example.com/weather-server.js",
-  
+
   "capabilities": {
     "network": {
       "hosts": ["api.openweathermap.org"]
     }
   },
-  
-  "secrets": {
-    "WEATHER_API_KEY": "your-api-key-here"
-  },
-  
+
+  "secretsDecl": [
+    { "name": "WEATHER_API_KEY", "label": "Weather API key" }
+  ],
+
   "tools": [
     {
       "name": "weather.get",
@@ -324,27 +285,19 @@ JS MCP servers are configured via the manifest:
 }
 ```
 
-### Manifest Fields for JS Servers
-
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `runtime` | `"js"` | **Yes** | Must be `"js"` for JS servers |
-| `scriptUrl` | string | One of | URL to fetch JS bundle from |
-| `scriptBase64` | string | these | Base64-encoded JS bundle |
-| `capabilities.network.hosts` | string[] | No | Allowed network hosts |
-| `secrets` | object | No | Key-value pairs injected as `process.env` |
-
-### Network Host Patterns
-
-- `"api.example.com"` — Exact match
-- `"*.example.com"` — Wildcard subdomain (matches `a.example.com`, `b.c.example.com`)
-- `"*"` — Any host (requires explicit user approval)
+| `runtime` | `"js"` | **Yes** | Selects the JS runtime |
+| `scriptUrl` | string | One of | URL to fetch the JS bundle from |
+| `scriptBase64` | string | these | Base64-encoded JS bundle, embedded in the manifest |
+| `capabilities.network.hosts` | string[] | No | Non-empty turns on `fetch` inside the sandbox (see the caveat above) |
+| `secretsDecl` | array | No | Declares secrets the person fills in from the Harbor sidebar; values land in `process.env` |
 
 ---
 
 ## Bundling Recommendations
 
-Since `importScripts` is disabled and npm packages can't be loaded directly, you need to bundle your server code:
+`importScripts` isn't available and npm packages can't be loaded directly, so bundle your server code:
 
 ### Using esbuild
 
@@ -378,21 +331,24 @@ module.exports = {
 
 ### Console Output
 
-All `console.log`, `console.warn`, `console.error` calls are forwarded to the browser's developer console with a `[JS MCP]` prefix.
+`console.log` / `warn` / `error` calls land in the browser's developer console prefixed `[JS:<server-id>]`.
 
 ### Common Errors
 
-**"Network access denied"**
-- Check that the host is in `capabilities.network.hosts`
-- Ensure the URL is well-formed
+**`ReferenceError: fetch is not defined`**
+- `fetch` is only defined at all when `capabilities.network.hosts` is non-empty in the manifest. There's no separate "access denied" error — with an empty or missing list, `fetch` simply doesn't exist.
 
 **"JS server failed to initialize within timeout"**
-- Check for syntax errors in your code
-- Ensure the main loop starts immediately
+- Only applies to the builtin-worker fallback below — check for a syntax error in the bundled code
 
 **"Failed to parse request"**
-- Ensure you're parsing the line as JSON correctly
-- Check that `MCP.readLine()` returns a string
+- Make sure you're parsing the line returned by `MCP.readLine()` as JSON
+
+---
+
+## Builtin-worker fallback
+
+If the bridge isn't connected, `echo-js` (and only `echo-js` today) falls back to a real in-browser Web Worker with its own, much smaller sandbox: `fetch`, `XMLHttpRequest`, `WebSocket` and `importScripts` are deleted outright (no proxied `fetch`), and logs are prefixed `[JS MCP]` instead of `[JS:<server-id>]`. Any other JS server without a bridge connection gets a stub that explains how to start the bridge, rather than running at all.
 
 ---
 
@@ -401,18 +357,7 @@ All `console.log`, `console.warn`, `console.error` calls are forwarded to the br
 | Aspect | JS Server | WASM Server |
 |--------|-----------|-------------|
 | Language | JavaScript | Rust, Go, C/C++ |
-| Sandbox | Web Worker | WASI |
-| Security | Good (capability-based) | Excellent (memory-safe) |
-| Performance | Good | Excellent |
+| Runs in | The native bridge's QuickJS (a separate process) | The browser extension, via WASI |
+| Network/filesystem access | Capability-gated `fetch`, no filesystem | None today — see [MCP_WASM_MANIFEST_SPEC.md](./MCP_WASM_MANIFEST_SPEC.md) |
 | Development | Fast iteration | Compile step |
-| Ecosystem | npm (bundled) | Cargo, etc. |
-| Best for | Quick prototypes, API wrappers | Production, security-critical |
-
----
-
-## Future Enhancements
-
-- **SES/Lockdown** — Additional hardening via Secure ECMAScript
-- **Resource limits** — CPU time and memory limits
-- **Hot reload** — Update server code without restart
-- **TypeScript support** — Direct TS execution via bundler integration
+| Requires | The native bridge running | Nothing extra |

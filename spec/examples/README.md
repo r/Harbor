@@ -7,7 +7,7 @@ Working examples demonstrating the Web Agent API (`LanguageModel` and `window.ag
 | Example | Description | Permissions Used |
 |---------|-------------|------------------|
 | [basic-chat.html](./basic-chat.html) | Simple chat interface with streaming | `model:prompt` |
-| [agent-with-tools.html](./agent-with-tools.html) | Agent task runner with MCP tools | `model:tools`, `mcp:tools.list`, `mcp:tools.call` |
+| [agent-with-tools.html](./agent-with-tools.html) | Agent task runner with MCP tools | `model:prompt`, `model:tools`, `mcp:tools.list`, `mcp:tools.call` |
 | [page-analyzer.html](./page-analyzer.html) | Analyze current tab content | `model:prompt`, `browser:activeTab.read` |
 
 ## Running the Examples
@@ -21,7 +21,8 @@ Working examples demonstrating the Web Agent API (`LanguageModel` and `window.ag
 
 - A Web Agent API implementation installed (e.g., Harbor)
 - At least one AI backend configured (Ollama, OpenAI, etc.)
-- For tool examples: At least one MCP server connected
+- For [agent-with-tools.html](./agent-with-tools.html): at least one MCP server connected, **and** its tools allowlisted when you grant `mcp:tools.call` (`tools: [...]` on `requestPermissions()`) — a connected tool Harbor hasn't allowlisted for the site is never offered to the model
+- For [page-analyzer.html](./page-analyzer.html): the `browserInteraction` or `browserControl` feature flag turned on in Harbor's sidebar (both are off by default) — `browser:activeTab.read` needs one of them
 
 **Testing these examples or your own app?** See [Testing your app](../../docs/TESTING_YOUR_APP.md) — generate a test harness (mock + E2E) from the Harbor repo with `scripts/generate-test-harness.mjs`.
 
@@ -32,9 +33,12 @@ These examples are designed to be copy-paste friendly. Key patterns:
 ### Check for Web Agent API Availability
 
 ```javascript
-if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
-  console.log('Web Agent API not available');
-  return;
+function webAgentApiAvailable() {
+  if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
+    console.log('Web Agent API not available');
+    return false;
+  }
+  return true;
 }
 ```
 
@@ -66,7 +70,7 @@ const response = await session.prompt('Hello');
 
 // Streaming — a ReadableStream yielding plain string deltas (Prompt API compatible).
 for await (const chunk of session.promptStreaming('Hello')) {
-  process.stdout.write(chunk);
+  document.body.textContent += chunk;
 }
 
 // Clean up
@@ -75,9 +79,15 @@ session.destroy();
 
 ### Run an Agent Task
 
-`agent.run()` yields **typed events**, and requires the `toolCalling` feature flag in Harbor's sidebar.
+`agent.run()` yields **typed events**, and requires the `toolCalling` feature flag in Harbor's sidebar, plus `requestPermissions()` for `model:prompt`/`model:tools` (and, to use an installed tool, `mcp:tools.list`/`mcp:tools.call` and a `tools` allowlist naming it).
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['brave-search/search'],
+  reason: 'Find information',
+});
+
 for await (const event of window.agent.run({
   task: 'Find information about...',
   maxToolCalls: 5

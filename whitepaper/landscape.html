@@ -90,23 +90,24 @@
       on the page means going back to a DOM agent — and most of them don't.
     </p>
     <p>
-      The model is still the vendor's. The context still mostly leaves your machine.
-      Sidebars are politer than agent browsers, but the trust model is the same.
+      The model is usually the vendor's (Brave Leo lets you bring your own). The context
+      still mostly leaves your machine. Sidebars are politer than agent browsers, but
+      the trust model is the same.
     </p>
 
     <h2 id="prompt-api">3. Prompt API + WebMCP, alone</h2>
     <p>
-      The standards-track answer is two complementary drafts. Chrome's Prompt API
+      The standards answer so far is two complementary W3C Community Group drafts. Chrome's Prompt API
       gives the page a <code>window.LanguageModel</code>-shaped object backed by a browser-bundled
-      model. W3C's WebMCP draft lets the page declare tools an agent can call:
+      model. WebMCP's draft lets the page declare tools an agent can call:
       <code>document.modelContext.registerTool</code>.
     </p>
     <p>
       Each is good. Each is partial.
     </p>
     <ul>
-      <li>The Prompt API gives the page a model, but only the browser's model — Gemini Nano in practice — and only Chrome ships it.</li>
-      <li>WebMCP gives the page a vocabulary for verbs, but no agent to use them and no model to back the agent.</li>
+      <li>Today's implementations of the Prompt API give the page only the browser's own model — Gemini Nano in Chrome, Edge's Aion Instruct through its own origin trial — never the person's; the spec itself leaves the model to the implementation.</li>
+      <li>WebMCP gives the page a vocabulary for verbs, and agents such as ChatGPT's already call them, but only inside the browser or app that agent comes with. The person can't bring their own.</li>
     </ul>
     <p>
       They need a seam. Something that lets a page say <em>"run an agent against
@@ -116,7 +117,7 @@
 
     <h2 id="harbor">4. The fourth shape</h2>
     <p>
-      The fourth shape is the one we're proposing. The browser as the broker. The
+      The fourth shape is the one Harbor proposes. The browser as the broker. The
       page asks; the browser decides. The user picks the model — local, hosted,
       self-run — and the browser routes <code>LanguageModel</code> to it. The page
       declares its tools, or the user attaches their own MCP servers, and the
@@ -124,7 +125,7 @@
     </p>
     <p>
       Crucially, none of this requires a new browser. It's an extension today. It's
-      a proposed addition to the Prompt API and WebMCP work for tomorrow.
+      Harbor's own proposal for tomorrow, building on the Prompt API and WebMCP.
       <a class="link" href="index.html#proposal">The proposal page has the short version.</a>
     </p>
 

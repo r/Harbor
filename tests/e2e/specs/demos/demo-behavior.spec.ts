@@ -52,7 +52,7 @@ async function installApi(page: Page, failure = '') {
           return { granted: true, allowedTools: grantedTools };
         },
         // No `tools` namespace: the page can no longer list or call the
-        // person's installed MCP tools itself (HBR-183). Both Time Agent
+        // person's installed MCP tools itself. Both Time Agent
         // and Getting Started now reach the same built-in time tool only
         // through run(), below.
         run: async function* () {
@@ -94,6 +94,9 @@ for (const failure of ['', 'permission']) {
     await expect(page.locator('#output')).toContainText(failure ? 'Permission' : '2026-11-24T00:00:00Z');
     const calls = await page.evaluate(() => (window as any).__demoCalls);
     expect(calls.filter((c: any) => c.type === 'tool')).toHaveLength(failure ? 0 : 1);
+    // agent.run() is refused without both model scopes (page-api/background.ts).
+    const grant = calls.find((c: any) => c.type === 'grant');
+    expect(grant.payload.scopes).toEqual(expect.arrayContaining(['model:prompt', 'model:tools']));
   });
 }
 

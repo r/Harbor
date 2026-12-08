@@ -170,11 +170,18 @@ displayMessage(response);
 agent, with its own `maxToolCalls` limiting the run.
 
 ```javascript
+await agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['brave-search/search', 'memory/save'],
+  reason: 'Find and save AI news',
+});
+
 for await (const event of agent.run({
   task: 'Find the latest AI developments and save a note about them',
   maxToolCalls: 5  // Prevent runaway tool loops
 })) {
   if (event.type === 'final') console.log(event.output);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 

@@ -21,7 +21,7 @@ import { installWebAgentsMock } from './harbor-test/mock.js';
 const mock = installWebAgentsMock(globalThis);
 mock.permissions.grantAll();                      // the user allows whatever requestPermissions() — and LanguageModel.create() — asks for
 mock.languageModel.textSessionResponse = 'Hi!';   // session.prompt() will return this
-mock.agent.runOutput = 'Task done.';              // agent.run() will emit final with this
+mock.agent.runOutput = 'Task done.';              // agent.run() will emit final with this, once your code has requested model:prompt and model:tools
 ```
 
 2. Run your app code (or tests) as usual; it will see `LanguageModel` and `window.agent` with the behavior you configured.
@@ -37,9 +37,17 @@ mock.languageModel.nextError = { message: 'Model unavailable' };
 
 Like Harbor, `requestPermissions()` grants exactly the scopes it names. `grantAll()` doesn't grant anything up front; it means the user says yes when the page asks. `grantScopes([...])` stands for scopes the site already holds. `LanguageModel.create()` asks for `model:prompt` itself, the same way, instead of requiring `requestPermissions()` first.
 
+`requestPermissions({ tools: [...] })` accumulates an `allowedTools` list, the same way Harbor's does; `requestPermissions()`'s result and `permissions.list()` both report it. Read or set it directly with `mock.permissions.allowedTools`.
+
+Like Harbor, `agent.run()` checks the `toolCalling` feature flag and both `model:prompt` and `model:tools` before it starts, and yields an `error` event (`ERR_FEATURE_DISABLED` or `ERR_PERMISSION_DENIED`) rather than throwing when either is missing — request those first, the same as you would against the real extension.
+
 Set `mock.languageModel.textSessionStreamTokens` to the text chunks your app should receive. A `for await` loop over `session.promptStreaming()` (a `ReadableStream` of deltas) yields each nonempty string and ends after the last chunk. Setting `mock.languageModel.nextError` makes `prompt()` reject and the stream error with a `DOMException` carrying the configured `message`. Set `mock.languageModel.availability` to `'unavailable'` to make `LanguageModel.availability()` and `.create()` behave as if no model is configured.
 
-`agent.requestCapabilities()` makes a session from the scopes the site holds, as Harbor does: an optional capability it lacks is left out, a required model or browser capability it lacks fails the request. There's no tool capability to request: a session can no longer call tools at all (`session.callTool()`, `listAllowedTools()` and the `tools` capability are gone — HBR-183). A page reaches its own tools through `document.modelContext`, and the person's installed tools only through `agent.run()` or `agent.chat.open()`, below. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, session and agent calls fail the way Harbor's policy engine would, until `mock.policy.reset()`. `example.capabilities.test.mjs` shows both.
+`agent.requestCapabilities()` makes a session from the scopes the site holds, as Harbor does: an optional capability it lacks is left out, a required model or browser capability it lacks fails the request. There's no tool capability to request: a session can no longer call tools at all (`session.callTool()`, `listAllowedTools()` and the `tools` capability are gone). A page reaches its own tools through `document.modelContext`, and the person's installed tools only through `agent.run()`. `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` (or `'ERR_QUARANTINED'`) makes model, session and agent calls fail the way Harbor's policy engine would, until `mock.policy.reset()`. `example.capabilities.test.mjs` shows both.
+
+`agent.capabilities()` is synchronous, like Harbor's: it returns `{ apiVersion, features, surfaces, scopes }` from the mock's feature flags, which default to Harbor's own (`textGeneration`, `toolCalling` and `toolAccess` on; `browserInteraction` and `browserControl` off). Use `mock.featureFlags.set('browserControl', true)` (or any other flag) to change what a test sees, and `mock.featureFlags.get(name)` to read one back. `scopes` always lists every scope Harbor defines, not just the ones this origin holds. Feature flags affect `capabilities()` and `agent.run()`'s `toolCalling` check; nothing else in the mock reads them.
+
+**What this mock doesn't implement.** `window.agent.sessions`, `.browser`, `.mcp` and `.chat` aren't on the mock's `agent` object at all — only `requestPermissions`, `requestCapabilities`, `capabilities`, `permissions` and `run` are. `web-agents-api.d.ts` types all four from the real API anyway (so code that calls them type-checks), but calling one against this mock fails at runtime with "is not a function" — write your own stand-in if your code exercises them. The six writing-assistance/translation globals (`Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector`) aren't declared or mocked either.
 
 See `mock.js` for the full control API (e.g. `mock.agent.runOutput`, `mock.agent.runError`).
 
@@ -71,7 +79,7 @@ Like Harbor, which injects into the top frame only: `registerTool()` validates e
 To run E2E tests against a **real** browser with the Harbor extension loaded:
 
 1. **Build Harbor** (or use a pre-built artifact). You need:
-   - Harbor extension: e.g. `path/to/harbor/extension/dist-firefox` or `dist-chrome`
+   - Harbor extension: e.g. `path/to/harbor/extension/dist-chrome` — this fixture launches Chromium only, so `dist-firefox` doesn't apply here
 
 2. **Install Playwright** in your project if needed:
    ```bash

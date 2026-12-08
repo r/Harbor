@@ -34,7 +34,7 @@ harbor/
 │   │   ├── wasm/           # In-browser WASM MCP runtime
 │   │   ├── llm/            # LLM provider abstraction
 │   │   ├── mcp/            # MCP protocol & host
-│   │   └── policy/         # Feature flags
+│   │   └── policy/         # Permission and policy engine (origin grants, consent)
 │   ├── dist-firefox/       # Built output (Firefox, default)
 │   └── dist-chrome/        # Built output (Chrome)
 │
@@ -46,7 +46,7 @@ harbor/
 │   │   ├── llm/            # LLM provider configuration
 │   │   ├── js/             # QuickJS runtime for JS MCP servers
 │   │   ├── oauth/          # OAuth flow handling
-│   │   └── fs/             # Filesystem utilities
+│   │   └── fs/             # Filesystem RPC methods (registered, not implemented)
 │   └── any-llm-rust/       # Multi-provider LLM library (submodule)
 │
 ├── demo/                   # Demo web pages
@@ -62,12 +62,13 @@ harbor/
 │   ├── USER_GUIDE.md       # End-user guide
 │   ├── DEVELOPER_GUIDE.md  # API reference for app developers
 │   ├── LLMS.txt            # AI agent reference
-│   ├── JS_AI_PROVIDER_API.md
 │   ├── MCP_HOST.md
 │   └── TESTING_YOUR_APP.md # Testing apps that use the API
 │
-├── installer/              # Distributable packages
-│   └── macos/              # macOS .pkg builder
+├── installer/              # Packaging scripts
+│   ├── firefox/            # macOS .pkg builder (bundles the bridge)
+│   ├── chrome/             # macOS .pkg builder (bundles the bridge)
+│   └── safari/             # Local Safari app build (not distributed)
 │
 ├── ARCHITECTURE.md         # System architecture
 ├── CONTRIBUTING.md         # This file
@@ -79,7 +80,7 @@ harbor/
 | Component | Path | Description |
 |-----------|------|-------------|
 | **Web Agent API** | `extension/src/page-api/injected.ts` | LanguageModel/window.agent implementation |
-| **Permission System** | `extension/src/page-api/policy/` | Origin permission grants |
+| **Permission System** | `extension/src/policy/` | Origin permission grants |
 | **Native Messaging** | `bridge-rs/src/native_messaging.rs` | Stdin/stdout JSON framing |
 | **RPC Handlers** | `bridge-rs/src/rpc/` | All bridge message types |
 | **LLM Config** | `bridge-rs/src/llm/` | LLM provider configuration |
@@ -144,35 +145,39 @@ The bridge logs to a file. Check:
 - macOS: `~/Library/Caches/harbor-bridge.log`
 - Linux: `~/.cache/harbor-bridge.log`
 
-For development, you can run the bridge manually:
+For development, prefer running the bridge through native messaging (`install.sh`, as the Quickstart does) and watching the log file above.
+
+If you need to send it a request by hand, you can run the bridge manually in HTTP mode (the same mode Safari uses) and use `curl`, which avoids native messaging's length-prefixed framing:
 
 ```bash
 cd bridge-rs
-echo '{"type":"hello","request_id":"1"}' | cargo run
+cargo run --bin harbor-bridge -- --http-server &
+curl http://127.0.0.1:8766/health
+curl -X POST http://127.0.0.1:8766/rpc -H 'Content-Type: application/json' \
+  -d '{"id":"1","method":"system.health","params":{}}'
 ```
 
-**MCP Server Logs:**
-```bash
-# View logs for a running server
-# In the sidebar, click server name → "Logs"
-```
+HTTP mode answers requests from any web origin, not only Harbor's. Run it only while you need it, and don't browse untrusted sites while it's running.
+
+**MCP Server Logs:** There's no per-server log viewer in the sidebar today. A JS MCP server's `console.log` calls reach the bridge, which the extension can listen for (`extension/src/llm/native-bridge.ts`'s `onConsoleLog`), but nothing in the sidebar does yet; check the Browser Console and the bridge log file above instead.
 
 ### Data Locations
 
-During development, Harbor stores data in `~/.harbor/`:
+During development, `llm.json` and `acp.json` live in the OS config directory (`~/Library/Application Support/harbor/` on macOS); `llm.json` holds provider API keys in plaintext, with no file-permission restriction. `~/.harbor/` holds the rest:
 
 | File | Purpose |
 |------|---------|
-| `harbor.db` | Server configurations (SQLite) |
-| `catalog.db` | Catalog cache (SQLite) |
-| `installed_servers.json` | Installed servers |
-| `secrets/credentials.json` | API keys |
-| `sessions/*.json` | Chat sessions |
+| `oauth_tokens.json` | OAuth tokens per MCP server (mode 600) |
+| `oauth_credentials.json` | OAuth client ID/secret, when not set via environment variables (default file mode, not restricted) |
+| `agent.sock` | Socket an outside agent uses to reach open tabs |
+| `acp/workspaces/*/` | Per-site working directories for ACP agents |
 
-To reset all state:
+To reset all state, including `llm.json` and `acp.json`:
 ```bash
-rm -rf ~/.harbor
+rm -rf ~/.harbor "$HOME/Library/Application Support/harbor"  # macOS; use `dirs::config_dir()`'s OS equivalent elsewhere
 ```
+
+This doesn't clear the extension's own state (grants, feature flags, installed MCP servers), which lives in `browser.storage.local`. Remove and reload the extension, or clear its storage from the browser's extension settings, to reset that too.
 
 ---
 
@@ -225,7 +230,7 @@ The codebase contains `console.log` statements used for debugging during develop
 
 - **Debug flags**: Files with `const DEBUG = true/false` should have DEBUG set to `false` before release
 - **Console logging**: Console statements are intentionally left in place for debugging. They appear in the browser's extension console and don't affect end users
-- **Bridge logging**: The Rust bridge uses the `tracing` crate and logs to `~/.cache/harbor-bridge.log`
+- **Bridge logging**: The Rust bridge uses the `tracing` crate and logs to `harbor-bridge.log` under the OS cache directory (`~/Library/Caches/` on macOS, `~/.cache/` on Linux)
 
 When adding new debugging output, prefer using the existing DEBUG flag pattern:
 ```typescript

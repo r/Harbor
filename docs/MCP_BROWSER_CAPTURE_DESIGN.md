@@ -1,5 +1,7 @@
 # MCP Browser Capture: Message Up the Stack
 
+Status: built, as described in §10–11. §1–9 describe an earlier design where a separate "Web Agents" extension drove the browser; that extension was retired and merged into Harbor (see the CHANGELOG), so those sections' architecture no longer matches the code. Current gating for this flow is `isAllowedOrigin` in `extension/src/handlers/host-request-handlers.ts` and `browser-capture.ts`: only the Harbor sidebar may ask for browser capture.
+
 ## Goal
 
 Allow MCP servers (especially JS servers in the native bridge) to request that the browser **open a tab**, load a URL (optionally let the user log in), and return **page content** and/or **login state (cookies)** back to the server. This enables use cases like the Atlantic archive: the server can say “open this URL with the user’s session” and get HTML/cookies instead of doing credentialed `fetch()` from the sandbox.

@@ -1,63 +1,18 @@
 # Harbor Configuration
 
-This directory contains configuration templates and documentation for Harbor's credentials and settings.
+This directory holds one template: `oauth.env.example`, the OAuth client credentials the native bridge can use for MCP servers that sign in with Google or GitHub (`bridge-rs/src/oauth/mod.rs`). With them supplied by whoever runs the bridge, people don't have to register their own OAuth app.
 
-## Directory Structure
-
-```
-config/
-├── README.md                    # This file
-├── build.env.example           # Build-time credentials (signing, publishing)
-├── oauth.env.example           # OAuth provider credentials (baked into releases)
-└── runtime.env.example         # User runtime settings (optional)
-```
-
-## Credential Types
-
-### 1. Build Credentials (`build.env`)
-
-**Used during**: Build and release process  
-**Who sets these**: Project maintainer  
-**Examples**: Mozilla AMO keys, Apple signing certificates
-
-These are used to sign and publish Harbor. Not shipped with the app.
-
-### 2. OAuth Provider Credentials (`oauth.env`)
-
-**Used during**: Build (baked into app) and runtime  
-**Who sets these**: Project maintainer (defaults), Users (overrides)  
-**Examples**: Google Client ID, GitHub Client ID
-
-These enable Harbor's "clientIdSource: harbor" feature where Harbor handles OAuth on behalf of MCP servers. The official release includes Harbor's OAuth credentials. Users can override with their own.
-
-### 3. Runtime Settings (`~/.harbor/config.env`)
-
-**Used during**: Runtime only  
-**Who sets these**: End users  
-**Location**: `~/.harbor/config.env` (not in repo)  
-**Examples**: Custom OAuth credentials, feature flags
-
-Users can override any baked-in setting.
-
-## Setup for Developers
+The bridge reads `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` and `HARBOR_GITHUB_CLIENT_ID`/`HARBOR_GITHUB_CLIENT_SECRET` from its process environment, once, at its own startup, or from `~/.harbor/oauth_credentials.json`. Nothing sources `config/oauth.env` automatically, and the browser launches the bridge itself — a `cargo run` in your own terminal starts a separate process the browser never talks to. For an end user, the reliable way to set these is Settings → Harbor's built-in model → **App credentials** (shown only while Harbor's built-in model is selected), not an env file; see [docs/OAUTH_GUIDE.md](../docs/OAUTH_GUIDE.md). To set them for a bridge your browser launches, export them in the shell you launch the browser from:
 
 ```bash
-# 1. Copy example files
-cp config/build.env.example config/build.env
-cp config/oauth.env.example config/oauth.env
-
-# 2. Fill in your credentials
-# (see instructions in each file)
-
-# 3. Build will automatically load these
-npm run build
+cp config/oauth.env.example config/oauth.env   # fill in the values
+set -a && source config/oauth.env && set +a
+firefox   # or your browser's launch command
 ```
 
-## Security Notes
+Release signing credentials live elsewhere: the packaging scripts under `installer/` read `installer/credentials.env` (see `installer/credentials.env.example`).
 
-- `*.env` files in this directory are gitignored
-- Never commit actual credentials
-- OAuth client IDs are not secrets (PKCE flow)
-- OAuth client secrets should be treated carefully
-- See each `.example` file for specific guidance
+## Security notes
 
+- `*.env` files in this directory are gitignored. Never commit real credentials.
+- Google's flow uses PKCE, but the bridge still sends a `client_secret` on Google's token exchange (`bridge-rs/src/oauth/flow.rs`) — the Desktop-app client secret Google issues is required, PKCE or not. GitHub doesn't support PKCE at all, so its client ID and secret both matter. Treat both providers' secrets with the same care.

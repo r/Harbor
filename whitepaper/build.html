@@ -62,7 +62,7 @@
       <li><strong>Node.js 18+</strong> · <a class="link" href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a></li>
       <li><strong>Rust</strong> · <code>curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh</code></li>
       <li><strong>Ollama</strong> · <a class="link" href="https://ollama.com" target="_blank" rel="noopener">ollama.com</a> or <code>brew install ollama</code></li>
-      <li><strong>Firefox 109+</strong> or <strong>Chrome 120+</strong> — Firefox recommended</li>
+      <li><strong>Firefox 128+</strong> or <strong>Chrome 120+</strong> — Firefox recommended</li>
     </ul>
 
     <h3>Clone and build</h3>
@@ -83,7 +83,7 @@ ollama pull llama3.2</pre>
     <ol>
       <li>Open <code>about:debugging#/runtime/this-firefox</code></li>
       <li>"Load Temporary Add-on…" → <code>extension/dist-firefox/manifest.json</code></li>
-      <li>Open the Harbor sidebar from the toolbar and check for <em>Bridge: Connected</em>.</li>
+      <li>Open the Harbor sidebar from the toolbar; under <strong>Settings → Developer</strong>, check that <em>Bridge</em> shows connected.</li>
       <li>Under <strong>Settings → Harbor's built-in model → Model</strong>, select your Ollama model and click <strong>Add</strong>. Make it the default, then use <strong>Test connection</strong>. Look for <em>Model works!</em></li>
     </ol>
     <p>
@@ -119,11 +119,11 @@ document.getElementById("ask").onclick = async () =&gt; {
       bound everything the agent can do. A page never calls an installed
       tool directly; only the person's agent does, inside
       <code>agent.run</code>, which remains gated by the
-      <code>toolCalling</code> feature flag in Harbor's sidebar — flip it
-      on for development.
+      <code>toolCalling</code> feature flag in Harbor's sidebar — on by
+      default, but check it's still on if you've changed it.
     </p>
     <pre class="ex-code" style="white-space: pre">await agent.requestPermissions({
-  scopes: ["model:tools", "mcp:tools.list", "mcp:tools.call"],
+  scopes: ["model:prompt", "model:tools", "mcp:tools.list", "mcp:tools.call"],
   reason: "Research assistant needs search and memory.",
   tools: ["brave-search/search", "memory/save"],
 });
@@ -150,7 +150,7 @@ const writeSession = await agent.requestCapabilities({
   require: [{ action: "browser.write.interact" }],
 });</pre>
 
-    <h2 id="page-tools">4. Expose your own tools (W3C WebMCP)</h2>
+    <h2 id="page-tools">4. Expose your own tools (WebMCP)</h2>
     <p>
       Pages can declare JavaScript-backed tools the user's agent can call. No
       server, no auth — the function lives in the page.

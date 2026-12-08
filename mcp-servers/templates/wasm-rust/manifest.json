@@ -1,6 +1,4 @@
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
   "id": "my-wasm-server",
   "name": "my-wasm-server",
   "displayName": "My WASM Server",
@@ -13,12 +11,8 @@
   "license": "MIT",
   "keywords": ["example", "template", "wasm"],
 
-  "wasm": {
-    "file": "target/wasm32-wasip1/release/my_mcp_server.wasm",
-    "wasi": {
-      "version": "preview1"
-    }
-  },
+  "runtime": "wasm",
+  "moduleUrl": "target/wasm32-wasip1/release/my-mcp-server.wasm",
 
   "tools": [
     {
