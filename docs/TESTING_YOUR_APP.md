@@ -135,7 +135,7 @@ mock.uninstall();
 | Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.languageModel.nextError = { code: 'ERR_MODEL_FAILED', message: '…' }` |
 | `document.modelContext.getTools()` | Register tools with `document.modelContext.registerTool(...)` before reading them back |
 | `document.modelContext.executeTool()` result/error | Set the tool's own `execute` callback to resolve or throw |
-| `agent.run()` final output | `mock.agent.runOutput = '…'` |
+| `agent.run()` final output | `mock.agent.runOutput = '…'`. As in Harbor, `run()` ends in an `error` event unless the site holds `model:prompt` and `model:tools`. |
 | `agent.run()` error | `mock.agent.runError = { code: '…', message: '…' }` |
 
 Error `code` values should match the real API (e.g. `ERR_PERMISSION_DENIED`, `ERR_MODEL_FAILED`, `ERR_TOOL_FAILED`, `ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED` — see [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling)).
