@@ -52,11 +52,12 @@
     },
     {
       name: 'conformance_agent_malformed',
-      description: 'Calls requestPermissions with no options and reports the error.',
+      description: 'Calls requestPermissions with no options and reports whether it was refused.',
       execute: function () {
+        // Neither spec says which error yet, only that a malformed call can't succeed.
         return agent.requestPermissions().then(
           function () { return 'malformed:resolved'; },
-          function (e) { return 'malformed:' + e.name; }
+          function (e) { return 'malformed:rejected:' + (e && e.name); }
         );
       }
     }

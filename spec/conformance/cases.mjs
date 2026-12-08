@@ -88,7 +88,7 @@ export const CASES = [
     unsupportedIfMissing: 'window.agent.requestPermissions()',
     steps: [
       { open: '/agent.html' },
-      { page: 'conformance_agent_malformed', expect: 'malformed:TypeError' },
+      { page: 'conformance_agent_malformed', expect: 'malformed:rejected' },
       { page: 'conformance_agent_request', expect: 'perm:granted' },
       { page: 'conformance_agent_list', expect: 'list:granted' },
     ],
