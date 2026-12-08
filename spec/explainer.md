@@ -2595,7 +2595,7 @@ await window.agent.chat.open({
 });
 ```
 
-See [JS_AI_PROVIDER_API.md](../docs/JS_AI_PROVIDER_API.md) for complete BYOC API reference.
+See [WEB_AGENTS_API.md](../docs/WEB_AGENTS_API.md#mcp-and-chat-byoc) for the complete BYOC API reference.
 
 ---
 

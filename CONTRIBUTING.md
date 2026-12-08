@@ -62,7 +62,6 @@ harbor/
 │   ├── USER_GUIDE.md       # End-user guide
 │   ├── DEVELOPER_GUIDE.md  # API reference for app developers
 │   ├── LLMS.txt            # AI agent reference
-│   ├── JS_AI_PROVIDER_API.md
 │   ├── MCP_HOST.md
 │   └── TESTING_YOUR_APP.md # Testing apps that use the API
 │

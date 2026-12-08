@@ -1468,6 +1468,5 @@ declare global {
 
 - [Developer Guide](./DEVELOPER_GUIDE.md) — Full Harbor developer guide
 - [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `LanguageModel` vs `agent.sessions`
-- [JS API Reference](./JS_AI_PROVIDER_API.md) — Detailed API reference
 - [Demo Code](../demo/web-agents/) — Working examples
 - [spec/explainer.md](../spec/explainer.md) — the full spec, verified line by line against this code

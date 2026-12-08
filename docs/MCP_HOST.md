@@ -5,7 +5,7 @@ This document describes where Harbor runs MCP servers and how it reaches them. "
 > **See Also:**
 > - [Developer Guide](./DEVELOPER_GUIDE.md) — Bridge RPC method registry, permission system
 > - [PERMISSIONS.md](./PERMISSIONS.md) — the policy engine every tool list/call goes through
-> - [JS AI Provider API](./JS_AI_PROVIDER_API.md) — Web page APIs (`LanguageModel`, `window.agent`)
+> - [Web Agents API](./WEB_AGENTS_API.md) — Web page APIs (`LanguageModel`, `window.agent`)
 
 ## Overview
 
@@ -71,7 +71,7 @@ A JS server needs the bridge connected. Without it, the sidebar shows it as **Ru
 
 ### 3. Remote and site MCP transports (`extension/src/mcp/`)
 
-`remote-transport.ts` implements SSE, WebSocket and streamable-HTTP client transports, used both for a `remote`-runtime installed server and for a site's own server registered with `agent.mcp.register()` (tracked per tab in `site-servers.ts`; see [JS_AI_PROVIDER_API.md's `agent.mcp.register()`](JS_AI_PROVIDER_API.md) section). Harbor makes these connections itself — the agent working on a page's behalf never sees the server's URL.
+`remote-transport.ts` implements SSE, WebSocket and streamable-HTTP client transports, used both for a `remote`-runtime installed server and for a site's own server registered with `agent.mcp.register()` (tracked per tab in `site-servers.ts`; see [WEB_AGENTS_API.md's `agent.mcp.register()`](WEB_AGENTS_API.md#mcp-and-chat-byoc) section). Harbor makes these connections itself — the agent working on a page's behalf never sees the server's URL.
 
 ### 4. Safari tool registry (`bridge-rs/src/mcp/mod.rs`)
 

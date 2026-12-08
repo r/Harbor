@@ -16,7 +16,6 @@ Harbor is an implementation of the Web Agent API. If you're looking to install H
 | [Web Agent API Docs](./WEB_AGENTS_API.md) | Complete injected API documentation with examples |
 | **[Testing your app](./TESTING_YOUR_APP.md)** | Unit tests (mock) and E2E (Playwright + Harbor) — generate harness from `scripts/generate-test-harness.mjs` |
 | **[LLMS.txt](./LLMS.txt)** | **AI-optimized reference for Claude, Cursor, Copilot** |
-| [JS API Reference](./JS_AI_PROVIDER_API.md) | Detailed `window.agent` reference |
 | [Sessions Guide](./SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
 | [Demo Code](../demo/) | Working examples you can run locally |
 | [Architecture](../ARCHITECTURE.md) | Harbor's system design |
@@ -852,7 +851,7 @@ if (typeof window.agent?.mcp === 'undefined') {
 }
 ```
 
-See [JS API Reference](./JS_AI_PROVIDER_API.md#bring-your-own-chatbot-byoc) for complete BYOC API documentation.
+See [the Web Agents API reference](./WEB_AGENTS_API.md#mcp-and-chat-byoc) for complete BYOC API documentation.
 
 ---
 

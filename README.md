@@ -99,7 +99,6 @@ The Web Agent API gives your web pages access to:
 | **[Web Agent API Reference](docs/WEB_AGENTS_API.md)** | Complete API docs with examples |
 | **[Building on the Web Agent API](docs/BUILDING_ON_WEB_AGENTS_API.md)** | Portable guide for other projects — copy into your repo for examples, API, capabilities |
 | **[Testing your app](docs/TESTING_YOUR_APP.md)** | Unit tests (mock) and E2E (Playwright + Harbor) — generate harness from `scripts/generate-test-harness.mjs` |
-| **[JS API Reference](docs/JS_AI_PROVIDER_API.md)** | Detailed `window.agent` reference |
 | **[LLMS.txt](docs/LLMS.txt)** | AI-optimized reference for Claude, Cursor, Copilot |
 | **[Working Examples](spec/examples/)** | Copy-paste ready code |
 | **[Demo Source Code](demo/)** | Full demo implementations |

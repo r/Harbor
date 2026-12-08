@@ -58,7 +58,6 @@
 | **[Building on Harbor](BUILDING_ON_HARBOR.md)** | Concrete patterns for what people actually build on the API (BYOC, autonomous agents, agent browsers), with what's shipped vs. roadmap |
 | **[Building on the Web Agent API](BUILDING_ON_WEB_AGENTS_API.md)** | Portable guide for other projects — copy into your repo for examples, API summary, capabilities |
 | **[Testing your app](TESTING_YOUR_APP.md)** | Unit tests with mock, E2E with Playwright + the Harbor extension — generate harness via `scripts/generate-test-harness.mjs` |
-| **[JS API Reference](JS_AI_PROVIDER_API.md)** | Detailed API with TypeScript types |
 | [Sessions Guide](SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
 | [Agent Reaches Tabs](AGENT_REACHES_TABS.md) | Letting the person's own agent, outside the browser, open and use pages through Harbor |
 | [Page Tools for Agents](PAGE_TOOLS_FOR_AGENTS.md) | How a site's own tools reach an agent alongside the person's installed tools |
@@ -137,7 +136,7 @@
 │                     │   │                     │   │                     │
 │ QUICKSTART (Part 2) │   │ QUICKSTART (Part 3) │   │ CONTRIBUTING.md     │
 │ WEB_AGENTS_API.md   │   │ AUTHORING_GUIDE.md  │   │ ARCHITECTURE.md     │
-│ JS_AI_PROVIDER_API  │   │ templates/          │   │ MCP_HOST.md         │
+│ LLMS.txt            │   │ templates/          │   │ MCP_HOST.md         │
 └─────────────────────┘   └─────────────────────┘   └─────────────────────┘
 ```
 
