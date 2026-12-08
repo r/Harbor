@@ -94,17 +94,18 @@ Page APIs: `document.modelContext.registerTool`, `window.agent` (with `mcp.regis
 
 ### Skink
 
-Runs on 2026-12-08 UTC against Skink at `6ac6af5b7`, stock goose 1.61.1:
+Runs on 2026-12-08 UTC, stock goose 1.61.1. Every case at Skink `8b4272637`, which added `window.agent`'s permission API; the `webmcp-call` note is from an earlier run at `6ac6af5b7`:
 
 | Case | Skink |
 | --- | --- |
-| `webmcp-call` | failed in one of the two runs that check where an open landed: the first page opened in the freshly started app was reported to the agent as `about:blank` (a Skink bug, filed). Passed otherwise. |
-| `webmcp-error`, `webmcp-remove`, `navigation` | passed (`navigation` rerun after it changed to a page that navigates itself: passed) |
+| `webmcp-call` | passed. In one of two earlier runs, the first page opened in a freshly started app was reported to the agent as `about:blank` (a Skink bug, filed). |
+| `webmcp-error`, `webmcp-remove`, `navigation` | passed |
 | `site-server-link` | passed |
-| `site-server-script` | unsupported: Skink has no `window.agent` yet |
+| `site-server-script` | unsupported: Skink has no `window.agent.mcp.register()` yet |
 | `agent-guide` | passed |
+| `agent-capabilities`, `agent-permissions` | passed. The runner answers Skink's "use your agent" prompt with **This session**. |
 
-Page APIs: `document.modelContext.registerTool` and `navigator.modelContext` yes; `window.agent` (and its `mcp.register`, `run`, `chat.open`, `browser`, tabs) no; `LanguageModel` yes, from Chromium; `window.ai` no. The report looks for `window.ai` only to show whether a host still exposes that legacy surface, which Harbor removed; it isn't part of the contract.
+Page APIs: `document.modelContext.registerTool`, `navigator.modelContext` and `window.agent` yes; `window.agent`'s `mcp.register`, `run` and `chat.open` no, not yet; `window.agent.browser` and tabs no, by design: Skink gives a site no reach outside its own document. `LanguageModel` yes, from Chromium; `window.ai` no. The report looks for `window.ai` only to show whether a host still exposes that legacy surface, which Harbor removed; it isn't part of the contract.
 
 ## Adding a host
 
