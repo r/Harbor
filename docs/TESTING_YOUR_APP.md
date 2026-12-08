@@ -67,7 +67,7 @@ Commit both the submodule and the generated `harbor-test/` folder. Your unit and
 If you build Harbor from the submodule, set the extension path to the submodule:
 
 ```bash
-cd harbor && npm install && npm run build:chrome && cd ..
+cd harbor && npm install --prefix extension && npm run build:chrome && cd ..
 export HARBOR_EXTENSION_PATH=$(pwd)/harbor/extension/dist-chrome
 npx playwright test
 ```
@@ -132,7 +132,7 @@ mock.uninstall();
 | A policy rule or the watchdog refuses calls | `mock.policy.refuse('ERR_BLOCKED_BY_POLICY')` or `mock.policy.refuse('ERR_QUARANTINED')`; `mock.policy.reset()` lets them through again. Model, tool, session and agent calls are refused; `requestPermissions()` isn't. |
 | `session.prompt()` return value | `mock.languageModel.textSessionResponse = '…'` |
 | `session.promptStreaming()` string chunks | `mock.languageModel.textSessionStreamTokens = ['a', 'b', 'c']` |
-| Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.languageModel.nextError = { message: '…' }`. As with real `LanguageModel`, this surfaces as a `DOMException` carrying that message; `code` is ignored |
+| Error thrown by `prompt()` or while reading `promptStreaming()` | `mock.languageModel.nextError = { message: '…' }`. As with real `LanguageModel`, this surfaces as a `DOMException` carrying that message; `code` isn't used here (it only applies to `requestCapabilities()` prompts) |
 | `document.modelContext.getTools()` | Register tools with `document.modelContext.registerTool(...)` before reading them back |
 | `document.modelContext.executeTool()` result/error | Set the tool's own `execute` callback to resolve or throw |
 | `agent.run()` final output | `mock.agent.runOutput = '…'`. As in Harbor, `run()` ends in an `error` event unless the site holds `model:prompt` and `model:tools`. |

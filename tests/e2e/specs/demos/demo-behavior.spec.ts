@@ -52,7 +52,7 @@ async function installApi(page: Page, failure = '') {
           return { granted: true, allowedTools: grantedTools };
         },
         // No `tools` namespace: the page can no longer list or call the
-        // person's installed MCP tools itself (HBR-183). Both Time Agent
+        // person's installed MCP tools itself. Both Time Agent
         // and Getting Started now reach the same built-in time tool only
         // through run(), below.
         run: async function* () {

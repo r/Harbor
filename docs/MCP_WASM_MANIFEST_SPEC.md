@@ -71,7 +71,7 @@ It can also be zipped (`.zip` or `.mcp.zip`) for upload or URL install; Harbor f
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `moduleUrl` (alias `wasmUrl`) | string | One of | URL/path to the `.wasm` file, resolved relative to the manifest — but only for a Directory URL/zip install, which resolves either name and stores the fetched bytes as `wasmBase64`, not `moduleBytesBase64`. The WASM session only reads `moduleUrl`/`moduleBytesBase64`, so that install still falls to the stub (see below) — a raw manifest uploaded through the sidebar's **+ File** keeps whichever name you used and has the same gap. Prefer `moduleBytesBase64` with the bytes embedded directly unless you know the install goes through the Directory loader. |
+| `moduleUrl` (alias `wasmUrl`) | string | One of | URL/path to the `.wasm` file, resolved relative to the manifest — but only for a Directory URL/zip install, which resolves either name and stores the fetched bytes as `wasmBase64`, not `moduleBytesBase64`. The WASM session only reads `moduleUrl`/`moduleBytesBase64`, so that install still falls to the stub (see below). A raw manifest uploaded through the sidebar's **+ File** keeps whichever name you used: an absolute `moduleUrl` works, while a relative path or `wasmUrl` doesn't. Prefer `moduleBytesBase64` with the bytes embedded directly. |
 | `moduleBytesBase64` (alias `wasmBase64`) | string | these | Base64-encoded module bytes, embedded in the manifest |
 | `entrypoint` | string | No | Filename hint Harbor uses to find the module inside a zip, when `moduleUrl`/`wasmUrl` isn't given |
 

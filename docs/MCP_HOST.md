@@ -88,7 +88,7 @@ There's no separate host-level permission module. Every tool list and tool call 
 
 ## Server Lifecycle
 
-A server's status is one of two states, shown in the sidebar's Tools panel: **Running** or **Stopped** (plus **Running (Stub)**, above, for a `js` server with no bridge). "Running" is in-memory state — whether the server has a live session right now, not anything stored. Starting a server successfully persists `autostart: true` on its manifest, plus whatever `tools/list` returned; stopping clears `autostart`. On the next extension load, every server with `autostart: true` is started again automatically — that's Harbor's restart policy, not "none". There's still no crash detection or process isolation mode beyond that — a running server either answers a call or it doesn't.
+A server's status is one of two states, shown in the sidebar's Tools panel (Settings → Harbor's built-in model → Tools): **Running** or **Stopped** (plus **Running (Stub)**, above, for a `js` server with no bridge). "Running" is in-memory state — whether the server has a live session right now, not anything stored. Starting a server successfully persists `autostart: true` on its manifest, plus whatever `tools/list` returned; stopping clears `autostart`. On the next extension load, every server with `autostart: true` is started again automatically — that's Harbor's restart policy, not "none". There's still no crash detection or process isolation mode beyond that — a running server either answers a call or it doesn't.
 
 ## Error Codes
 

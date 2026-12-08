@@ -185,7 +185,7 @@ If you want to ship an agent browser today, do 2a as the demo, and lobby for Pha
 
 ## Pattern 3 — A site-specific assistant (BYOC, ships today)
 
-See `demo/web-agents/bring-your-chatbot/` for the working example. Messages sent from the chat are the page's prompts, so the site needs `model:prompt` as well as `chat:open`. Harbor's chat doesn't call the `tools` listed here yet; replies come from the model alone.
+See `demo/web-agents/bring-your-chatbot/` for the working example. Messages sent from the chat are the page's prompts, so the site needs `model:prompt` as well as `chat:open`. What tools the chat has depends on who answers. On the person's own agent, it gets the site's page tools and the servers the site registered, the same as `agent.run()`. On Harbor's built-in model, it has no tools. The `tools` option of `mcp.register()` and `chat.open()` is accepted but ignored.
 
 ```javascript
 // On shop.example
@@ -197,14 +197,12 @@ await window.agent.requestPermissions({
 const reg = await window.agent.mcp.register({
   url: 'https://shop.example/mcp',
   name: 'Acme Shop',
-  description: 'Search products, manage cart',
-  tools: ['search_products', 'add_to_cart']
+  description: 'Search products, manage cart'
 });
 
 document.getElementById('ask').onclick = () =>
   window.agent.chat.open({
-    systemPrompt: 'You help users shop on Acme. Use the tools provided.',
-    tools: [`${reg.serverId}/search_products`, `${reg.serverId}/add_to_cart`],
+    systemPrompt: 'You help users shop on Acme.',
     style: { theme: 'auto', accentColor: '#ff9900' }
   });
 ```

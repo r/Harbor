@@ -823,7 +823,6 @@ await window.agent.requestPermissions({
 const reg = await window.agent.mcp.register({
   url: 'https://yoursite.com/mcp',
   name: 'Your Site Assistant',
-  tools: ['search', 'add_to_cart'],
 });
 
 if (!reg.success) {

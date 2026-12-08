@@ -15,8 +15,8 @@ if (!window.agent) throw new Error('Web Agents API not available');
 const caps = window.agent.capabilities();
 if (!caps.features.textGeneration) throw new Error('Text generation disabled');
 
-// 2. Request permissions (REQUIRED before agent.run(), LanguageModel, or
-// any other scoped call — see Permissions below for what needs none).
+// 2. Request permissions (REQUIRED before agent.run() and other scoped calls;
+// LanguageModel.create() asks for its own — see Permissions below).
 // agent.run() needs BOTH model:prompt and model:tools, plus
 // mcp:tools.list/call and an allowlisted tool to use any installed tool —
 // no allowlist means no tools.

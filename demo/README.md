@@ -101,11 +101,11 @@ console.log(response);
 await window.agent.requestPermissions({
   scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
   tools: ['time-wasm/time.now'],
-  reason: 'Search for recent news'
+  reason: 'Let your agent check the current time'
 });
 
 for await (const event of window.agent.run({
-  task: 'Search for recent news about AI',
+  task: 'What time is it in Tokyo right now?',
   maxToolCalls: 5,
 })) {
   if (event.type === 'thinking')    console.log('thinking:', event.content);
@@ -150,6 +150,6 @@ console.log(tab.title, tab.text);
 
 **No tools available**
 - On a fresh install, the built-in Time Server starts automatically for the Getting Started checklist.
-- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under Settings → Tools in the Harbor sidebar.
+- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under Settings → Harbor's built-in model → Tools in the Harbor sidebar.
 - The final agent step also needs an available model. Ready Apple Intelligence works automatically; otherwise configure your preferred model using the [Quickstart](../QUICKSTART.md#configure-a-model).
 

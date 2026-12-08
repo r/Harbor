@@ -589,7 +589,7 @@ agent.browser.fetch()
 **Purpose**: Allow the origin to open Harbor's chat UI with the origin's own configuration.
 
 **Capabilities Granted**:
-- Open a chat panel via `agent.chat.open()`, pre-configured with the origin's system prompt, tools and styling
+- Open a chat panel via `agent.chat.open()`, pre-configured with the origin's system prompt and styling
 - Messages sent through it are the origin's prompts, checked under its `model:prompt` grant — see [Extension: Bring Your Own Chatbot](#extension-bring-your-own-chatbot-byoc)
 
 **User-Facing Description**: "Open chat UI"
@@ -2582,7 +2582,7 @@ Websites can declare MCP server availability via HTML `<link>` elements. Harbor 
 
 Registering is when a site's tools start reaching the person's agent, so it needs `mcp:servers.register` and goes through the implementer's permission checks before any connection. In Harbor, the server's URL must be on the registering page's own origin, or a loopback address registered from a loopback page — a page can't point Harbor at a third party's server. A registered server lasts until its tab navigates away from the registering origin, or closes — not tied to the page's own document lifetime beyond that. Harbor's own built-in model offers its tools (named `site:<host>:<name>/<tool>`) under the same gate as the page's own tools: no tool grant or allowlist, just a policy check per call. A person's own ACP agent never gets the server's URL directly: it reaches the same tools through Harbor's own MCP endpoint, alongside the page's tools, under the same per-call policy checks and audit.
 
-The chat belongs to the implementer, not the page: Harbor shows a chat panel on the page, and a native host could use its own chat surface. Messages sent from it are still the page's prompts, because the page set the system prompt and tools. They're checked under the page's origin and need `model:prompt`.
+The chat belongs to the implementer, not the page: Harbor shows a chat panel on the page, and a native host could use its own chat surface. Messages sent from it are still the page's prompts, because the page set the system prompt. They're checked under the page's origin and need `model:prompt`.
 
 ### Example
 
@@ -2592,7 +2592,6 @@ The chat belongs to the implementer, not the page: Harbor shows a chat panel on 
 const reg = await window.agent.mcp.register({
   url: 'https://shop.example/mcp',
   name: 'Acme Shop',
-  tools: ['search_products', 'add_to_cart'],
 });
 
 // Open the user's chatbot with website context

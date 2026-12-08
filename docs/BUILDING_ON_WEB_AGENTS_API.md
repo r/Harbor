@@ -480,7 +480,7 @@ If a feature is off, calling it refuses with `ERR_FEATURE_DISABLED` — except `
 
 ## BYOC (Bring Your Own Chatbot)
 
-Sites can declare an MCP server and, on the person's own agent, open a chat that uses it plus the site's page tools. On Harbor's built-in model, the chat gets no tools.
+Sites can register an MCP server and, on the person's own agent, open a chat that uses it plus the site's page tools. On Harbor's built-in model, the chat gets no tools.
 
 - **HTML:** `<link rel="mcp-server" href="https://site.example/mcp" title="Site" data-tools="tool1,tool2">` (`rel="mcp"` works too; add `data-transport="sse"` or `"websocket"` if the server doesn't speak streamable HTTP)
 - **Discover:** `agent.mcp.discover()`

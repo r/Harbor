@@ -699,7 +699,7 @@ const [tool] = (await document.modelContext.getTools()).filter(t => t.name === '
 const cart = await document.modelContext.executeTool(tool, { includeMetadata: true });
 ```
 
-When the person's agent calls a page tool during `agent.run()` or `agent.chat.open()`, a failure carries the internal code `ERR_TOOL_FAILED` on its way to the agent, the same as an MCP tool error — but the page never catches that code itself: `agent.run()` reports it as a `tool_result` event whose `result` is `{ error: message }`, and `agent.chat.open()` keeps it inside the agent's own tool-call turn.
+When the person's agent calls a page tool during `agent.run()` or `agent.chat.open()`, a failure carries the internal code `ERR_TOOL_FAILED` on its way to the agent, the same as an MCP tool error — but the page never catches that code itself: `agent.run()` reports it as a `tool_result` event (on Harbor's built-in model its `result` is `{ error: message }`; on the person's own agent it's whatever the agent reports), and `agent.chat.open()` keeps it inside the agent's own tool-call turn.
 
 #### Page tools and the person's agent
 
@@ -1020,7 +1020,7 @@ const chat = await window.agent.chat.open({
 
 `options.tools` is accepted but currently ignored — nothing reads it. What tools the chat actually has depends on who's answering: on the person's own agent, the chat gets the site's page tools and any servers it registered through `mcp.register()`, the same as `agent.run()`; on Harbor's built-in model, the chat has no tools at all.
 
-**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. `chat.open()` can show its own consent prompt before this resolves. On the person's own agent over ACP, an open chat holds a per-site agent slot from its first message — counted together with `agent.run()`, every open `LanguageModel` session, every open `agent.sessions` session backed by the person's agent, and Harbor's own writing-assistance calls, all on that backend.
+**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. `chat.open()` can show its own consent prompt before this resolves. On the person's own agent over ACP, an open chat holds a per-site agent slot from its first message — counted together with `agent.run()`, every open `LanguageModel` session, every open `agent.sessions` session backed by the person's agent, and every open writing-assistance instance (Summarizer, Writer and the rest), all on that backend.
 
 Several calls can raise their own consent prompt outside `requestPermissions()`: `chat.open()`, `mcp.register()`, `LanguageModel.create()`, each of the six writing-assistance `create()` calls, and the first message sent through an open chat. `chat.open()` and `mcp.register()` use the page's normal 30-second request timeout, so a person who hasn't answered within 30 seconds leaves the page with `ERR_TIMEOUT` — but unlike `requestPermissions()`, an Allow after that timeout is still stored, since nothing tells the prompt the page stopped waiting. `LanguageModel.create()` waits up to 7 minutes instead. The writing-assistance `create()` calls currently get only the same 30-second default as `chat.open()`/`mcp.register()`, which is tight for a person reading a consent prompt.
 
@@ -1100,7 +1100,7 @@ These, and `ERR_NOT_SUPPORTED`, also cover a `LanguageModel` session running on 
 | `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `LanguageModel` session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
 | `ERR_AGENT_REFUSED` | An ACP agent's turn ended with `stopReason: "refusal"` |
 | `ERR_AGENT_LIMIT` | An ACP agent's turn ended with `stopReason: "max_tokens"` or `"max_turn_requests"` |
-| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run`, `LanguageModel` sessions, `agent.sessions` sessions, page chat, and Harbor's own writing-assistance calls together), or the person's bridge-wide limit |
+| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run`, `LanguageModel` sessions, `agent.sessions` sessions, page chat, and every open writing-assistance instance (Summarizer, Writer and the rest) together), or the person's bridge-wide limit |
 
 **Chat and MCP**
 
