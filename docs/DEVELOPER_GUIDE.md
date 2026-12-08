@@ -47,12 +47,11 @@ All with user consent and local-first privacy.
 4. [Permission System](#permission-system)
 5. [Bridge Protocol](#bridge-protocol)
 6. [MCP Host](#mcp-host)
-7. [Catalog System](#catalog-system)
-8. [LLM Integration](#llm-integration)
-9. [Installer (App Store)](#installer-app-store)
-10. [Error Handling](#error-handling)
-11. [TypeScript Definitions](#typescript-definitions)
-12. [Bring Your Own Chatbot (BYOC)](#bring-your-own-chatbot-byoc)
+7. [LLM Integration](#llm-integration)
+8. [Installer](#installer)
+9. [Error Handling](#error-handling)
+10. [TypeScript Definitions](#typescript-definitions)
+11. [Bring Your Own Chatbot (BYOC)](#bring-your-own-chatbot-byoc)
 
 ---
 
@@ -72,7 +71,7 @@ Harbor has a hybrid architecture with two execution paths:
 │  ┌────────────────────────┐    ┌────────────────────────────────────┐  │
 │  │ In-Browser MCP Runtime │    │ Native Bridge Communication        │  │
 │  │ • WASM servers         │    │ • LLM requests                     │  │
-│  │ • JavaScript servers   │    │ • Native MCP servers               │  │
+│  │ • Remote/site servers  │    │ • JS servers (bridge's QuickJS)    │  │
 │  └────────────────────────┘    └────────────────┬───────────────────┘  │
 └─────────────────────────────────────────────────┼───────────────────────┘
                                                   │ Native Messaging (JSON)
@@ -82,27 +81,30 @@ Harbor has a hybrid architecture with two execution paths:
                                       │     (bridge-rs)          │
                                       └───────────┬──────────────┘
                                                   │
-                              ┌───────────────────┼───────────────────┐
-                              ▼                   ▼                   ▼
-                      ┌──────────────┐    ┌──────────────┐    ┌──────────────┐
-                      │ LLM Provider │    │ QuickJS      │    │ MCP Servers  │
-                      │ (Ollama...)  │    │ Runtime      │    │ (stdio)      │
-                      └──────────────┘    └──────────────┘    └──────────────┘
+                                                  ┌───────────────┴──────────────┐
+                                                  ▼                               ▼
+                                          ┌──────────────┐              ┌──────────────┐
+                                          │ LLM Provider │              │ QuickJS      │
+                                          │ (Ollama...)  │              │ Runtime (JS  │
+                                          │              │              │ MCP servers) │
+                                          └──────────────┘              └──────────────┘
 ```
+
+A WASM or remote/site MCP server never reaches the bridge at all — it's hosted entirely in the extension's own in-browser runtime (`extension/src/wasm/`, `extension/src/mcp/`). Only prompts to an LLM provider and calls to a **JS** MCP server cross native messaging into the Rust bridge; the JS server itself then runs sandboxed in the bridge's QuickJS runtime (`bridge-rs/src/js/`), not as an `npx`/`uvx` subprocess. See [MCP_HOST.md](MCP_HOST.md) for the full picture.
 
 ### Data Flow
 
-**In-Browser Path (WASM/JS MCP servers):**
-1. **Web Page** → Starts `window.agent.run()`, which may use the person's installed tools
+**In-Browser Path (WASM and remote/site MCP servers):**
+1. **Web Page** → Starts `window.agent.run()`, which may use the person's installed tools, or calls `agent.mcp.register()` for its own server
 2. **Content Script** → Routes to background script
-3. **Background Script** → Executes via in-browser WASM or JS runtime
+3. **Background Script** → Executes via the in-browser WASM runtime, or connects directly to the remote/site server (SSE, WebSocket or streamable HTTP)
 4. **Response** → Flows back through the same chain
 
-**Native Bridge Path (LLM/Native MCP):**
-1. **Web Page** → Calls `LanguageModel.create()` then `.prompt()`
+**Native Bridge Path (LLM / JS MCP servers):**
+1. **Web Page** → Calls `LanguageModel.create()` then `.prompt()`, or `agent.run()` with a JS-runtime tool
 2. **Content Script** → Routes to background script
-3. **Background Script** → Sends native message to Rust bridge
-4. **Rust Bridge** → Executes via LLM provider or native MCP server
+3. **Background Script** → Sends a native message (`llm.*` or `js.*`) to the Rust bridge
+4. **Rust Bridge** → Executes via the configured LLM provider, or the QuickJS sandbox running the JS server's code
 5. **Response** → Flows back through the same chain
 
 ---
@@ -267,7 +269,17 @@ agent.requestPermissions(options: {
 | `model:tools` | Use AI with tool calling |
 | `mcp:tools.list` | List available MCP tools |
 | `mcp:tools.call` | Execute MCP tools |
+| `mcp:servers.register` | Register a site's own MCP server (BYOC) |
 | `browser:activeTab.read` | Read content from active tab |
+| `browser:activeTab.interact` | Click, fill, scroll, select on the active tab |
+| `browser:activeTab.screenshot` | Capture a screenshot of the active tab |
+| `browser:navigate` | Navigate the active tab |
+| `browser:tabs.read` | See open tabs' URLs and titles |
+| `browser:tabs.create` | Open and control new tabs |
+| `web:fetch` | CORS-bypassing fetch via the extension |
+| `chat:open` | Open the browser's chat UI |
+
+All 13 scopes, their prompt text, grant lifetimes and the typed actions and policy tiers behind them are in [PERMISSIONS.md](./PERMISSIONS.md).
 
 **Grant Types:**
 
@@ -463,191 +475,51 @@ extension code.
 
 ## Bridge Protocol
 
-The bridge communicates with the extension via native messaging (stdin/stdout JSON).
+The extension talks to `bridge-rs` over native messaging: length-prefixed JSON on the bridge's stdin/stdout. Most calls are a JSON-RPC-shaped request/response (`native_messaging.rs`, `rpc/mod.rs`); two kinds of message skip that shape, below.
 
 ### Message Format
 
 ```typescript
-interface Message {
-  type: string;
-  request_id: string;
-  [key: string]: unknown;
+interface RpcMessage {
+  type: 'rpc';
+  id: string | number;
+  method: string;       // e.g. "llm.chat", "js.call", "oauth.start_flow"
+  params?: unknown;
 }
 
-interface ErrorResponse {
-  type: 'error';
-  request_id: string;
-  error: {
-    code: string;
-    message: string;
-    details?: unknown;
-  };
+interface RpcResponse {
+  id: string | number;
+  result?: unknown;
+  error?: { code: number; message: string };
 }
 ```
 
-### Message Types
+`llm.chat_stream` and `acp.open` are streaming methods: the bridge answers with a series of `{ type: 'stream', id, event }` messages instead of one `RpcResponse`. A `host_request`/`host_response` pair (not an extension-initiated RPC) is how the bridge asks the extension to do something on its behalf — opening or reading a tab the person's outside agent asked for (`agent_tabs.rs`).
 
-#### Server Management
-| Type | Description |
-|------|-------------|
-| `add_server` | Add a new remote MCP server |
-| `remove_server` | Remove a server |
-| `list_servers` | List all servers |
-| `connect_server` | Connect to a server |
-| `disconnect_server` | Disconnect from a server |
+### Method Registry
 
-#### MCP Operations
-| Type | Description |
-|------|-------------|
-| `mcp_connect` | Connect to an installed server via stdio |
-| `mcp_disconnect` | Disconnect from a server |
-| `mcp_list_connections` | List all active connections |
-| `mcp_list_tools` | List tools from connected server |
-| `mcp_list_resources` | List resources from connected server |
-| `mcp_list_prompts` | List prompts from connected server |
-| `mcp_call_tool` | Call a tool with arguments |
-| `mcp_read_resource` | Read a resource by URI |
-| `mcp_get_prompt` | Get a prompt with arguments |
+The full, current list is the handler registry in `bridge-rs/src/rpc/mod.rs` — this is the ground truth; each method name below runs the matching module function.
 
-#### Catalog
-| Type | Description |
-|------|-------------|
-| `catalog_get` | Get catalog (from cache or refresh) |
-| `catalog_refresh` | Force refresh catalog |
-| `catalog_search` | Search catalog |
+| Namespace | Methods |
+|---|---|
+| `llm.*` | `health`, `chat`, `chat_stream`, `cancel_stream`, `list_providers`, `list_provider_types`, `check_provider`, `configure_provider`, `add_provider`, `remove_provider`, `set_default_provider`, `set_type_default`, `get_config`, `set_default_model`, `list_models`, `list_configured_models`, `get_configured_models_metadata`, `model_locality`, `add_configured_model`, `remove_configured_model`, `set_configured_model_default` |
+| `js.*` | `start_server`, `stop_server`, `call` (one call into a running JS server), `list_servers` — the QuickJS sandbox; see [MCP_HOST.md](MCP_HOST.md) |
+| `oauth.*` | `start_flow`, `get_tokens`, `status`, `revoke`, `list_providers`, `get_credentials_status`, `set_credentials`, `remove_credentials` — see [OAUTH_GUIDE.md](OAUTH_GUIDE.md) |
+| `mcp.*` | `register_tools`, `unregister_tools`, `list_tools`, `call_tool`, `poll_pending_calls`, `submit_call_result` — the Safari-only tool registry sync (the extension's WASM/remote servers can't reach Web Agents directly over HTTP there), not a bridge-side MCP client |
+| `fs.*` | `read`, `write`, `list` — used by the JS sandbox's filesystem capability |
+| `acp.*` | `list_agents`, `get_agents`, `resolve_command`, `close`, plus the streaming `open` and the inline-dispatched `send`/`save_agents` — never answered over the Safari HTTP/WebSocket surface |
+| `page_tools.*` | `open`, `close` — the person's outside agent opening/using a page's tools (`AGENT_REACHES_TABS.md`); also never over HTTP |
+| `agent_tabs.*` | `info` (the relay itself is a `host_request`, not a method the extension calls) |
 
-#### Installer
-| Type | Description |
-|------|-------------|
-| `check_runtimes` | Check available runtimes |
-| `install_server` | Install a server from catalog |
-| `uninstall_server` | Uninstall a server |
-| `list_installed` | List installed servers |
-| `start_installed` | Start an installed server |
-| `stop_installed` | Stop a running server |
-
-#### LLM
-| Type | Description |
-|------|-------------|
-| `llm_detect` | Detect available LLM providers |
-| `llm_list_providers` | List all providers and status |
-| `llm_set_active` | Set the active provider |
-| `llm_list_models` | List models from each enabled provider instance |
+There is no `catalog.*` or `install_server`/`check_runtimes`-style installer namespace: the Directory's bundled-server list is static data in the extension (`extension/src/directory.ts`), not a bridge-hosted catalog. See [Installer](#installer) below.
 
 ---
 
 ## MCP Host
 
-The MCP Host manages server connections, tool registration, permissions, and rate limiting.
+See [MCP_HOST.md](MCP_HOST.md) for the full picture. In short: a WASM server runs in the extension's own sandbox; a JS server runs in the bridge's QuickJS sandbox, reached over native messaging (`js.*`); and a remote or site-registered server (SSE, WebSocket or streamable HTTP) is connected to directly from the extension (`extension/src/mcp/remote-transport.ts`). There's no separate `host/*.ts` permission or rate-limit layer — every tool list and tool call goes through the same `requireAction` chokepoint described in [Permission System](#permission-system) above, under `tool.list`/`tool.call`. Tool identity is `{serverId}/{toolName}` either way (`extension/src/page-api/tool-id.ts`).
 
-### Components
-
-1. **Permission System** (`host/permissions.ts`)
-   - Capability-based permissioning keyed by origin and profile
-   - Supports ALLOW_ONCE, ALLOW_ALWAYS, DENY grants
-   - Tab-scoped grants that expire on close
-
-2. **Tool Registry** (`host/tool-registry.ts`)
-   - Maintains registry of tools from all connected servers
-   - Namespaces tools as `{serverId}/{toolName}`
-   - Enforces permission checks on list/resolve
-
-3. **Rate Limiter** (`host/rate-limiter.ts`)
-   - Default: 5 max calls per run, 2 concurrent per origin
-   - 30 second default timeout per tool call
-
-4. **Observability** (`host/observability.ts`)
-   - Logs tool calls without exposing payload content
-   - Records metrics: duration, success/failure, error codes
-
-5. **Process Isolation** (`mcp/runner.ts`, `mcp/runner-client.ts`)
-   - Optional crash isolation for MCP servers
-   - Each server runs in a forked process
-   - Enable with `HARBOR_MCP_ISOLATION=1`
-
-### Usage Example
-
-```typescript
-import { getMcpHost, grantPermission, GrantType, PermissionScope } from './host/index.js';
-
-const host = getMcpHost();
-const origin = 'https://example.com';
-
-// Grant permissions
-await grantPermission(origin, 'default', PermissionScope.TOOLS_LIST, GrantType.ALLOW_ALWAYS);
-await grantPermission(origin, 'default', PermissionScope.TOOLS_CALL, GrantType.ALLOW_ALWAYS, {
-  allowedTools: ['filesystem/read_file', 'github/search_issues']
-});
-
-// List and call tools
-const { tools } = host.listTools(origin);
-const result = await host.callTool(origin, 'filesystem/read_file', { path: '/tmp/test.txt' });
-
-if (result.ok) {
-  console.log('Result:', result.result);
-  console.log('Provenance:', result.provenance);
-}
-```
-
----
-
-## Catalog System
-
-The catalog aggregates MCP server listings from multiple sources.
-
-### Data Sources
-
-1. **Official Registry** (`official_registry`)
-   - API: `https://registry.modelcontextprotocol.io/v0/servers`
-   - Primary source of truth
-
-2. **GitHub Awesome List** (`github_awesome`)
-   - Source: `https://raw.githubusercontent.com/wong2/awesome-mcp-servers/main/README.md`
-   - Community curated
-
-### Caching
-
-- **TTL**: 1 hour
-- **Storage**: SQLite database (`~/.harbor/catalog.db`)
-- **Background refresh**: Stale cache triggers background update
-
-### Catalog Worker (Optional)
-
-For improved isolation, the catalog system can run in a separate process:
-
-```bash
-export HARBOR_CATALOG_WORKER=1
-```
-
-When enabled:
-- Main bridge only reads from the catalog database
-- Worker process handles network fetches and database writes
-- Crash in catalog refresh doesn't affect the main bridge
-
-### Enrichment
-
-The catalog enriches server entries with popularity data:
-- GitHub stars
-- npm downloads
-- Last commit date
-- Computed popularity score
-
-### API
-
-```typescript
-import { getCatalogManager } from './catalog/manager.js';
-
-const catalog = getCatalogManager();
-
-// Get cached data (fast)
-const cached = await catalog.getCached();
-
-// Force refresh from providers
-const fresh = await catalog.refresh({ force: true });
-
-// Search
-const results = await catalog.search('github', 100);
-```
+There's no curated "Directory" catalog service, either: the bundled-server list the sidebar's Directory page shows is static data in `extension/src/directory.ts`.
 
 ---
 
@@ -707,135 +579,80 @@ Harbor supports multiple LLM providers for local inference.
 
 ### Supported Providers
 
-| Provider | Default URL | Status |
-|----------|-------------|--------|
-| llamafile | `localhost:8080` | ✅ Supported |
-| Ollama | `localhost:11434` | ✅ Supported |
-| LM Studio | `localhost:1234/v1` | ✅ Supported |
-| OpenAI API | - | ✅ Supported (API key) |
-| Anthropic API | - | ✅ Supported (API key) |
+| Provider | Default URL | Notes |
+|----------|-------------|-------|
+| llamafile | `localhost:8080` | Local |
+| Ollama | `localhost:11434` | Local |
+| LM Studio | `localhost:1234/v1` | Local; keyless OpenAI-compatible client, so no API key is ever sent to it |
+| Apple Intelligence | — | Local; macOS on Apple Silicon only, via a bundled Swift helper (`bridge-rs/src/llm/apple.rs`), listed as `apple:system` |
+| OpenAI API | — | Remote; needs an API key |
+| Anthropic API | — | Remote; needs an API key |
 
-You can add more than one instance of a provider, each with its own name, API key and base URL, for example a second Ollama on another machine. A model ID's prefix names either a provider type (`ollama:llama3`, which uses that type's default instance) or an instance (`my-ollama:llama3`). The bridge runs an instance's prompts as its type, with that instance's key and base URL. A prompt to an instance that's turned off is refused. LM Studio runs through the bridge's keyless OpenAI-compatible client, so no API key is ever sent to it.
+You can add more than one instance of a provider, each with its own name, API key and base URL, for example a second Ollama on another machine. A model ID's prefix names either a provider type (`ollama:llama3`, which uses that type's default instance) or an instance (`my-ollama:llama3`). The bridge runs an instance's prompts as its type, with that instance's key and base URL. A prompt to an instance that's turned off is refused.
 
-### LLM Manager API
+### Calling the Bridge from the Extension
+
+There's no `LLMManager` class; extension code calls the bridge's `llm.*` RPC methods (see [Method Registry](#bridge-protocol)) directly, through a small typed wrapper:
 
 ```typescript
-import { getLLMManager } from './llm/manager.js';
+import { bridgeChat } from './llm/chat.js';
 
-const llm = getLLMManager();
-
-// Detect available providers
-const providers = await llm.detectAll();
-console.log('Available:', providers.filter(p => p.available));
-
-// Set active provider
-llm.setActive('llamafile');
-
-// List models
-const models = await llm.listModels();
-
-// Chat completion
-const response = await llm.chat({
+// A normalized ChatCompletion, from the bridge's llm.chat
+const response = await bridgeChat({
   messages: [
     { role: 'system', content: 'You are helpful.' },
-    { role: 'user', content: 'Hello!' }
+    { role: 'user', content: 'Hello!' },
   ],
-  tools: [...],  // Optional tool definitions
+  model: 'ollama:llama3',   // optional; omit to use the configured default
+  tools: [ /* { name, description?, input_schema } */ ],
 });
-
-// Streaming
-for await (const chunk of llm.chatStream(request)) {
-  console.log(chunk.delta.content);
-}
 ```
+
+Streaming goes through the same `bridgeRequest('llm.chat_stream', ...)` path (`extension/src/llm/bridge-client.ts`), consumed as the series of token/done/error events `native_messaging.rs` emits for that method; see [Internal bridge chat contract](#internal-bridge-chat-contract) above.
 
 ### Tool Calling Support
 
-Ollama requires version 0.3.0+ for native tool calling. Harbor detects the version and warns if tools are unavailable.
+Ollama requires version 0.3.0+ for native tool calling.
 
 ---
 
-## Installer (App Store)
+## Installer
 
-The installer manages installation and execution of MCP servers.
+There's no package installer, runtime detection, or process-isolation mode: nothing here spawns `npx`, `uvx` or Docker. "Installing" a server means adding a manifest to the extension's own storage.
 
-### Supported Package Types
+### Server Types and Where They Come From
 
-| Type | Runner | Description |
-|------|--------|-------------|
-| `npm` | `npx -y` | Node.js packages |
-| `pypi` | `uvx` | Python packages |
-| `binary` | Direct | Pre-compiled binaries |
-| `oci` | Docker | Container images |
-| `http`/`sse` | HTTP client | Remote servers |
+| Runtime | Source | Runs in |
+|---|---|---|
+| `wasm` | A bundled server (`extension/src/directory.ts`'s `BUNDLED_SERVERS`), a `.wasm`/manifest `.json`/`.zip` package loaded by URL or file (`extension/src/storage/package-loader.ts`) | The extension's own WASM sandbox |
+| `js` | Same sources, with JS source instead of WASM | The bridge's QuickJS sandbox (`js.start_server`/`js.call`), so it needs the bridge connected — otherwise the sidebar shows it as "Running (Stub)" |
+| `remote` | A URL the person adds from the sidebar's Tools panel (`+ Remote`), or a site's own server from `agent.mcp.register()` | A direct SSE/WebSocket/streamable-HTTP connection from the extension (`extension/src/mcp/remote-transport.ts`) |
 
-### Runtime Detection
+### Manifest Storage
 
 ```typescript
-import { getInstalledServerManager } from './installer/manager.js';
+import { loadInstalledServers, addInstalledServer } from './storage/servers.js';
 
-const manager = getInstalledServerManager();
+// All installed servers (manifests), from browser.storage.local
+// under 'harbor_mcp_servers'
+const servers = await loadInstalledServers();
 
-const { runtimes, canInstall } = await manager.checkRuntimes();
-console.log('Can install npm:', canInstall.npm);
-console.log('Can install pypi:', canInstall.pypi);
-console.log('Docker available:', canInstall.oci);
+// Add or replace one, by id
+await addInstalledServer(manifest);
 ```
 
-### Process Isolation Modes
-
-Servers can run in different isolation modes:
-
-| Mode | Environment Variable | Description |
-|------|---------------------|-------------|
-| Direct | (default) | Server runs as child of bridge |
-| Isolated | `HARBOR_MCP_ISOLATION=1` | Server runs in forked process |
-| Docker | Use `useDocker: true` option | Server runs in container |
-
-```typescript
-// Enable isolation globally
-process.env.HARBOR_MCP_ISOLATION = '1';
-
-// Or via API
-import { setProcessIsolation } from './mcp/index.js';
-setProcessIsolation(true);
-```
-
-### Server Installation
-
-```typescript
-// Install from catalog
-const server = await manager.install(catalogEntry, 0, { noDocker: true });
-
-// Add remote server
-const remote = manager.addRemoteServer(
-  'My API',
-  'https://api.example.com/mcp',
-  'http',
-  { 'Authorization': 'Bearer token' }
-);
-
-// Start server
-const process = await manager.start(server.id, { useDocker: false });
-
-// Get status
-const status = manager.getStatus(server.id);
-console.log('Running:', status.process?.state === 'running');
-console.log('Missing secrets:', status.missingSecrets);
-```
+Starting and stopping a server just flips its manifest's `running` flag and, for a `js` server, calls `js.start_server`/`js.stop_server` on the bridge; there's no crash detection or automatic restart. A server's status is one of two states: **Running** or **Stopped** (plus **Running (Stub)** for a `js` server when the bridge isn't connected).
 
 ### Secret Management
 
 ```typescript
-// Set API key for a server
-manager.setSecret('openai-server', 'OPENAI_API_KEY', 'sk-...');
+import { setServerSecrets } from './storage/server-secrets.js';
 
-// Set multiple secrets
-manager.setSecrets('server-id', {
-  'API_KEY': 'value1',
-  'API_SECRET': 'value2',
-});
+// Set secrets for a server (e.g. an API key its manifest declares)
+await setServerSecrets('openai-server', { OPENAI_API_KEY: 'sk-...' });
 ```
+
+Secrets are stored in `browser.storage.local` under `harbor_server_secrets`, separate from the server's own manifest; the sidebar's **Configure** button on a server with declared secrets opens this form.
 
 ---
 
@@ -889,13 +706,14 @@ declare global {
       permissions: {
         list(): Promise<PermissionStatus>;
       };
-      tools: {
-        list(): Promise<ToolDescriptor[]>;
-        call(options: { tool: string; args: Record<string, unknown> }): Promise<unknown>;
-      };
+      // No tools.list()/tools.call(): a page reaches its own tools through
+      // WebMCP (document.modelContext.*), and the person's installed
+      // tools only through agent.run()/agent.chat.open().
       browser: {
         activeTab: {
           readability(): Promise<ActiveTabReadability>;
+          // Plus getElements(), click(), fill(), scroll(), select(),
+          // screenshot() — see WEB_AGENTS_API.md § Browser APIs.
         };
       };
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
@@ -908,7 +726,15 @@ type PermissionScope =
   | 'model:tools'
   | 'mcp:tools.list'
   | 'mcp:tools.call'
-  | 'browser:activeTab.read';
+  | 'mcp:servers.register'
+  | 'browser:activeTab.read'
+  | 'browser:activeTab.interact'
+  | 'browser:activeTab.screenshot'
+  | 'browser:navigate'
+  | 'browser:tabs.read'
+  | 'browser:tabs.create'
+  | 'web:fetch'
+  | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -920,13 +746,6 @@ interface PermissionGrantResult {
 interface PermissionStatus {
   origin: string;
   scopes: Record<PermissionScope, PermissionGrant>;
-}
-
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  serverId?: string;
 }
 
 interface ActiveTabReadability {
@@ -1039,19 +858,20 @@ See [JS API Reference](./JS_AI_PROVIDER_API.md#bring-your-own-chatbot-byoc) for 
 
 ## Data Storage
 
-All data is stored in `~/.harbor/`:
+Most of Harbor's state is the extension's own `browser.storage.local` (and `browser.storage.managed` for an org policy), not files on disk — see [Permission System § Storage](#storage) above for the permission/policy keys. Installed server manifests live under `harbor_mcp_servers`, their secrets under `harbor_server_secrets` (`extension/src/storage/servers.ts`, `server-secrets.ts`).
 
-| File | Description |
-|------|-------------|
-| `harbor.db` | Server configurations (SQLite) |
-| `catalog.db` | Catalog cache (SQLite) |
-| `installed_servers.json` | Installed server configs |
-| `secrets/credentials.json` | API keys (restricted permissions) |
-| `sessions/*.json` | Chat session history |
+The bridge keeps its own, smaller set of files under `~/.harbor/` (`bridge-rs/src/paths.rs`), separate from the extension's storage and from the OS config directory the bridge's own `llm.json`/`acp.json` settings live in (`dirs::config_dir()/harbor/`):
+
+| Path | Contents |
+|------|----------|
+| `oauth_tokens.json` | OAuth access/refresh tokens |
+| `oauth_credentials.json` | OAuth client ID/secret per provider |
+| `agent.sock` | Unix socket for the person's outside agent reaching pages (`AGENT_REACHES_TABS.md`) |
+| `acp/workspaces/<hash>/` | Per-site working directory for an ACP agent |
 
 ---
 
 ## Version
 
-This document describes **Harbor v1**, implementing **Web Agent API v1.1** (includes BYOC extensions).
+This document describes Harbor's current implementation of the Web Agent API, including the BYOC extensions.
 

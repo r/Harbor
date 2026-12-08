@@ -28,10 +28,12 @@ Harbor can handle OAuth flows on behalf of MCP servers, so users don't need to c
 
 | Provider | Status | PKCE Support |
 |----------|--------|--------------|
-| Google   | ✅ Supported | Yes |
-| GitHub   | ✅ Supported | No |
-| Microsoft | 📋 Planned | - |
-| Slack    | 📋 Planned | - |
+| Google   | Supported | Yes |
+| GitHub   | Supported | No |
+| Microsoft | Not implemented | - |
+| Slack    | Not implemented | - |
+
+(`bridge-rs/src/oauth/providers.rs` only defines `google` and `github`; `config/oauth.env.example` lists env vars for Microsoft and Slack too, but nothing reads them yet.)
 
 ### How It Works
 
@@ -66,29 +68,17 @@ Harbor can handle OAuth flows on behalf of MCP servers, so users don't need to c
 
 ### When Do I Need OAuth?
 
-You need to authorize via OAuth when:
-- Installing an MCP server that accesses personal data (Gmail, GitHub repos, etc.)
-- The MCP server's manifest includes an `oauth` section
+You need to sign in via OAuth when installing an MCP server whose manifest includes an `oauth` section — for example, the bundled Gmail server.
 
-You'll see an authorization prompt in the Harbor sidebar when this is needed.
+### How It Happens
 
-### How to Authorize
+There's no separate "Authorize" step you click through: when you click **Install** on a server that declares `oauth`, Harbor opens a sign-in tab for you automatically (Google or GitHub, whichever the server needs). Sign in, grant the requested scopes, and the tab closes back to Harbor, which finishes installing the server.
 
-1. Open Harbor sidebar
-2. Install or start using an MCP server that needs OAuth
-3. Click "Authorize" when prompted
-4. Sign in to the provider (Google, GitHub, etc.)
-5. Grant the requested permissions
-6. You'll be redirected back to Harbor
+### Removing Your Sign-In
 
-### Revoking Access
+The sidebar manages the Client ID/secret an OAuth app uses, not a per-server "revoke" for a signed-in session. In Settings → **App credentials**, click the **×** next to a provider to remove your configured credentials.
 
-To revoke OAuth access:
-1. Open Harbor sidebar → Settings → OAuth
-2. Find the provider you want to revoke
-3. Click "Revoke"
-
-You can also revoke from the provider's settings:
+To actually revoke what a provider's app can access, go to the provider's own settings:
 - **Google**: https://myaccount.google.com/permissions
 - **GitHub**: https://github.com/settings/applications
 
@@ -100,16 +90,16 @@ If you're building Harbor from source or deploying it, you'll need to configure 
 
 ### Quick Setup
 
+The bridge (`bridge-rs`, a native process, not the `npm run build` extension bundle) reads OAuth credentials from its process environment at startup — `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` and the GitHub equivalents (`bridge-rs/src/oauth/mod.rs`). `config/oauth.env.example` documents the variable names; nothing currently loads that file automatically, so export them yourself before starting the bridge, for example:
+
 ```bash
-# 1. Copy the example config
 cp config/oauth.env.example config/oauth.env
-
-# 2. Edit with your credentials
-# (see provider-specific instructions below)
-
-# 3. Build Harbor - credentials will be baked in
-npm run build
+# edit config/oauth.env with your credentials, then:
+set -a; source config/oauth.env; set +a
+cd bridge-rs && cargo run --release
 ```
+
+Env vars set this way take precedence over anything saved through the sidebar (below).
 
 ### Google OAuth Setup
 
@@ -150,23 +140,11 @@ HARBOR_GITHUB_CLIENT_SECRET="your-client-secret"
 
 ### OAuth Callback Port
 
-Harbor's OAuth callback server runs on port `8765` by default. If this conflicts with something on your system, you can configure a different port:
+Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — there's no env var the bridge reads for it, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
 
-```bash
-HARBOR_OAUTH_CALLBACK_PORT="8765"
-```
+### Runtime Overrides (for end users)
 
-**Note:** If you change the port, update your OAuth app's callback URL accordingly.
-
-### Runtime Overrides
-
-Users can override baked-in OAuth credentials by creating `~/.harbor/config.env`:
-
-```bash
-# Override Google credentials
-HARBOR_GOOGLE_CLIENT_ID="user-client-id"
-HARBOR_GOOGLE_CLIENT_SECRET="user-secret"
-```
+End users don't edit env files. The sidebar's Settings → **App credentials** panel has a Client ID / Client secret form per provider; saving it calls `oauth.set_credentials`, which writes `~/.harbor/oauth_credentials.json` and takes effect immediately, no rebuild or restart needed. A developer's env vars (above) still take precedence over whatever's in that file. (Harbor's OAuth *tokens* — `~/.harbor/oauth_tokens.json` — do get mode 600; the credentials file doesn't yet.)
 
 ---
 
@@ -178,10 +156,10 @@ If your server needs OAuth, add an `oauth` section to your manifest:
 
 ```json
 {
-  "manifestVersion": "1.0.0",
+  "id": "my-gmail-server",
   "name": "my-gmail-server",
   "version": "1.0.0",
-  
+
   "oauth": {
     "provider": "google",
     "scopes": [
@@ -190,7 +168,7 @@ If your server needs OAuth, add an `oauth` section to your manifest:
     ],
     "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
   },
-  
+
   "capabilities": {
     "network": {
       "hosts": ["gmail.googleapis.com"]
@@ -222,40 +200,14 @@ let token = std::env::var("GMAIL_ACCESS_TOKEN")?;
 
 ### OAuth Manifest Options
 
+This is the full shape (`McpServerOAuth`, `extension/src/wasm/types.ts`) — there's no `supportedSources`, `hostMode`/`userMode`, or per-source negotiation; Harbor always handles the OAuth flow and injects the token.
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `provider` | string | Yes | `"google"`, `"github"`, `"microsoft"`, `"slack"`, or `"custom"` |
+| `provider` | string | Yes | `"google"` or `"github"` — the only two implemented (see [Supported Providers](#supported-providers)) |
 | `scopes` | string[] | Yes | OAuth scopes to request |
-| `tokenEnvVar` | string | No | Env var name for access token (default: `{PROVIDER}_ACCESS_TOKEN`) |
-| `supportedSources` | string[] | No | How tokens can be provided (see below) |
-
-### Token Sources
-
-The `supportedSources` field controls how tokens are provided:
-
-| Value | Meaning |
-|-------|---------|
-| `"host"` | Harbor handles OAuth and injects tokens (recommended) |
-| `"user"` | User must set up their own OAuth app |
-| `"server"` | Server handles OAuth itself |
-
-**Example with multiple sources:**
-```json
-{
-  "oauth": {
-    "provider": "google",
-    "supportedSources": ["host", "user"],
-    "preferredSource": "host",
-    "scopes": ["..."],
-    "hostMode": {
-      "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
-    },
-    "userMode": {
-      "clientCredentialsPath": "~/.config/my-server/client-secret.json"
-    }
-  }
-}
-```
+| `tokenEnvVar` | string | Yes | Env var name the access token is injected under |
+| `refreshTokenEnvVar` | string | No | Env var name for the refresh token |
 
 ### Token Refresh
 
@@ -286,31 +238,22 @@ async function callApi() {
 Harbor doesn't have OAuth credentials for this provider.
 
 **Solutions:**
-1. Check that `config/oauth.env` exists and has the provider's credentials
-2. Rebuild Harbor after adding credentials
-3. Or add credentials to `~/.harbor/config.env` at runtime
+1. As an end user: open the sidebar's Settings → **App credentials** and enter a Client ID/secret for the provider.
+2. As a developer running from source: export `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` (or the GitHub equivalents) in the bridge's environment before starting it, and restart the bridge.
 
 ### "Invalid redirect URI"
 
 The OAuth callback URL doesn't match what's configured in the provider.
 
 **Solutions:**
-1. Ensure your OAuth app has `http://localhost:8765/oauth/callback` as a callback URL
-2. For GitHub, use `http://localhost:8765/callback`
-3. Check that `HARBOR_OAUTH_CALLBACK_PORT` matches the port in your callback URL
+1. Ensure your OAuth app's callback URL is exactly `http://localhost:8765/oauth/callback` — this is the same path for every provider, including GitHub.
 
 ### "Port already in use" during OAuth
 
 The OAuth callback port (8765) is being used by another application.
 
 **Solutions:**
-1. Close the conflicting application
-2. Change the port in `config/oauth.env`:
-   ```bash
-   HARBOR_OAUTH_CALLBACK_PORT="8766"
-   ```
-3. Update your OAuth app's callback URL to use the new port
-4. Rebuild Harbor
+1. Close the conflicting application. The port isn't configurable — there's no setting that moves Harbor off 8765.
 
 ### "Token expired" errors
 
@@ -320,7 +263,7 @@ Usually Harbor refreshes tokens automatically, but sometimes:
 - Provider revoked the token
 
 **Solutions:**
-1. Try revoking and re-authorizing in Harbor settings
+1. Remove the server's stored connection and reinstall it, to go through sign-in again
 2. Check if the app still has access in the provider's settings
 
 ### "Unverified app" warning (Google)
@@ -339,7 +282,7 @@ Google shows this warning for OAuth apps that haven't completed verification.
 
 1. **Limited Provider Support**: Only Google and GitHub are fully implemented. Microsoft and Slack are documented but not yet functional.
 
-2. **No Custom Providers Yet**: The `"custom"` provider option in the schema is not fully implemented.
+2. **No Custom Providers**: `McpServerOAuth.provider` is typed `'google' | 'github'` only — there's no `"custom"` option in the schema today.
 
 3. **Single User Model**: Harbor currently assumes a single user. There's no multi-user token isolation.
 
@@ -349,7 +292,7 @@ Google shows this warning for OAuth apps that haven't completed verification.
 
 ---
 
-### ⚠️ Open Questions: User Authentication Model
+### Open Questions: User Authentication Model
 
 > **This section documents architectural decisions that need to be made for Harbor's OAuth and authentication approach.**
 
@@ -357,9 +300,9 @@ The current OAuth implementation works for the "Harbor manages tokens for the us
 
 #### 1. Who owns the OAuth credentials?
 
-Currently Harbor supports two modes:
-- **Host mode**: Harbor's OAuth app credentials are baked into releases
-- **User mode**: Users create their own OAuth apps
+Currently Harbor supports two modes, neither of which ships credentials in the release itself:
+- **Host mode**: a developer exports Harbor's OAuth app credentials as env vars for the bridge
+- **User mode**: a person enters their own OAuth app's credentials in the sidebar
 
 **Questions:**
 - Should Harbor ship with official OAuth credentials for common providers?

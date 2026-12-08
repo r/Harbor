@@ -176,9 +176,8 @@ This is **not built**. The roadmap Phase D describes the missing pieces:
 
 If you want to ship an agent browser today, do 2a as the demo, and lobby for Phase D to ship 2b.
 
-### Two things to fix before building either
+### One thing to know before building either
 
-- **`agent.browser.navigate` / `agent.browser.fetch` handlers**: today these are exposed in `injected.ts` but not all wired in `handlers/index.ts`. Building 2a hits this.
 - **Vision-fused capture**: today `screenshot()` and `getElements()` are separate, with no shared coordinate space. For computer-use models this is a nuisance. Phase B fixes it.
 
 ---
