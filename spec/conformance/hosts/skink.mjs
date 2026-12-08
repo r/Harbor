@@ -175,6 +175,8 @@ async function main() {
   if (!goose) throw new Error('Set GOOSE_BINARY to the goose binary the app should run.');
   const only = typeof arg('--only') === 'string' ? arg('--only').split(',') : null;
   const cases = only ? CASES.filter((c) => only.includes(c.id)) : CASES;
+  const unknown = (only ?? []).filter((id) => !CASES.some((c) => c.id === id));
+  if (unknown.length) throw new Error(`No such case: ${unknown.join(', ')}`);
 
   const root = await mkdtemp(join(tmpdir(), 'skink-conformance-'));
   const gooseRoot = join(root, 'goose');
