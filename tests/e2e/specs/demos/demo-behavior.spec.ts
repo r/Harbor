@@ -94,6 +94,9 @@ for (const failure of ['', 'permission']) {
     await expect(page.locator('#output')).toContainText(failure ? 'Permission' : '2026-11-24T00:00:00Z');
     const calls = await page.evaluate(() => (window as any).__demoCalls);
     expect(calls.filter((c: any) => c.type === 'tool')).toHaveLength(failure ? 0 : 1);
+    // agent.run() is refused without both model scopes (page-api/background.ts).
+    const grant = calls.find((c: any) => c.type === 'grant');
+    expect(grant.payload.scopes).toEqual(expect.arrayContaining(['model:prompt', 'model:tools']));
   });
 }
 
