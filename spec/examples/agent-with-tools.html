@@ -73,10 +73,9 @@
       padding: 8px 12px;
       border-radius: 6px;
     }
-    .event.status { background: #1a1a2e; color: #88f; }
+    .event.thinking { background: #1a1a2e; color: #88f; }
     .event.tool_call { background: #1a2e1a; color: #8f8; }
     .event.tool_result { background: #2e2e1a; color: #ff8; }
-    .event.token { display: inline; background: none; padding: 0; }
     .event.error { background: #2e1a1a; color: #f88; }
     .event.final { background: #1a2e2e; color: #8ff; margin-top: 20px; padding: 15px; }
     .permissions {
@@ -96,7 +95,7 @@
   </style>
 </head>
 <body>
-  <h1>🤖 Web Agent API: Agent with Tools</h1>
+  <h1>Web Agent API: Agent with Tools</h1>
   <p class="subtitle">Run autonomous tasks that can use MCP tools</p>
   
   <div class="panel">
@@ -129,8 +128,10 @@
     let currentRun = null;
     let stopped = false;
     
-    // Required permissions
-    const REQUIRED_SCOPES = ['model:tools', 'mcp:tools.list', 'mcp:tools.call'];
+    // Required permissions. agent.run() checks both model:prompt and
+    // model:tools before it starts, and fails with ERR_PERMISSION_DENIED
+    // if either is missing.
+    const REQUIRED_SCOPES = ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'];
     
     async function init() {
       if (!window.agent) {
@@ -189,24 +190,22 @@
           div.className = `event ${event.type}`;
           
           switch (event.type) {
-            case 'status':
-              div.textContent = `[STATUS] ${event.message}`;
+            case 'thinking':
+              // On Harbor's built-in model, the first `thinking` event names
+              // every tool offered to the run; later ones, if any, are the
+              // model's own reasoning.
+              div.textContent = `[THINKING] ${event.content}`;
               break;
             case 'tool_call':
               div.textContent = `[TOOL CALL] ${event.tool}\n  args: ${JSON.stringify(event.args, null, 2)}`;
               break;
-            case 'tool_result':
+            case 'tool_result': {
               const resultPreview = JSON.stringify(event.result).slice(0, 200);
               div.textContent = `[TOOL RESULT] ${event.tool}\n  ${resultPreview}${resultPreview.length >= 200 ? '...' : ''}`;
               break;
-            case 'token':
-              div.textContent = event.token;
-              break;
+            }
             case 'final':
               div.textContent = `\n═══════════════════════════════════\nFINAL ANSWER:\n${event.output}`;
-              if (event.citations) {
-                div.textContent += `\n\nCitations: ${event.citations.map(c => c.ref).join(', ')}`;
-              }
               break;
             case 'error':
               div.textContent = `[ERROR] ${event.error.message}`;

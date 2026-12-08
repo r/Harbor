@@ -40,6 +40,15 @@ export function installWebAgentsMock(global) {
     // A policy refusal every policy-checked call gets, as Harbor's policy
     // engine would give it (ERR_BLOCKED_BY_POLICY, ERR_QUARANTINED), or null.
     policyRefusal: null,
+    // Mirrors injected.ts's liveFlags defaults: the first three default on,
+    // the last two off, until the person changes them in Harbor's sidebar.
+    featureFlags: {
+      textGeneration: true,
+      toolCalling: true,
+      toolAccess: true,
+      browserInteraction: false,
+      browserControl: false,
+    },
   };
 
   // The scopes Harbor knows (extension/src/page-api/injected.ts).
@@ -85,7 +94,7 @@ export function installWebAgentsMock(global) {
   // The grants a typed action in requestCapabilities() needs
   // (extension/src/page-api/injected.ts, scopesForTypedAction). There is no
   // 'tool.call' action: a session can no longer get tool access at all
-  // (HBR-183) — a page reaches its own tools through document.modelContext,
+  // — a page reaches its own tools through document.modelContext,
   // and the person's installed tools only through agent.run()/agent.chat.open().
   function scopesForTypedAction(action) {
     if (action.startsWith('model.prompt')) return ['model:prompt'];
@@ -142,14 +151,42 @@ export function installWebAgentsMock(global) {
     });
   }
 
+  // window.agent.capabilities() (extension/src/page-api/injected.ts): synchronous,
+  // the recommended way to feature-detect. `scopes` lists every scope Harbor
+  // defines, not just the ones this origin holds — call permissions.list() for that.
+  function capabilities() {
+    const f = state.featureFlags;
+    return {
+      apiVersion: '2.0.0',
+      features: { ...f },
+      surfaces: {
+        languageModel: f.textGeneration,
+        writingAssistance: f.textGeneration,
+        run: f.toolCalling,
+        browser: {
+          activeTab: f.browserInteraction,
+          tabs: f.browserControl,
+          navigate: f.browserControl,
+          fetch: f.browserControl,
+        },
+        mcp: true,
+        chat: true,
+        sessions: true,
+        modelContext: true,
+      },
+      scopes: [...ALL_SCOPES],
+    };
+  }
+
   const agent = {
     requestPermissions,
     requestCapabilities,
+    capabilities,
     permissions: {
       list: async () => ({ origin: 'http://localhost', scopes: scopesResult() }),
     },
     // No `tools` namespace: agent.tools.list()/call() are gone, with no
-    // alias (HBR-183). A page reaches its own tools through
+    // alias. A page reaches its own tools through
     // document.modelContext; the person's installed tools only through
     // run() below (or agent.chat.open()).
     run: async function* (options) {
@@ -161,8 +198,11 @@ export function installWebAgentsMock(global) {
         yield { type: 'error', error: { code: state.runError.code || 'ERR_AGENT_FAILED', message: state.runError.message || 'Run failed' } };
         return;
       }
-      yield { type: 'status', message: 'Starting...' };
-      yield { type: 'token', token: state.runOutput };
+      // Real event types are only thinking | tool_call | tool_result | final
+      // | error (extension/src/page-api/injected.ts). There is no `status`
+      // or `token` event, no `error` field on `tool_result`, and `final`
+      // carries no `citations` — those were part of an earlier design and
+      // never shipped (spec/explainer.md).
       yield { type: 'final', output: state.runOutput };
     },
   };
@@ -762,6 +802,11 @@ export function installWebAgentsMock(global) {
       set runOutput(v) { state.runOutput = v; },
       get runError() { return state.runError; },
       set runError(v) { state.runError = v; },
+    },
+    /** Feature flags behind agent.capabilities(): textGeneration, toolCalling, toolAccess, browserInteraction, browserControl. Defaults match Harbor's own (the first three on, the last two off). */
+    featureFlags: {
+      get(name) { return state.featureFlags[name]; },
+      set(name, value) { state.featureFlags[name] = Boolean(value); },
     },
     modelContext: {
       /** The document's own tools, as document.modelContext.getTools() would return them. */
