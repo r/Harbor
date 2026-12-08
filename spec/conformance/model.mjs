@@ -93,6 +93,12 @@ export function startModel() {
     }
     while (run.index < run.case.steps.length) {
       const step = run.case.steps[run.index];
+      // A host whose runner opens the page and starts the agent there (an
+      // agent run a page starts) has no open step for the agent to take.
+      if (step.open && run.adapter.opensPages === false) {
+        run.index += 1;
+        continue;
+      }
       if (step.seen) {
         if (JSON.stringify(messages).includes(step.seen)) {
           run.index += 1;
