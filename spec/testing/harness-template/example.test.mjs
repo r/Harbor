@@ -65,6 +65,10 @@ describe('Web Agent API mock', () => {
   });
 
   it('agent.run() yields final event with configured output', async () => {
+    // agent.run() checks both model:prompt and model:tools before it
+    // starts, the way Harbor does — grantAll() alone grants nothing until
+    // the page actually asks.
+    await globalThis.agent.requestPermissions({ scopes: ['model:prompt', 'model:tools'] });
     const events = [];
     for await (const e of globalThis.agent.run({ task: 'Do something' })) {
       events.push(e);
@@ -72,6 +76,31 @@ describe('Web Agent API mock', () => {
     const final = events.find((e) => e.type === 'final');
     expect(final).toBeDefined();
     expect(final.output).toBe('Task completed.');
+  });
+
+  it('agent.run() refuses with an error event when model:tools is missing', async () => {
+    await globalThis.agent.requestPermissions({ scopes: ['model:prompt'] });
+    const events = [];
+    for await (const e of globalThis.agent.run({ task: 'Do something' })) events.push(e);
+    expect(events).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'ERR_PERMISSION_DENIED' }) }]);
+  });
+
+  it('agent.run() refuses with an error event when toolCalling is off', async () => {
+    await globalThis.agent.requestPermissions({ scopes: ['model:prompt', 'model:tools'] });
+    mock.featureFlags.set('toolCalling', false);
+    const events = [];
+    for await (const e of globalThis.agent.run({ task: 'Do something' })) events.push(e);
+    expect(events).toEqual([{ type: 'error', error: expect.objectContaining({ code: 'ERR_FEATURE_DISABLED' }) }]);
+  });
+
+  it('requestPermissions() and permissions.list() report allowedTools', async () => {
+    const result = await globalThis.agent.requestPermissions({
+      scopes: ['mcp:tools.call'],
+      tools: ['time-wasm/time.now'],
+    });
+    expect(result.allowedTools).toEqual(['time-wasm/time.now']);
+    const status = await globalThis.agent.permissions.list();
+    expect(status.allowedTools).toEqual(['time-wasm/time.now']);
   });
 
   it('window.agent.tools is gone, with no alias', async () => {

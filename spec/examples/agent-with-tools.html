@@ -132,6 +132,11 @@
     // model:tools before it starts, and fails with ERR_PERMISSION_DENIED
     // if either is missing.
     const REQUIRED_SCOPES = ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'];
+    // With no allowlist, agent.run() offers the model no installed tools at
+    // all, even ones the person has connected. 'time-wasm/time.now' is a
+    // small always-available tool used across Harbor's own demos; swap in
+    // whatever your own installed MCP servers offer.
+    const ALLOWED_TOOLS = ['time-wasm/time.now'];
     
     async function init() {
       if (!window.agent) {
@@ -143,9 +148,11 @@
       const status = await window.agent.permissions.list();
       updatePermissionDisplay(status.scopes);
       
-      // Request permissions
+      // Request permissions, and allowlist the tools this page may have
+      // the agent use.
       const result = await window.agent.requestPermissions({
         scopes: REQUIRED_SCOPES,
+        tools: ALLOWED_TOOLS,
         reason: 'This demo shows how agent tasks work with MCP tools.'
       });
       
