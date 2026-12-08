@@ -171,6 +171,16 @@ describe('agent-ready reaches a listener added at parse time, with the real flag
     expect(events[0].detail.features.browserControl).toBe(true);
   });
 
+  it('reports the same version as capabilities().apiVersion', () => {
+    const { window, addReadyListener, deliverFlags, finishParsing } = page();
+    const events = [];
+    addReadyListener((e) => events.push(e));
+    deliverFlags({});
+    finishParsing();
+    expect(events).toHaveLength(1);
+    expect(events[0].detail.version).toBe(window.agent.capabilities().apiVersion);
+  });
+
   it('fires once flags arrive, if parsing finished first', () => {
     const { addReadyListener, deliverFlags, finishParsing } = page();
     const events = [];

@@ -279,5 +279,5 @@ if (session.capabilities.browser.readActiveTab) {
 ## Related Documentation
 
 - [Developer Guide](./DEVELOPER_GUIDE.md) — Full API reference
-- [Web API Explainer](./HARBOR_WEB_API_EXPLAINER.md) — Detailed API specification
-- [Permission Model](./HARBOR_WEB_API_EXPLAINER.md#permission-model) — How permissions work
+- [Web Agent API Explainer](../spec/explainer.md) — Detailed API specification
+- [Permission Model](../spec/explainer.md#permission-model) — How permissions work
