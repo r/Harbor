@@ -2,7 +2,7 @@
 // Run: node --test spec/conformance/test/harness.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { caseTag, startModel } from '../model.mjs';
+import { caseTag, samePage, startModel } from '../model.mjs';
 import { parseApis } from '../report.mjs';
 import { startSite } from '../site/server.mjs';
 
@@ -111,6 +111,19 @@ test('a missing tool for a feature the host may lack is unsupported, not failed'
   const chat = conversation();
   for (let i = 0; i < 4; i += 1) await ask(model, { tools: ['other'], messages: chat.messages });
   assert.equal(run.status, 'unsupported');
+});
+
+test('an open counts only if it reached the page asked for', () => {
+  const site = 'http://127.0.0.1:4000';
+  assert.ok(samePage(`${site}/nav-b.html`, `${site}/nav-b.html`));
+  assert.ok(samePage(`${site}/nav-b.html#top`, `${site}/nav-b.html`));
+  assert.ok(samePage(`${site}`, `${site}/`));
+  assert.ok(!samePage(`${site}/nav-a.html`, `${site}/nav-b.html`), 'stuck on the last page');
+  assert.ok(!samePage('about:blank', `${site}/nav-b.html`));
+  assert.ok(!samePage('http://127.0.0.1:4001/nav-b.html', `${site}/nav-b.html`));
+  assert.ok(!samePage(`${site}/nav-b.html?x=1`, `${site}/nav-b.html`));
+  assert.ok(!samePage('not a url', `${site}/nav-b.html`));
+  assert.ok(!samePage(undefined, `${site}/nav-b.html`));
 });
 
 test('a tool that should be gone but stays fails the case', async (t) => {

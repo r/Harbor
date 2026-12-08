@@ -11,7 +11,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CASES } from '../cases.mjs';
-import { caseTag, startModel } from '../model.mjs';
+import { caseTag, samePage, startModel } from '../model.mjs';
 import { startSite } from '../site/server.mjs';
 import { printMatrix } from '../report.mjs';
 
@@ -43,11 +43,7 @@ export const skinkAdapter = {
   opened(text, url) {
     try {
       const page = JSON.parse(text);
-      return (
-        typeof page.url === 'string' &&
-        page.url.startsWith(new URL(url).origin) &&
-        !(page.status >= 400)
-      );
+      return samePage(page.url, url) && !(page.status >= 400);
     } catch {
       return false;
     }

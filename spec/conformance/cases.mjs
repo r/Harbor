@@ -10,9 +10,11 @@
 //   { seen: text }                     the agent must have received this text somewhere
 //   { report: tool }                   call a page tool and record its JSON answer, unjudged
 //
-// A step whose tool never appears fails the case, unless the case names the
-// feature it depends on in `unsupportedIfMissing`: then the host just doesn't
-// offer that feature, which the matrix reports as unsupported, not failed.
+// A `page` or `server` tool that never appears, or `seen` text that never
+// arrives, fails the case, unless the case names the feature it depends on in
+// `unsupportedIfMissing`: then the host just doesn't offer that feature, which
+// the matrix reports as unsupported, not failed. Every other step is never
+// optional: a host with no open tool, or no tool a `report` step calls, fails.
 
 export const CASES = [
   {
@@ -72,7 +74,6 @@ export const CASES = [
   {
     id: 'page-apis',
     title: 'Which agent-related page APIs the host offers',
-    informational: true,
     steps: [{ open: '/apis.html' }, { report: 'conformance_report_apis' }],
   },
 ];

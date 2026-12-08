@@ -13,6 +13,22 @@ export function caseTag(id) {
   return `[conformance case ${id}]`;
 }
 
+// Whether the page a host says it opened is the one asked for: same origin,
+// path and query. Only the #fragment may differ. Adapters use it in
+// `opened()`, so an open that stayed on the last page of the same site, or
+// landed on about:blank, fails at the open.
+export function samePage(reported, requested) {
+  try {
+    const got = new URL(reported);
+    const want = new URL(requested);
+    return (
+      got.origin === want.origin && got.pathname === want.pathname && got.search === want.search
+    );
+  } catch {
+    return false;
+  }
+}
+
 function textOf(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map((part) => part?.text ?? '').join('\n');
