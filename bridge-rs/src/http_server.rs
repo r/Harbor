@@ -629,4 +629,153 @@ mod tests {
             assert!(error["message"].as_str().unwrap().contains(method));
         }
     }
+
+    /// Starts the HTTP server on a free port and waits for it to bind.
+    async fn spawn_server() -> u16 {
+        let port = free_port().await;
+        tokio::spawn(async move {
+            let _ = run_http_server(port).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        port
+    }
+
+    async fn rpc_with_headers(
+        port: u16,
+        method: &str,
+        headers: &[(&str, &str)],
+    ) -> reqwest::Response {
+        let mut req = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{}/rpc", port))
+            .json(&serde_json::json!({ "id": 1, "method": method, "params": {} }));
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        req.send().await.expect("request should reach the server")
+    }
+
+    const SAFARI_ORIGIN: &str = "safari-web-extension://8C3A6C1E-1B2D-4F5A-9E0B-123456789ABC";
+
+    /// A web page's origin must never get an answer from any method: not a
+    /// token, not a health check, not even an error body it could read.
+    #[tokio::test]
+    async fn http_refuses_web_origins_for_every_method() {
+        let port = spawn_server().await;
+        for origin in ["https://evil.example", "http://localhost:3000", "null"] {
+            for method in ["oauth.get_tokens", "system.health", "llm.list_providers", "js.start_server"] {
+                let resp = rpc_with_headers(port, method, &[("Origin", origin)]).await;
+                assert_eq!(
+                    resp.status(),
+                    reqwest::StatusCode::FORBIDDEN,
+                    "{} from Origin {} must be refused",
+                    method,
+                    origin
+                );
+                assert!(
+                    resp.headers().get("access-control-allow-origin").is_none(),
+                    "a refused origin must not be granted CORS read access"
+                );
+                let body = resp.text().await.unwrap();
+                assert!(!body.contains("\"result\""), "no result may leak to {}", origin);
+            }
+        }
+    }
+
+    /// The CORS preflight a page's JSON fetch triggers must fail too.
+    #[tokio::test]
+    async fn http_refuses_preflight_from_web_origins() {
+        let port = spawn_server().await;
+        let resp = reqwest::Client::new()
+            .request(reqwest::Method::OPTIONS, format!("http://127.0.0.1:{}/rpc", port))
+            .header("Origin", "https://evil.example")
+            .header("Access-Control-Request-Method", "POST")
+            .header("Access-Control-Request-Headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.headers().get("access-control-allow-origin").is_none());
+        assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN);
+    }
+
+    /// A page that rebinds its own hostname to 127.0.0.1 sends its own name
+    /// as Host; only the loopback names Harbor serves on are accepted.
+    #[tokio::test]
+    async fn http_refuses_rebound_host() {
+        let port = spawn_server().await;
+        let host = format!("evil.example:{}", port);
+        let resp = rpc_with_headers(port, "system.health", &[("Host", host.as_str())]).await;
+        assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN);
+    }
+
+    /// The Safari extension's origin, and local tools that send no Origin
+    /// (curl), still work.
+    #[tokio::test]
+    async fn http_allows_safari_extension_and_local_tools() {
+        let port = spawn_server().await;
+
+        let resp = rpc_with_headers(port, "system.health", &[("Origin", SAFARI_ORIGIN)]).await;
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            resp.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()),
+            Some(SAFARI_ORIGIN)
+        );
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["result"]["status"], "ok");
+
+        let preflight = reqwest::Client::new()
+            .request(reqwest::Method::OPTIONS, format!("http://127.0.0.1:{}/rpc", port))
+            .header("Origin", SAFARI_ORIGIN)
+            .header("Access-Control-Request-Method", "POST")
+            .header("Access-Control-Request-Headers", "content-type")
+            .send()
+            .await
+            .unwrap();
+        assert!(preflight.status().is_success());
+
+        let resp = rpc_with_headers(port, "system.health", &[]).await;
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["result"]["status"], "ok");
+
+        let host = format!("localhost:{}", port);
+        let resp = rpc_with_headers(port, "system.health", &[("Host", host.as_str())]).await;
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    }
+
+    /// Browsers always send Origin on a WebSocket upgrade, and CORS doesn't
+    /// apply to WebSockets, so the upgrade itself must check it.
+    #[tokio::test]
+    async fn ws_upgrade_checks_origin() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let port = spawn_server().await;
+        let url = format!("ws://127.0.0.1:{}/ws", port);
+
+        let mut evil = url.as_str().into_client_request().unwrap();
+        evil.headers_mut().insert("Origin", "https://evil.example".parse().unwrap());
+        assert!(
+            tokio_tungstenite::connect_async(evil).await.is_err(),
+            "a web page must not open the bridge's WebSocket"
+        );
+
+        let mut safari = url.as_str().into_client_request().unwrap();
+        safari.headers_mut().insert("Origin", SAFARI_ORIGIN.parse().unwrap());
+        let (mut ws, _) = tokio_tungstenite::connect_async(safari)
+            .await
+            .expect("the Safari extension's origin must be able to connect");
+        let _ = ws.close(None).await;
+    }
+
+    /// The health endpoint answers only allowed callers too, so a page can't
+    /// use it to detect that Harbor's bridge is running.
+    #[tokio::test]
+    async fn health_refuses_web_origins() {
+        let port = spawn_server().await;
+        let resp = reqwest::Client::new()
+            .get(format!("http://127.0.0.1:{}/health", port))
+            .header("Origin", "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::FORBIDDEN);
+    }
 }
