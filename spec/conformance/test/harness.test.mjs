@@ -410,3 +410,99 @@ test("Skink's adapter finds a page tool whose name Skink shortened", async () =>
   );
   assert.equal(skinkAdapter.find(tools, { page: 'echo' }), undefined);
 });
+
+// The Harbor runner swaps Firefox's bridge registration for a run. These use a
+// temporary directory in place of the real registration.
+async function swapPlaces(t) {
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'conformance-swap-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = join(dir, 'harbor-conformance-acp-run');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(root);
+  return { dir, root, places: { manifest: join(dir, 'hosts', 'harbor_bridge.json'), stateDir: join(dir, 'state') } };
+}
+
+test('a machine with no bridge registration gets one for the run, and none after', async (t) => {
+  const { readFile, access } = await import('node:fs/promises');
+  const { swapBridge, restoreBridge } = await import('../hosts/harbor.mjs');
+  const { root, places } = await swapPlaces(t);
+  const original = await swapBridge('/build/harbor-bridge', root, places);
+  assert.equal(original, null);
+  const swapped = JSON.parse(await readFile(places.manifest, 'utf8'));
+  assert.equal(swapped.name, 'harbor_bridge');
+  assert.deepEqual(swapped.allowed_extensions, ['harbor@krikorian.co']);
+  assert.ok(swapped.path.startsWith(root));
+  await restoreBridge(original, places);
+  await assert.rejects(access(places.manifest));
+});
+
+test('an existing bridge registration comes back byte for byte', async (t) => {
+  const { readFile, writeFile, mkdir } = await import('node:fs/promises');
+  const { dirname } = await import('node:path');
+  const { swapBridge, restoreBridge } = await import('../hosts/harbor.mjs');
+  const { root, places } = await swapPlaces(t);
+  const text = '{\n  "name": "harbor_bridge",\n  "path": "/installed/harbor-bridge",\n  "type": "stdio",\n  "allowed_extensions": ["harbor@krikorian.co"]\n}\n';
+  await mkdir(dirname(places.manifest), { recursive: true });
+  await writeFile(places.manifest, text);
+  const original = await swapBridge('/build/harbor-bridge', root, places);
+  assert.equal(original, text);
+  assert.ok(JSON.parse(await readFile(places.manifest, 'utf8')).path.startsWith(root));
+  await restoreBridge(original, places);
+  assert.equal(await readFile(places.manifest, 'utf8'), text);
+});
+
+test('a killed run on a machine with no registration is repaired to none', async (t) => {
+  const { access } = await import('node:fs/promises');
+  const { swapBridge, restoreBridge } = await import('../hosts/harbor.mjs');
+  const { root, places } = await swapPlaces(t);
+  await swapBridge('/build/harbor-bridge', root, places);
+  // The run is killed here, so nothing restores. The next run repairs it.
+  const original = await swapBridge('/build/harbor-bridge', root, places);
+  assert.equal(original, null);
+  await restoreBridge(original, places);
+  await assert.rejects(access(places.manifest));
+});
+
+test("Harbor's own model for a run is the scripted model", async (t) => {
+  const { mkdtemp, rm, readFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { writeLlmConfig } = await import('../hosts/harbor.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'conformance-llm-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(await writeLlmConfig(root, 'http://127.0.0.1:4321'), 'utf8'));
+  assert.equal(config.default_model, 'openai:conformance-script');
+  assert.deepEqual(Object.keys(config.providers), ['openai']);
+  assert.equal(config.providers.openai.base_url, 'http://127.0.0.1:4321/v1');
+});
+
+test('a killed run that swapped an existing registration is repaired to it', async (t) => {
+  const { readFile, writeFile, mkdir } = await import('node:fs/promises');
+  const { dirname } = await import('node:path');
+  const { swapBridge, restoreBridge } = await import('../hosts/harbor.mjs');
+  const { root, places } = await swapPlaces(t);
+  const text = '{"name":"harbor_bridge","path":"/installed/harbor-bridge","type":"stdio","allowed_extensions":["harbor@krikorian.co"]}\n';
+  await mkdir(dirname(places.manifest), { recursive: true });
+  await writeFile(places.manifest, text);
+  await swapBridge('/build/harbor-bridge', root, places);
+  // The run is killed here. The next run repairs it, then restores it.
+  const original = await swapBridge('/build/harbor-bridge', root, places);
+  assert.equal(original, text);
+  await restoreBridge(original, places);
+  assert.equal(await readFile(places.manifest, 'utf8'), text);
+});
+
+test('a swapped registration whose backup is gone is left alone, with a clear error', async (t) => {
+  const { readFile, rm } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { swapBridge } = await import('../hosts/harbor.mjs');
+  const { root, places } = await swapPlaces(t);
+  await swapBridge('/build/harbor-bridge', root, places);
+  const swapped = await readFile(places.manifest, 'utf8');
+  await rm(join(places.stateDir, 'harbor_bridge.json.orig'));
+  await assert.rejects(swapBridge('/build/harbor-bridge', root, places), /backup .* is gone/);
+  assert.equal(await readFile(places.manifest, 'utf8'), swapped);
+});
