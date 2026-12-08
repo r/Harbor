@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>window.agent permissions</title>
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>window.agent permissions</h1>
+<p id="status">Loading</p>
+<script>
+// Registers its tools only if the host gives the page window.agent's
+// permission API, so a host without it reports these cases as unsupported.
+(function () {
+  var agent = window.agent;
+  if (!agent || typeof agent.requestPermissions !== 'function' || !agent.permissions) {
+    conformanceStatus('No window.agent permission API');
+    return;
+  }
+  var tools = [
+    {
+      name: 'conformance_agent_capabilities',
+      description: 'Checks the shape of window.agent.capabilities().',
+      execute: function () {
+        var caps = agent.capabilities();
+        var ok = caps && typeof caps.apiVersion === 'string' &&
+          typeof caps.features === 'object' && Array.isArray(caps.scopes) &&
+          caps.scopes.indexOf('model:prompt') !== -1;
+        return ok ? 'caps:ok' : 'caps:bad:' + JSON.stringify(caps);
+      }
+    },
+    {
+      name: 'conformance_agent_request',
+      description: 'Asks the person for the model:prompt scope and reports the answer.',
+      execute: function () {
+        return agent.requestPermissions({ scopes: ['model:prompt'], reason: 'Conformance check' })
+          .then(function (r) {
+            var grant = r.scopes['model:prompt'];
+            return r.granted === true && /^granted-/.test(grant) ? 'perm:granted' : 'perm:' + grant + ':' + r.granted;
+          });
+      }
+    },
+    {
+      name: 'conformance_agent_list',
+      description: "Reports this origin's model:prompt grant from permissions.list().",
+      execute: function () {
+        return agent.permissions.list().then(function (l) {
+          var grant = l.scopes['model:prompt'];
+          return l.origin === location.origin && /^granted-/.test(grant) ? 'list:granted' : 'list:' + grant + ':' + l.origin;
+        });
+      }
+    },
+    {
+      name: 'conformance_agent_malformed',
+      description: 'Calls requestPermissions with no options and reports whether it was refused.',
+      execute: function () {
+        // Neither spec says which error yet, only that a malformed call can't succeed.
+        return agent.requestPermissions().then(
+          function () { return 'malformed:resolved'; },
+          function (e) { return 'malformed:rejected:' + (e && e.name); }
+        );
+      }
+    }
+  ];
+  tools.reduce(function (done, tool) {
+    tool.inputSchema = { type: 'object', properties: {} };
+    tool.annotations = { readOnlyHint: true };
+    return done.then(function () { return conformanceRegister(tool); });
+  }, Promise.resolve()).then(
+    function () { conformanceStatus('Registered the window.agent tools'); },
+    function (e) { conformanceStatus('Failed: ' + e.message); }
+  );
+})();
+</script>
+</body>
+</html>

@@ -45,7 +45,10 @@ export const CASES = [
     steps: [
       { open: '/nav-a.html' },
       { page: 'conformance_nav_a', expect: 'nav:a' },
-      { open: '/nav-b.html' },
+      // The page goes to nav-b.html itself, in the same tab or pane. Opening
+      // nav-b.html with the host's open tool wouldn't test navigation on a
+      // host whose open makes a new tab: the new tab never had nav-a's tools.
+      { page: 'conformance_nav_go', expect: 'nav:going' },
       { page: 'conformance_nav_b', expect: 'nav:b' },
       { gone: { page: 'conformance_nav_a' } },
     ],
@@ -70,6 +73,25 @@ export const CASES = [
     title: "The site's /.well-known/agent-guide.json reaches the agent",
     unsupportedIfMissing: '/.well-known/agent-guide.json',
     steps: [{ open: '/' }, { seen: 'guide-marker-7f3a' }],
+  },
+  {
+    id: 'agent-capabilities',
+    title: 'window.agent.capabilities() reports the API version, features and scopes',
+    unsupportedIfMissing: 'window.agent',
+    steps: [{ open: '/agent.html' }, { page: 'conformance_agent_capabilities', expect: 'caps:ok' }],
+  },
+  {
+    // The runner plays the person and grants the request, so the answers it
+    // checks are the ones a granted site should see.
+    id: 'agent-permissions',
+    title: 'A page asks for a scope with requestPermissions() and sees it in permissions.list()',
+    unsupportedIfMissing: 'window.agent.requestPermissions()',
+    steps: [
+      { open: '/agent.html' },
+      { page: 'conformance_agent_malformed', expect: 'malformed:rejected' },
+      { page: 'conformance_agent_request', expect: 'perm:granted' },
+      { page: 'conformance_agent_list', expect: 'list:granted' },
+    ],
   },
   {
     id: 'page-apis',

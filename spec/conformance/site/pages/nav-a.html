@@ -17,7 +17,18 @@ conformanceRegister({
   inputSchema: { type: 'object', properties: {} },
   annotations: { readOnlyHint: true },
   execute: function () { return 'nav:a'; }
-}).then(function () { conformanceStatus('Registered conformance_nav_a'); },
+}).then(function () {
+  return conformanceRegister({
+    name: 'conformance_nav_go',
+    description: 'Answers nav:going, then this page goes to nav-b.html.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    execute: function () {
+      setTimeout(function () { location.href = '/nav-b.html'; }, 100);
+      return 'nav:going';
+    }
+  });
+}).then(function () { conformanceStatus('Registered conformance_nav_a and conformance_nav_go'); },
         function (e) { conformanceStatus('Failed: ' + e.message); });
 </script>
 </body>

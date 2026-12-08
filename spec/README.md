@@ -276,7 +276,7 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 
 | Implementation | Platform | Status |
 |----------------|----------|--------|
-| **[Harbor](../)** | Firefox, Chrome | Working implementation |
+| **[Harbor](../)** | Firefox, Chrome | Working implementation. See [conformance results](conformance/#results). |
 | **[Skink](https://github.com/samuelcole/goose/tree/skink)** | Desktop app (built on goose) | WebMCP and site MCP servers; `window.agent` and Harbor's Prompt API not yet. See [conformance results](conformance/#results). |
 
 ---

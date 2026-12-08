@@ -11,9 +11,12 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CASES } from '../cases.mjs';
-import { caseTag, samePage, startModel } from '../model.mjs';
+import { caseTag, startModel } from '../model.mjs';
+import { skinkAdapter } from './skinkAdapter.mjs';
 import { startSite } from '../site/server.mjs';
 import { printMatrix } from '../report.mjs';
+
+export { skinkAdapter };
 
 const SKINK = arg('--skink') ?? process.env.SKINK_REPO;
 if (typeof SKINK !== 'string') {
@@ -24,31 +27,6 @@ const { chromium } = createRequire(join(DESKTOP, 'package.json'))('@playwright/t
 const CASE_TIMEOUT_MS = 120_000;
 const APP_START_TIMEOUT_MS = 180_000;
 
-// What goose sees from Skink: the pane's tools under the "pages" extension,
-// a page's own tools folded under "<host> page", and the site's server as
-// its own "site_<host>" extension.
-export const skinkAdapter = {
-  host: 'skink',
-  find(tools, step) {
-    if (step.open) return tools.find((n) => n === 'webpane_open' || n.endsWith('__webpane_open'));
-    const pageTool = step.page ?? step.report;
-    if (pageTool) return tools.find((n) => n.endsWith(`page__${pageTool}`));
-    if (step.server)
-      return tools.find((n) => n.startsWith('site_') && n.endsWith(`__${step.server}`));
-    return undefined;
-  },
-  openArgs: (url) => ({ url }),
-  // webpane_open answers with the page it reached, as JSON; anything else
-  // (a refusal, a cancellation, an error) means the page didn't open.
-  opened(text, url) {
-    try {
-      const page = JSON.parse(text);
-      return samePage(page.url, url) && !(page.status >= 400);
-    } catch {
-      return false;
-    }
-  },
-};
 
 function arg(name) {
   const index = process.argv.indexOf(name);
@@ -90,8 +68,9 @@ async function mainWindow(browser, deadline) {
   throw new Error('The app never showed a chat input');
 }
 
-// Opening a site asks the user first. The conformance run is the user, and
-// grants it, so every case starts from "the user said yes".
+// Opening a site asks the user first, and so does a site asking to use your
+// agent. The conformance run is the user, and grants both, so every case
+// starts from "the user said yes".
 function grantSitesWhileRunning(page) {
   let running = true;
   (async () => {
@@ -102,6 +81,13 @@ function grantSitesWhileRunning(page) {
           await page
             .getByRole('button', { name: 'Always', exact: true })
             .first()
+            .click({ timeout: 2000 });
+        }
+        // A site asking to use your agent (window.agent.requestPermissions).
+        const agentPrompt = page.locator('[data-testid="agent-grant-prompt"]');
+        if (await agentPrompt.count()) {
+          await agentPrompt
+            .getByRole('button', { name: 'This session', exact: true })
             .click({ timeout: 2000 });
         }
       } catch {
@@ -175,6 +161,8 @@ async function main() {
   if (!goose) throw new Error('Set GOOSE_BINARY to the goose binary the app should run.');
   const only = typeof arg('--only') === 'string' ? arg('--only').split(',') : null;
   const cases = only ? CASES.filter((c) => only.includes(c.id)) : CASES;
+  const unknown = (only ?? []).filter((id) => !CASES.some((c) => c.id === id));
+  if (unknown.length) throw new Error(`No such case: ${unknown.join(', ')}`);
 
   const root = await mkdtemp(join(tmpdir(), 'skink-conformance-'));
   const gooseRoot = join(root, 'goose');
