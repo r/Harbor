@@ -247,20 +247,20 @@ if (!domContentLoadedFired) {
 // Types
 // =============================================================================
 
-type PermissionScope =
-  | 'model:prompt'
-  | 'model:tools'
-  | 'mcp:tools.list'
-  | 'mcp:tools.call'
-  | 'mcp:servers.register'
-  | 'browser:activeTab.read'
-  | 'browser:activeTab.interact'
-  | 'browser:activeTab.screenshot'
-  | 'browser:tabs.create'
-  | 'browser:tabs.read'
-  | 'browser:navigate'
-  | 'web:fetch'
-  | 'chat:open';
+/**
+ * Every scope Harbor knows, in the order `capabilities()` reports them. The
+ * background's list is `SCOPE_DESCRIPTIONS` in policy/permissions.ts; a test
+ * keeps the two the same.
+ */
+const PERMISSION_SCOPES = [
+  'model:prompt', 'model:tools',
+  'mcp:tools.list', 'mcp:tools.call', 'mcp:servers.register',
+  'browser:activeTab.read', 'browser:activeTab.interact', 'browser:activeTab.screenshot',
+  'browser:tabs.create', 'browser:tabs.read', 'browser:navigate',
+  'web:fetch', 'chat:open',
+] as const;
+
+type PermissionScope = typeof PERMISSION_SCOPES[number];
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -2665,6 +2665,45 @@ type McpRegisterOptions = {
 };
 type McpRegisterResult = { success: boolean; serverId?: string; tools?: string[]; error?: { code: string; message: string } };
 
+/**
+ * Checks `RequestPermissionsOptions` (the explainer's WebIDL:
+ * `required sequence<PermissionScope> scopes`, `DOMString reason`,
+ * `sequence<DOMString> tools`). A malformed call rejects with `TypeError`
+ * before anything reaches Harbor. Harbor is stricter than WebIDL's
+ * conversions in two ways: an empty `scopes` asks for nothing and is
+ * refused, and a `reason` or `tools` entry that isn't a string is refused
+ * rather than turned into one. Returns only the known fields.
+ */
+function checkRequestPermissionsOptions(options: unknown): {
+  scopes: PermissionScope[];
+  reason?: string;
+  tools?: string[];
+} {
+  if (!options || typeof options !== 'object') {
+    throw new TypeError('requestPermissions needs an options object with a scopes list');
+  }
+  const { scopes, reason, tools } = options as Record<string, unknown>;
+  if (!Array.isArray(scopes) || scopes.length === 0) {
+    throw new TypeError('requestPermissions needs a non-empty scopes list');
+  }
+  for (const scope of scopes) {
+    if (!(PERMISSION_SCOPES as readonly unknown[]).includes(scope)) {
+      throw new TypeError(`requestPermissions was given an unknown scope: ${String(scope)}`);
+    }
+  }
+  if (reason !== undefined && typeof reason !== 'string') {
+    throw new TypeError('requestPermissions reason must be a string');
+  }
+  if (tools !== undefined && (!Array.isArray(tools) || !tools.every((t) => typeof t === 'string'))) {
+    throw new TypeError('requestPermissions tools must be a list of strings');
+  }
+  return {
+    scopes: [...scopes] as PermissionScope[],
+    ...(reason !== undefined ? { reason } : {}),
+    ...(tools !== undefined ? { tools: [...tools] as string[] } : {}),
+  };
+}
+
 // =============================================================================
 // window.agent Implementation
 // =============================================================================
@@ -2675,7 +2714,7 @@ const agentApi = Object.freeze({
     reason?: string;
     tools?: string[];
   }): Promise<PermissionGrantResult> {
-    return sendRequest<PermissionGrantResult>('agent.requestPermissions', options);
+    return sendRequest<PermissionGrantResult>('agent.requestPermissions', checkRequestPermissionsOptions(options));
   },
 
   permissions: Object.freeze({
@@ -2743,13 +2782,7 @@ const agentApi = Object.freeze({
         sessions: true,
         modelContext: true,
       },
-      scopes: [
-        'model:prompt', 'model:tools',
-        'mcp:tools.list', 'mcp:tools.call', 'mcp:servers.register',
-        'browser:activeTab.read', 'browser:activeTab.interact', 'browser:activeTab.screenshot',
-        'browser:tabs.create', 'browser:tabs.read', 'browser:navigate',
-        'web:fetch', 'chat:open',
-      ],
+      scopes: [...PERMISSION_SCOPES],
     };
   },
 

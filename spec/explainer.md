@@ -672,6 +672,8 @@ agent.requestPermissions(options: {
 | `reason` | `string` | Human-readable explanation shown in prompt |
 | `tools` | `string[]` | Specific tools to request (for `mcp:tools.call`) |
 
+**Malformed calls reject with `TypeError`**, before anything is asked of the person: options missing or not an object; `scopes` missing, not an array, empty, or naming a scope the host doesn't know; `reason` present and not a string; or `tools` present and not an array of strings.
+
 **Returns:**
 ```typescript
 {
@@ -1129,8 +1131,15 @@ enum PermissionScope {
   "model:tools",
   "mcp:tools.list",
   "mcp:tools.call",
+  "mcp:servers.register",
   "browser:activeTab.read",
-  "web:fetch"
+  "browser:activeTab.interact",
+  "browser:activeTab.screenshot",
+  "browser:tabs.create",
+  "browser:tabs.read",
+  "browser:navigate",
+  "web:fetch",
+  "chat:open"
 };
 
 enum PermissionGrant {
