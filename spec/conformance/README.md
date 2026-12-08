@@ -67,7 +67,7 @@ node spec/conformance/hosts/harbor.mjs --path acp --out report-acp.json
 - goose is `goose` on your `PATH`, or `--goose /path/to/goose`. harbor-mcp is found in `bridge-rs/target/`, or pass `--harbor-mcp /path/to/harbor-mcp`.
 - The runner turns on "Let your agent open and use pages" in the test profile's sidebar, as the person would.
 - Harbor's own model is the scripted one too. The bridge gets a temporary `llm.json` (`HARBOR_LLM_CONFIG`) whose only model is the scripted model, so a page's `LanguageModel` gets the same answers on every machine, whatever models it has (Apple's on-device model, say), and your own Harbor settings are never read.
-- `--path outside` puts the bridge's agent socket in a temporary directory (`HARBOR_AGENT_SOCKET`) instead of `~/.harbor/agent.sock`. goose's data directories are temporary on both paths.
+- Nothing goes in your `~/.harbor`: the bridge's agent socket (`HARBOR_AGENT_SOCKET`) and its data directory (`HARBOR_DATA_DIR`: ACP working directories, OAuth tokens) are temporary, as are goose's data directories.
 - On both paths the run grants Harbor's permission prompts for `model:prompt`, `model:tools` and `mcp:servers.register`, as the person would. A prompt for any other scope is left unanswered and fails the run.
 - `--path acp` gives the bridge a temporary `acp.json` naming only goose (`HARBOR_ACP_CONFIG`), never yours.
 - Those overrides need this checkout's bridge, so on both paths the bridge registration points at a wrapper for `bridge-rs/target/release/harbor-bridge` (or `--bridge`) for the run. A machine without Harbor installed gets a registration for the run and none after. It's shared by every Firefox on the machine, so don't start another Firefox with Harbor during a run. It's restored byte for byte when the run ends, even on Ctrl-C, and the next run repairs one killed outright. One run at a time.
@@ -77,7 +77,7 @@ node spec/conformance/hosts/harbor.mjs --path acp --out report-acp.json
 
 ### Harbor
 
-Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile, with Harbor's extension and bridge at `c2b6fc1a` on both paths, whose own model is the scripted one.
+Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile, with Harbor's extension and bridge at `0479aa7f` on both paths, whose own model is the scripted one.
 
 | Case | Harbor (outside) | Harbor (acp) |
 | --- | --- | --- |
