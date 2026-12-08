@@ -16,48 +16,40 @@ config/
 
 ### 1. Build Credentials (`build.env`)
 
-**Used during**: Build and release process  
+**Used during**: Signing and publishing a packaged release  
 **Who sets these**: Project maintainer  
 **Examples**: Mozilla AMO keys, Apple signing certificates
 
-These are used to sign and publish Harbor. Not shipped with the app.
+The packaging scripts under `installer/` (`installer/firefox/build-pkg.sh`, `installer/chrome/build-pkg.sh`) source their own `installer/credentials.env` (see `installer/credentials.env.example`) for these, not this file. `config/build.env` isn't read by any script in this repo today; treat the fields it describes as documentation of what a release needs, not a working build input.
 
 ### 2. OAuth Provider Credentials (`oauth.env`)
 
-**Used during**: Build (baked into app) and runtime  
+**Used during**: Runtime, by the Rust bridge  
 **Who sets these**: Project maintainer (defaults), Users (overrides)  
 **Examples**: Google Client ID, GitHub Client ID
 
-These enable Harbor's "clientIdSource: harbor" feature where Harbor handles OAuth on behalf of MCP servers. The official release includes Harbor's OAuth credentials. Users can override with their own.
+These enable Harbor to supply its own OAuth client credentials for an MCP server's OAuth flow (`google` and `github` today — `bridge-rs/src/oauth/mod.rs`), instead of each person registering their own app. The bridge reads them from `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` and `HARBOR_GITHUB_CLIENT_ID`/`HARBOR_GITHUB_CLIENT_SECRET` in its process environment, or from `~/.harbor/oauth_credentials.json`. Nothing in this repo sources `config/oauth.env` automatically; `source` it yourself (or export the variables another way) before starting the bridge.
 
 ### 3. Runtime Settings (`~/.harbor/config.env`)
 
-**Used during**: Runtime only  
-**Who sets these**: End users  
-**Location**: `~/.harbor/config.env` (not in repo)  
-**Examples**: Custom OAuth credentials, feature flags
-
-Users can override any baked-in setting.
+Documents the same environment variables a user could set to override the maintainer's defaults. Nothing in this repo reads `~/.harbor/config.env` itself; set the variables in your own shell or process manager.
 
 ## Setup for Developers
 
 ```bash
-# 1. Copy example files
-cp config/build.env.example config/build.env
+# 1. Copy the file you need and fill in your credentials
 cp config/oauth.env.example config/oauth.env
 
-# 2. Fill in your credentials
-# (see instructions in each file)
-
-# 3. Build will automatically load these
-npm run build
+# 2. Load it into your shell before building or running the bridge
+set -a && source config/oauth.env && set +a
+cd bridge-rs && cargo run
 ```
 
 ## Security Notes
 
 - `*.env` files in this directory are gitignored
 - Never commit actual credentials
-- OAuth client IDs are not secrets (PKCE flow)
+- OAuth client IDs aren't generally treated as secrets (Google's flow here also uses PKCE; GitHub's doesn't support PKCE, so treat its client ID the same as its secret)
 - OAuth client secrets should be treated carefully
 - See each `.example` file for specific guidance
 

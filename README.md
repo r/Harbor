@@ -132,10 +132,12 @@ await window.agent.requestPermissions({
 });
 ```
 
-**Feature Flags:** Some APIs are gated. Users enable them in the sidebar:
-- `toolCalling` — Enables `agent.run()` for autonomous tasks
-- `browserInteraction` — Enables click/fill/scroll automation
-- `browserControl` — Enables tab management and navigation
+**Feature Flags:** Some APIs are gated. Users enable them in the sidebar's "Browser agent capabilities" panel:
+- `textGeneration` — Enables `LanguageModel` and the writing-assistance APIs (on by default)
+- `toolCalling` — Enables `agent.run()` for autonomous tasks (on by default)
+- `toolAccess` — Enables `agent.mcp.register()`, a site registering its own MCP server (on by default)
+- `browserInteraction` — Enables click/fill/scroll automation (off by default)
+- `browserControl` — Enables tab management and navigation (off by default)
 
 → **[Feature Flags Reference](docs/WEB_AGENTS_API.md#feature-flags)**
 
@@ -165,7 +167,7 @@ await window.agent.requestPermissions({
                                 ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                      RUST BRIDGE                                 │
-│  • LLM provider connections    • Native MCP servers             │
+│  • LLM provider connections    • JS MCP servers (QuickJS)       │
 │  • Ollama/OpenAI/Anthropic     • OAuth flows                    │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -221,20 +223,6 @@ harbor/
 ├── mcp-servers/        # Built-in MCP servers (WASM, JS)
 └── installer/          # Packaging scripts, including the Safari app build
 ```
-
----
-
-## Known Limitations
-
-This is version 0.1.0, released as a conversation starter. Some features are still in development:
-
-- **Streaming abort**: Canceling streaming requests is not yet fully implemented
-- **Address bar parsing**: LLM-based argument parsing for omnibox commands is placeholder
-- **Permission granularity**: Origin-level permission checks are basic; more fine-grained controls planned
-- **Safari support**: Experimental; code is in the repo but not fully tested
-- **Function calling**: Native tool/function calling in the bridge uses response parsing (proper function calling planned)
-
-See individual TODO comments in the source for specific implementation notes.
 
 ---
 
