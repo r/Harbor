@@ -21,6 +21,13 @@ describe('Web Agent API mock', () => {
     mock.uninstall();
   });
 
+  it('requestPermissions rejects a malformed call with TypeError, as Harbor does', async () => {
+    const malformed = [undefined, {}, { scopes: [] }, { scopes: ['not:a-scope'] }, { scopes: ['model:prompt'], reason: 7 }, { scopes: ['mcp:tools.call'], tools: 'a/b' }];
+    for (const options of malformed) {
+      await expect(globalThis.agent.requestPermissions(options)).rejects.toBeInstanceOf(TypeError);
+    }
+  });
+
   it('requestPermissions returns granted when grantAll() was called', async () => {
     const result = await globalThis.agent.requestPermissions({
       scopes: ['model:prompt'],
