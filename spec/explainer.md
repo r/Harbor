@@ -1164,9 +1164,7 @@ request is sent, and the response is withheld if it's the device's own loopback 
 a local-network address. A redirect is followed and re-checked only at the final
 URL it lands on — by then the request to that address has already gone out, and
 Harbor can't see or check any intermediate hop; withholding the response only keeps
-the page from reading the reply. Credentials (cookies) are never sent. This
-replaces Harbor's earlier "reserved, not implemented" `web:fetch` — the scope is
-implemented and gated like any other.
+the page from reading the reply. Credentials (cookies) are never sent.
 
 ##### `agent.browser.tabs`
 
