@@ -43,8 +43,10 @@ to this document, and `docs/WEB_AGENTS_API.md` for their full shape.
   scroll, screenshot}`.
 - `window.agent.browser.{navigate, fetch}` (active tab); `tabs.list()` (every open
   tab, in every window, on every origin); and `tabs.{create, close}` /
-  `tab.{readability, getHtml, waitForLoad}` for tabs this origin created. A created
-  tab is addressable only while it shows a page on the opener's origin.
+  `tab.{readability, getHtml, waitForLoad}` for tabs this origin created.
+  `tab.readability()` and `tab.getHtml()` also require the tab to still be
+  showing a page on the opener's origin; `tabs.close()` and `tab.waitForLoad()`
+  check only that this origin created the tab, not its current page.
 - `window.agent.sessions.{create, get, list, terminate}` with explicit
   capability bounds and budgets.
 - `window.agent.mcp.{discover, register, unregister}`,
@@ -258,7 +260,13 @@ below and the summary table for which flag applies.
 This section formally defines the permission scopes proposed by Harbor. Each
 **User-Facing Description** below is the exact `title` Harbor's permission prompt
 shows for that scope, and each **Risk Level** is its exact `risk`, both from
-`policy/permissions.ts`'s `SCOPE_DESCRIPTIONS`.
+`policy/permissions.ts`'s `SCOPE_DESCRIPTIONS` — this is what the built-in model
+shows. When the person has selected their own agent over ACP, `model:prompt` and
+`model:tools` show different wording instead: a merged row reading "This site's AI
+requests go to *agent name*, your own agent" (medium risk), since once an agent is
+picked it can always reach its own tools to answer a prompt, so the two scopes carry
+the same risk (`policy/agent-consent-copy.ts`). Every other scope's wording is
+unchanged either way.
 
 ### 1. `model:prompt`
 
@@ -1047,8 +1055,9 @@ interface BrowserElement {
 }
 ```
 
-There is no `checked` or `rect` — a page checking whether a checkbox is checked
-reads the element's `value`, or queries the page itself.
+There is no `checked` or `rect`. For a checkbox or radio input, `value` is the
+element's `value` attribute (typically `"on"`, not whether it's checked) — a page
+that needs a checkbox's checked state queries the page itself.
 
 **Permission Required:** `browser:activeTab.read`
 
@@ -1150,10 +1159,14 @@ agent.browser.fetch(url: string, options?: RequestInit): Promise<{
 **Permission Required:** `web:fetch`
 **Feature Flag Required:** `browserControl`
 
-Only `http:`/`https:` URLs are allowed. Requests to the device's own loopback and
-local-network addresses are blocked, including after a redirect; credentials
-(cookies) are never sent. This replaces Harbor's earlier "reserved, not implemented"
-`web:fetch` — the scope is implemented and gated like any other.
+Only `http:`/`https:` URLs are allowed. The requested URL is checked before the
+request is sent, and the response is withheld if it's the device's own loopback or
+a local-network address. A redirect is followed and re-checked only at the final
+URL it lands on — by then the request to that address has already gone out, and
+Harbor can't see or check any intermediate hop; withholding the response only keeps
+the page from reading the reply. Credentials (cookies) are never sent. This
+replaces Harbor's earlier "reserved, not implemented" `web:fetch` — the scope is
+implemented and gated like any other.
 
 ##### `agent.browser.tabs`
 
@@ -1166,16 +1179,20 @@ agent.browser.tabs.close(tabId: number): Promise<boolean>
 ```
 
 `list()` returns every open tab, in every window, on every origin — not just tabs
-this origin created — with each one's `canControl` set to whether this origin can
-act on it (the tabs it created with `create()`, while they're still on this
-origin). `create()` opens a new tab this origin then owns, and `close()` can only
-close one it owns. `list()` needs `browser:tabs.read`; `create()` and `close()` need
-`browser:tabs.create`. All three need `browserControl`.
+this origin created — with each one's `canControl` set to whether this origin
+created it with `create()` *and* it's still showing a page on that origin.
+`create()` opens a new tab this origin then owns. `close()`, unlike `canControl`,
+only checks that this origin created the tab — it works even after the tab has
+navigated elsewhere. `list()` needs `browser:tabs.read`; `create()` and `close()`
+need `browser:tabs.create`. All three need `browserControl`.
 
 ##### `agent.browser.tab`
 
-Operations on a tab this origin created with `tabs.create()`. Addressable only
-while it still shows a page on the opener's origin.
+Operations on a tab this origin created with `tabs.create()`.
+`readability()` and `getHtml()` also require the tab to still be showing a page on
+the opener's origin, failing with `ERR_PERMISSION_DENIED` otherwise; `waitForLoad()`
+only checks that this origin created the tab, regardless of what page it currently
+shows.
 
 ```typescript
 agent.browser.tab.readability(tabId: number): Promise<{ url: string; title: string; text: string }>
@@ -1282,7 +1299,9 @@ agent.chat.close(chatId: string): Promise<{ success: boolean }>
 ```
 
 `open()` needs `chat:open` and, since messages sent through it are the origin's
-prompts, `model:prompt`.
+prompts, `model:prompt`. On the person's own agent over ACP, an open chat holds a
+per-site agent slot too, counted together with `agent.run()` and every open text
+session (see [Rate Limiting](#rate-limiting), below).
 
 ---
 
@@ -1300,7 +1319,7 @@ agent.run(options: AgentRunOptions): AsyncIterable<RunEvent>
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `task` | `string` | — | The task description / user request |
-| `maxToolCalls` | `number` | `5` | Maximum tool invocations for the whole run, including several in one model turn. A turn whose tool calls are denied also counts as one. |
+| `maxToolCalls` | `number` | `5` | Maximum calls to the tools Harbor offers for the whole run, including several in one model turn. A turn whose tool calls are denied also counts as one. On the person's own agent over ACP, this caps only calls to the site's own tools reaching the agent through Harbor's MCP endpoint — calls the agent makes to its own tools, outside Harbor, don't count. |
 | `systemPrompt` | `string` | — | Instructions for the agent, ahead of the task |
 
 On Harbor's built-in model, the agent is offered every tool the site may use: the
@@ -2022,7 +2041,7 @@ partial interface Document {
 | **Malicious website abusing AI** | All operations require explicit user consent |
 | **Unauthorized tool access** | Tools are namespaced; users can allowlist specific tools per-origin, on Harbor's built-in model. On the person's own agent (ACP), the allowlist doesn't apply — the agent uses its own tools and memory, not Harbor's installed-tool list |
 | **Data exfiltration via AI** | No automatic data sharing; content must be explicitly passed to prompts |
-| **Prompt injection attacks** | Assumed to succeed sometimes. Limited by scope: a page's session reaches only its own history and the tools the user allowed for that origin. Confirmation before irreversible tool calls is planned. See [Against Prompt Injection](security-privacy.md#against-prompt-injection) |
+| **Prompt injection attacks** | Assumed to succeed sometimes. Limited by scope: a page's session reaches only its own history, and — on Harbor's built-in model — only the tools the user allowed for that origin; on the person's own agent (ACP) the allowlist doesn't apply, and the agent can reach whatever tools and memory it already has in its own setup. Confirmation before irreversible tool calls is planned. See [Against Prompt Injection](security-privacy.md#against-prompt-injection) |
 | **Cross-origin attacks** | Permissions strictly scoped to origin |
 | **Session hijacking** | Session IDs are origin-bound and validated on each request |
 
@@ -2037,13 +2056,14 @@ partial interface Document {
 │     └─► postMessage to the content script, over the page's own port   │
 │                                                                        │
 │  2. Content Script                                                     │
-│     └─► Validates message format and forwards it, unchanged, to the   │
-│         Background Script over browser.runtime.Port                   │
+│     └─► Validates message format and adds its own `window.location`   │
+│         origin to it, then forwards it to the Background Script over  │
+│         browser.runtime.Port                                          │
 │                                                                        │
 │  3. Background Script                                                  │
-│     └─► Takes the origin from the connecting port's own sender info   │
-│         (never from the message) — a page or compromised content      │
-│         script can't forge it                                        │
+│     └─► Ignores the origin field the content script attached (easy    │
+│         for a compromised content script to forge) and takes the      │
+│         origin from the connecting port's own sender info instead     │
 │     └─► Checks DENY grants → Reject immediately                       │
 │     └─► Checks ALWAYS grants → Proceed                                │
 │     └─► Checks ONCE grants → Check expiry & tab → Proceed/Reject     │
@@ -2062,8 +2082,8 @@ To prevent runaway agent loops or abuse:
 
 | Limit | Default | Purpose |
 |-------|---------|---------|
-| `maxToolCalls` (per `agent.run()` call, page-set) | 5 | Prevent infinite tool loops in one run |
-| Live ACP agent processes per site origin — a running `agent.run()`, and every open text session on the person's own agent (`LanguageModel`, `agent.sessions`, and any of `Summarizer`/`Writer`/`Rewriter`/`Proofreader`/`Translator`/`LanguageDetector`), counted together | 2 | Keep one site from monopolizing the person's agent |
+| `maxToolCalls` (per `agent.run()` call, page-set; on ACP, Harbor-offered site/page tool calls only, not the agent's own tool use) | 5 | Prevent infinite tool loops in one run |
+| Live ACP agent processes per site origin — a running `agent.run()`, an open `agent.chat.open()`, and every open text session on the person's own agent (`LanguageModel`, `agent.sessions`, and any of `Summarizer`/`Writer`/`Rewriter`/`Proofreader`/`Translator`/`LanguageDetector`), counted together | 2 | Keep one site from monopolizing the person's agent |
 | An outside agent's own page-tool calls (`harbor-mcp`, per agent) | 60/minute | Prevent runaway use of `open_page`/`call_page_tool` |
 | An outside agent's own page-tool calls (`harbor-mcp`, all agents together) | 120/minute | Same, across every agent reaching Harbor from outside the browser |
 
@@ -2128,7 +2148,7 @@ Implementations SHOULD adhere to these principles:
 | Permissions and tool allowlists | `browser.storage.local` | Until revoked | Remember user choices |
 | `LanguageModel` session history | In-memory | Until the session is destroyed | Multi-turn conversation |
 | Agent turn records (Activity): site, API, a truncated prompt (first 4,000 characters), the agent's tool calls (title and kind, up to 100 per turn) and the outcome | `browser.storage.local` | Newest 200 turns | Let the person see what their own agent did for a site, since the site decides what (if anything) to show |
-| Policy audit log: origin, action, resource identifiers, effect, matched rule, labels | In-memory ring buffer (5,000 entries), with optional persistence | Rolls off oldest-first | Activity feed, the watchdog, the "Why?" trace |
+| Policy audit log: origin, action, resource identifiers, effect, matched rule, labels | In-memory ring buffer (5,000 entries) only — nothing is persisted | Rolls off oldest-first, and is lost on restart | Activity feed, the watchdog, the "Why?" trace |
 
 A turn on the person's own agent (`LanguageModel`, `agent.sessions`, `agent.run()`,
 or any of `Summarizer`/`Writer`/`Rewriter`/`Proofreader`/`Translator`/
@@ -2179,7 +2199,8 @@ Harbor uses a multi-process architecture:
 │  • ACP agent process management                                  │
 │  • Apple on-device model helper (macOS arm64)                    │
 │  • LLM provider abstraction (Ollama, OpenAI, Anthropic, ...)      │
-│  • Chat orchestration                                            │
+│  • JS MCP server sandbox (QuickJS)                                │
+│  • llm.chat / llm.chat_stream calls                               │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -2213,17 +2234,21 @@ The Rust bridge spawns OS child processes for the person's own ACP agents
 (goose, Claude Code, Codex, or another Agent Client Protocol agent — see
 `bridge-rs/src/acp/`), and, on macOS on Apple silicon, a bundled Swift helper
 (`harbor-apple-model`) to reach the on-device Apple model
-(`bridge-rs/src/llm/apple.rs`). Nothing else is spawned: every other LLM provider
-(Ollama, OpenAI, Anthropic, and so on) is reached over the network from the bridge
-itself. Installed and site-registered MCP servers are not separate OS
-processes:
+(`bridge-rs/src/llm/apple.rs`). The bridge also shells out to two short-lived
+utilities rather than long-running processes: a login shell to resolve an agent
+command's path (`acp/resolve.rs`), and `/bin/kill` to terminate a departed agent's
+process group (`acp/mod.rs`). Every other LLM provider (Ollama, OpenAI, Anthropic,
+and so on) is reached over the network from the bridge itself. Installed and
+site-registered MCP servers are not separate OS processes:
 
 - Servers compiled to WebAssembly run inside the extension itself, in a WASI-based
   sandbox with limited syscalls (`extension/src/wasm/`; see `ARCHITECTURE.md`'s "WASM
   Runtime" section).
-- Servers written in JavaScript run in the extension's own sandboxed JS runtime
-  (`extension/src/js-runtime/`, `bridge-rs/src/js/sandbox.rs`'s capability-based
-  sandboxing).
+- Servers written in JavaScript run in the bridge's own QuickJS sandbox
+  (`bridge-rs/src/js/`), with controlled network/filesystem access
+  (`bridge-rs/src/js/sandbox.rs`). The extension's own in-browser worker
+  (`extension/src/js-runtime/`) only runs the built-in `echo-js` server, as a
+  fallback when the bridge isn't connected.
 - Remote installed servers, and a site's own registered server
   (`agent.mcp.register()`), are reached over SSE, WebSocket or streamable HTTP — a
   network connection, not a spawned process.
@@ -2477,7 +2502,7 @@ const results = await memory.search('user preferences');
 
 ## Relationship to the Prompt API
 
-Text generation isn't a Harbor-specific surface that merely resembles the [Prompt API](https://webmachinelearning.github.io/prompt-api/): `LanguageModel` **is** the Prompt API, as Harbor implements it. The same page code that runs against Harbor runs, unmodified, against any browser that ships `LanguageModel` natively — Harbor only defines the global when one doesn't already exist. See [LanguageModel (Prompt API)](#languagemodel-prompt-api) for the handful of places Harbor's implementation falls short of the spec today (no image/audio, no `tools`, best-effort `responseConstraint`), and for the one addition that isn't in the spec at all: `create()` asking for the person's consent itself.
+Text generation isn't a Harbor-specific surface that merely resembles the [Prompt API](https://webmachinelearning.github.io/prompt-api/): `LanguageModel` **is** the Prompt API, as Harbor implements it. The same page code that runs against Harbor runs, unmodified, against any browser that ships `LanguageModel` natively — Harbor defines the global only when the browser doesn't already have one, except in Chrome: Chrome does ship its own, and Harbor replaces it there when the person chose a backend other than Chrome's built-in model. See [LanguageModel (Prompt API)](#languagemodel-prompt-api) for the handful of places Harbor's implementation falls short of the spec today (no image/audio, no `tools`, best-effort `responseConstraint`), and for the one addition that isn't in the spec at all: `create()` asking for the person's consent itself.
 
 The same is true of `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator` and `LanguageDetector`: real Web IDL implementations of the [Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/), the [Proofreader API](https://webmachinelearning.github.io/proofreader-api/) draft and the [Translation API](https://github.com/webmachinelearning/translation-api) draft, running on the same backend `LanguageModel` does and sharing its `model:prompt` grant. See [docs/WEB_AGENTS_API.md](../docs/WEB_AGENTS_API.md#writing-assistance-proofreader-and-translation-apis) for their shape and limits.
 
@@ -2550,7 +2575,7 @@ Websites can declare MCP server availability via HTML `<link>` elements. Harbor 
 | `agent.chat.open(options)` | Open browser chat UI with config |
 | `agent.chat.close(chatId)` | Close the chat UI (`chatId` required) |
 
-Registering is when a site's tools start reaching the person's agent, so it needs `mcp:servers.register` and goes through the implementer's permission checks before any connection. In Harbor, the server's URL must be on the registering page's own origin, or a loopback address registered from a loopback page — a page can't point Harbor at a third party's server. A registered server lasts as long as the page that registered it, and only that page's calls see its tools. Harbor's own agent offers them under the site's tool grants, named `site:<host>:<name>/<tool>`. A person's own ACP agent never gets the server's URL directly: it reaches the same tools through Harbor's own MCP endpoint, alongside the page's tools, under the same per-call policy checks and audit.
+Registering is when a site's tools start reaching the person's agent, so it needs `mcp:servers.register` and goes through the implementer's permission checks before any connection. In Harbor, the server's URL must be on the registering page's own origin, or a loopback address registered from a loopback page — a page can't point Harbor at a third party's server. A registered server lasts until its tab navigates away from the registering origin, or closes — not tied to the page's own document lifetime beyond that. Harbor's own built-in model offers its tools (named `site:<host>:<name>/<tool>`) under the same gate as the page's own tools: no tool grant or allowlist, just a policy check per call. A person's own ACP agent never gets the server's URL directly: it reaches the same tools through Harbor's own MCP endpoint, alongside the page's tools, under the same per-call policy checks and audit.
 
 The chat belongs to the implementer, not the page: Harbor shows a chat panel on the page, and a native host could use its own chat surface. Messages sent from it are still the page's prompts, because the page set the system prompt and tools. They're checked under the page's origin and need `model:prompt`.
 
@@ -2654,7 +2679,7 @@ See [docs/WEB_AGENTS_API.md#error-handling](../docs/WEB_AGENTS_API.md#error-hand
 
 | Code | Description | When Thrown |
 |------|-------------|-------------|
-| `ERR_HARBOR_NOT_FOUND` | Harbor extension not found | `window.agent`/`LanguageModel` don't exist, or Harbor's own helpers detect that |
+| `ERR_HARBOR_NOT_FOUND` | Harbor couldn't be reached to ask for or check a permission | A call that needs `agent.requestPermissions()` fails to reach Harbor (e.g. the background script or bridge is gone) while asking. There is no error code for a missing `window.agent`/`LanguageModel` global itself — a page checks for that with a plain existence check (see [Feature Detection](#feature-detection)), since there's no Harbor code to throw one |
 | `ERR_PERMISSION_DENIED` | User denied permission, or a required scope was missing and the person declined (or couldn't be asked) | Permission prompt rejected |
 | `ERR_BLOCKED_BY_POLICY` | A policy rule denied the call | Tool call, prompt or `agent.run` refused by a user or organization rule |
 | `ERR_QUARANTINED` | The site is quarantined | Any gated call after Harbor's watchdog quarantined the site |
