@@ -95,9 +95,8 @@ const reply = await session.prompt(`Summarize this article: ${article}`);</pre>
     <h3 id="window-agent"><code>window.agent</code> — tools and autonomous runs</h3>
     <p>
       A page can request scopes and run an autonomous loop the user has
-      authorised. There's no <code>agent.tools.list()</code> or
-      <code>agent.tools.call()</code> for the page itself — only the agent,
-      inside that loop, sees and calls the person's installed tools.
+      authorised. Only the agent inside that loop sees and calls the
+      person's installed tools; the page never does.
     </p>
     <pre class="ex-code" style="white-space: pre">await window.agent.requestPermissions({
   scopes: ["model:tools", "mcp:tools.list", "mcp:tools.call"],
