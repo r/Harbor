@@ -101,7 +101,7 @@ Runs on 2026-12-08 UTC, stock goose 1.61.1. Every case at Skink `7308e46ab`, whi
 | `webmcp-call` | passed. In one of two earlier runs, the first page opened in a freshly started app was reported to the agent as `about:blank` (a Skink bug, filed). |
 | `webmcp-error`, `webmcp-remove`, `navigation` | passed |
 | `site-server-link` | passed |
-| `site-server-script` | passed. Skink attaches the server only with the site's site-access grant, which also answers `mcp:servers.register`; unlike Harbor it accepts no loopback server for a loopback page. |
+| `site-server-script` | passed. Skink attaches the server only with the site's site-access grant, which also answers `mcp:servers.register`; the server must be on the page's exact origin, so unlike Harbor a loopback page can't register a loopback server on another port or host name (`localhost` from `127.0.0.1`, say). |
 | `agent-guide` | passed |
 | `agent-capabilities`, `agent-permissions` | passed. The runner answers Skink's "use your agent" prompt with **This session**. |
 
