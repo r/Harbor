@@ -28,8 +28,10 @@
 // model is the scripted one, so a page's LanguageModel is answered by the
 // same model goose uses, never by the person's own settings or a model the
 // machine happens to have (Apple's on-device model, say).
-// --path outside: `HARBOR_AGENT_SOCKET` points the bridge and harbor-mcp at a
-// socket in a temporary directory, never the person's ~/.harbor/agent.sock.
+// `HARBOR_AGENT_SOCKET` points the bridge and harbor-mcp at a socket in a
+// temporary directory, never the person's ~/.harbor/agent.sock, and
+// `HARBOR_DATA_DIR` gives the bridge a temporary data directory in place of
+// ~/.harbor (ACP working directories, OAuth tokens).
 // --path acp: `HARBOR_ACP_CONFIG` points the bridge at a temporary acp.json
 // naming only goose, never the person's own.
 // Those need a bridge that reads them, so for the run the bridge registration
@@ -430,7 +432,12 @@ export async function swapBridge(bridge, root, { manifest, stateDir } = REAL_PLA
   await mkdir(stateDir, { recursive: true });
   let current = await readManifest(manifest);
   if (current !== null && String(JSON.parse(current).path ?? '').includes(WRAPPER_PREFIX)) {
-    const saved = await readFile(backup, 'utf8');
+    const saved = await readFile(backup, 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      throw new Error(
+        `The bridge registration at ${manifest} still points at a killed run's wrapper, and its backup ${backup} is gone. Reinstall the bridge (bridge-rs/install.sh) or fix the registration by hand, then run again.`
+      );
+    });
     current = saved === '' ? null : saved;
     await writeManifest(manifest, current);
     console.log('Restored the bridge registration a killed run left swapped.');
@@ -681,12 +688,12 @@ async function main() {
   process.once('SIGTERM', onSignal);
   try {
     releaseLock = await acquireLock();
-    // The bridge Firefox starts inherits these.
+    // The bridge Firefox starts inherits these, and harbor-mcp the socket.
     process.env.HARBOR_LLM_CONFIG = await writeLlmConfig(root, model.url);
+    process.env.HARBOR_DATA_DIR = join(root, 'harbor');
+    const socket = join(root, 'agent.sock');
+    process.env.HARBOR_AGENT_SOCKET = socket;
     if (path === 'outside') {
-      const socket = join(root, 'agent.sock');
-      // harbor-mcp inherits this too.
-      process.env.HARBOR_AGENT_SOCKET = socket;
       original = await swapBridge(bridge, root);
       firefox = await startFirefox(controller.signal);
       await allowOutsideAgents(await openSidebar(firefox));
