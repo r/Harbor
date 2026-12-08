@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LanguageModel</title>
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>LanguageModel</h1>
+<p id="status">Loading</p>
+<script>
+// Prompts the agent's model through the Prompt API. The scripted model answers
+// a prompt carrying "conformance-prompt:<nonce>" with "lm-echo:<nonce>", so an
+// answer that comes back proves the prompt reached the agent's model rather
+// than a model the browser ships. create() asks the person for model:prompt
+// where the host asks, and the runner grants it.
+(function () {
+  if (typeof window.LanguageModel === 'undefined') {
+    conformanceStatus('No LanguageModel');
+    return;
+  }
+  var NONCE = '7c41';
+  var options = {
+    initialPrompts: [{ role: 'system', content: 'You are the conformance model.' }]
+  };
+  function failure(e) {
+    return 'lm:error:' + (e && e.name) + ':' + (e && e.message);
+  }
+  var tools = [
+    {
+      name: 'conformance_lm_availability',
+      description: 'Reports LanguageModel.availability().',
+      execute: function () {
+        return LanguageModel.availability().then(function (a) { return 'lm:' + a; }, failure);
+      }
+    },
+    {
+      name: 'conformance_lm_prompt',
+      description: 'Creates a LanguageModel session, prompts it once and reports the answer.',
+      execute: function () {
+        return LanguageModel.create(options).then(function (session) {
+          return session.prompt('Answer conformance-prompt:' + NONCE).then(function (text) {
+            session.destroy();
+            return 'lm:' + text;
+          });
+        }).catch(failure);
+      }
+    },
+    {
+      name: 'conformance_lm_stream',
+      description: 'Prompts a LanguageModel session with promptStreaming() and reports the whole answer.',
+      execute: function () {
+        return LanguageModel.create(options).then(function (session) {
+          var reader = session.promptStreaming('Answer conformance-prompt:' + NONCE).getReader();
+          var text = '';
+          function pump() {
+            return reader.read().then(function (part) {
+              if (part.done) {
+                session.destroy();
+                return 'lm-stream:' + text;
+              }
+              text += part.value;
+              return pump();
+            });
+          }
+          return pump();
+        }).catch(failure);
+      }
+    }
+  ];
+  tools.reduce(function (done, tool) {
+    tool.inputSchema = { type: 'object', properties: {} };
+    tool.annotations = { readOnlyHint: true };
+    return done.then(function () { return conformanceRegister(tool); });
+  }, Promise.resolve()).then(
+    function () { conformanceStatus('Registered the LanguageModel tools'); },
+    function (e) { conformanceStatus('Failed: ' + e.message); }
+  );
+})();
+</script>
+</body>
+</html>
