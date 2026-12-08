@@ -1,6 +1,4 @@
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
   "id": "my-js-server",
   "name": "My Server",
   "displayName": "My MCP Server",

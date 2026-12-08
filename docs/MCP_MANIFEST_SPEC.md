@@ -1,105 +1,58 @@
 # MCP Server Manifest Specification
 
-**Version:** 1.0.0  
-**Status:** Draft
-
 ## Overview
 
-The MCP Manifest is an **optional** JSON file that MCP server authors can include to help installation tools like Harbor automatically set up their servers.
+The MCP manifest is the JSON Harbor reads to install and run an MCP server. There's one manifest shape, shared by JS servers, WASM servers and remote servers; this document covers the fields every runtime shares. [JS_MCP_SERVER_SPEC.md](./JS_MCP_SERVER_SPEC.md) and [MCP_WASM_MANIFEST_SPEC.md](./MCP_WASM_MANIFEST_SPEC.md) cover the fields specific to each runtime.
 
-**Design principles:**
-- **Declarative** — Describe *what* is needed, not *how* to do it
-- **Minimal** — Only include what's necessary for automated installation
-- **Harbor provides the UX** — Harbor knows how to set up Google Cloud, GitHub OAuth, etc.
+Harbor doesn't install servers from a package registry (no npm/PyPI/Docker/binary fetch-and-run). A manifest either embeds the server's code directly, or points at a URL/zip Harbor fetches once and then embeds the same way. From that point, Harbor always runs the code itself — in its own QuickJS (JS) or WASI (WASM) sandbox, or by connecting to the URL it names (remote).
 
-## File Location
+## How a server gets installed
 
-Place `mcp-manifest.json` in your repository root.
-
-Alternative locations (checked in order):
-1. `mcp-manifest.json`
-2. `.mcp/manifest.json`
-3. `package.json` → `"mcp"` field
+- **Directory page** (`extension/src/directory.html`) — one-click install of the servers Harbor bundles, plus a URL field and a drag-and-drop/file-picker for `.json`, `.mcp.json` and `.zip`/`.mcp.zip` files.
+- **Sidebar** — "Add Server" accepts the same manifest formats, plus a form for adding a remote server directly (URL, transport, optional auth header).
+- **Manifest URL** — a JSON file, either already carrying its code (`scriptBase64` / `moduleBytesBase64`) or naming it via `scriptUrl` / `moduleUrl` resolved relative to that URL; Harbor fetches the code once and embeds it.
+- **Zip file** — a `manifest.json` plus the script or `.wasm` file it names, zipped together (stored, uncompressed, or deflate).
 
 ## Minimal Example
 
 ```json
 {
-  "manifestVersion": "1.0.0",
+  "id": "my-server",
   "name": "My MCP Server",
-  "package": {
-    "type": "npm",
-    "name": "@example/my-mcp-server"
-  }
+  "version": "1.0.0",
+  "runtime": "js",
+  "scriptUrl": "server.js"
 }
 ```
 
-That's it! If your server has no special requirements, this is all you need.
-
 ## Full Example
 
-For a server requiring OAuth and API keys:
+A server with secrets and OAuth:
 
 ```json
 {
-  "$schema": "https://harbor.dev/schemas/mcp-manifest.v1.json",
-  "manifestVersion": "1.0.0",
-  "name": "Gmail MCP Server",
-  "description": "Read and send emails via Gmail API",
-  "repository": "https://github.com/example/gmail-mcp",
-  
-  "package": {
-    "type": "npm",
-    "name": "@example/gmail-mcp-server",
-    "alternatives": [
-      {
-        "type": "docker",
-        "name": "gmail-mcp",
-        "image": "ghcr.io/example/gmail-mcp:latest"
-      }
-    ]
-  },
+  "id": "gmail-harbor",
+  "name": "Gmail (Harbor)",
+  "version": "1.0.0",
+  "runtime": "js",
+  "scriptUrl": "gmail-harbor.js",
 
-  "runtime": {
-    "hasNativeCode": false
+  "capabilities": {
+    "network": { "hosts": ["gmail.googleapis.com"] }
   },
-
-  "secrets": [
-    {
-      "name": "OPENAI_API_KEY",
-      "description": "OpenAI API key (optional, for email summarization)",
-      "required": false,
-      "helpUrl": "https://platform.openai.com/api-keys"
-    }
-  ],
 
   "oauth": {
     "provider": "google",
-    "supportedSources": ["host", "user"],
-    "preferredSource": "host",
-    "description": "Access to read and send Gmail messages",
     "scopes": [
       "https://www.googleapis.com/auth/gmail.readonly",
       "https://www.googleapis.com/auth/gmail.send"
     ],
-    "apis": [
-      {
-        "name": "gmail.googleapis.com",
-        "displayName": "Gmail API",
-        "enableUrl": "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
-      }
-    ],
-    "hostMode": {
-      "tokenEnvVar": "GMAIL_ACCESS_TOKEN",
-      "refreshTokenEnvVar": "GMAIL_REFRESH_TOKEN"
-    },
-    "userMode": {
-      "clientCredentialsPath": "~/.config/gmail-mcp/client-secret.json",
-      "clientCredentialsEnvVar": "GMAIL_OAUTH_PATH",
-      "tokenStoragePath": "~/.config/gmail-mcp/credentials.json",
-      "tokenStorageEnvVar": "GMAIL_CREDENTIALS_PATH"
-    }
-  }
+    "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
+  },
+
+  "tools": [
+    { "name": "search_emails", "description": "Search emails using Gmail query syntax" }
+  ]
 }
 ```
 
@@ -111,363 +64,151 @@ For a server requiring OAuth and API keys:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `manifestVersion` | string | **Yes** | Always `"1.0.0"` |
+| `id` | string | **Yes** | Unique among installed servers. Harbor names each tool `<id>/<toolName>`, so `id` can't contain `/`; Harbor refuses to install one that does |
 | `name` | string | **Yes** | Display name |
-| `description` | string | No | Brief description |
-| `repository` | string | No | Source repository URL |
-| `package` | Package | **Yes** | How to install |
-| `runtime` | Runtime | No | Runtime characteristics |
-| `execution` | Execution | No | How to run |
-| `environment` | EnvVar[] | No | Non-secret env vars |
-| `secrets` | Secret[] | No | API keys, tokens |
-| `oauth` | OAuth | No | OAuth requirements |
+| `version` | string | By convention | Not validated by Harbor today, but every bundled and example manifest sets it |
+| `runtime` | `"js"` \| `"wasm"` \| `"remote"` | No | If omitted, the install flow guesses from which fields are present (a script → `js`, a module → `wasm`) |
+| `permissions` | string[] | No | Carried through from the manifest, not currently read or enforced by anything — don't rely on it |
+| `capabilities.network.hosts` | string[] | No | JS-only; see [JS_MCP_SERVER_SPEC.md](./JS_MCP_SERVER_SPEC.md#available-globals-quickjs-in-the-bridge) |
+| `secretsDecl` | SecretDeclaration[] | No | See **Secrets** below |
+| `oauth` | OAuth | No | See **OAuth** below |
+| `tools` | Tool[] | No | Static tool declarations; see **Tools** below |
+| `autostart` | boolean | No | Harbor sets this itself the first time a server starts successfully, so it restarts automatically next time; not something you need to set |
 
----
+`description`, `displayName`, `author`, `license`, `homepage`, `repository` and `keywords` are common in Harbor's own manifests but are for humans only — Harbor doesn't read any of them.
 
-### `package`
+### Runtime-specific fields
 
-Where to get the server.
+JS servers (`runtime: "js"`): `scriptUrl` or `scriptBase64`. WASM servers (`runtime: "wasm"`): `moduleUrl` (or its alias `wasmUrl`) or `moduleBytesBase64` (or its alias `wasmBase64`). See the runtime-specific specs for the full picture, including a known gap in the URL/zip install path for WASM.
+
+### Remote servers
 
 ```json
 {
-  "package": {
-    "type": "npm",
-    "name": "@example/my-server"
-  }
+  "id": "my-remote-server",
+  "name": "My Remote Server",
+  "version": "1.0.0",
+  "runtime": "remote",
+  "remoteUrl": "https://example.com/mcp",
+  "remoteTransport": "sse"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `type` | enum | **Yes** | `"npm"`, `"pypi"`, `"docker"`, `"binary"` |
-| `name` | string | **Yes** | Package identifier |
-| `image` | string | No | For docker: full image reference |
-| `binaryUrl` | string | No | For binary: download URL (use `{os}`, `{arch}` placeholders) |
-| `alternatives` | array | No | Fallback packages (same structure) |
+| `remoteUrl` | string | **Yes** | The remote MCP endpoint |
+| `remoteTransport` | `"sse"` \| `"websocket"` | No | Defaults to `"sse"` |
+| `remoteAuthHeader` | string | No | Sent as the `Authorization` header, e.g. `"Bearer <token>"` |
 
-**Examples:**
+A person's own installed remote servers only support `sse` and `websocket` today (the sidebar's "Add Server" form offers just those two). Streamable HTTP is the default transport for a *site's* own `document.modelContext` server registration, which is a separate, page-facing mechanism — not something a person installs here.
 
-```json
-// npm
-{ "type": "npm", "name": "@modelcontextprotocol/server-filesystem" }
-
-// pypi
-{ "type": "pypi", "name": "mcp-server-time" }
-
-// docker
-{ "type": "docker", "name": "github-mcp", "image": "ghcr.io/github/github-mcp-server" }
-
-// binary with platform placeholders
-{ "type": "binary", "name": "my-server", "binaryUrl": "https://github.com/.../my-server-{os}-{arch}.tar.gz" }
-```
-
----
-
-### `runtime`
-
-Runtime characteristics that affect installation decisions.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `hasNativeCode` | boolean | `false` | Has compiled/native code? (Docker may be preferred) |
-| `minimumVersion` | string | — | Minimum runtime version |
-
-**When to set `hasNativeCode: true`:**
-- Node.js packages with native addons (node-gyp, nan, N-API)
-- Python packages with C extensions (numpy, etc.)
-- Any package that won't work cross-platform without compilation
-
----
-
-### `execution`
-
-How Harbor should run the server.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `transport` | enum | `"stdio"` | `"stdio"`, `"http"`, `"sse"` |
-| `defaultPort` | number | — | For http/sse servers |
-
-**Example:** HTTP server on a specific port:
-```json
-{
-  "execution": {
-    "transport": "http",
-    "defaultPort": 8080
-  }
-}
-```
-
----
-
-### `environment`
-
-Non-secret environment variables.
+### Secrets
 
 ```json
 {
-  "environment": [
-    {
-      "name": "LOG_LEVEL",
-      "description": "Logging verbosity",
-      "type": "string",
-      "default": "info",
-      "choices": ["debug", "info", "warn", "error"]
-    },
-    {
-      "name": "DATA_DIR",
-      "description": "Directory for storing data",
-      "type": "path",
-      "required": true
-    }
+  "secretsDecl": [
+    { "name": "API_KEY", "label": "Your API key" },
+    { "name": "OPTIONAL_TOKEN", "label": "Optional token", "optional": true, "type": "password" }
   ]
 }
 ```
 
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | **Required** | Variable name |
-| `description` | string | **Required** | Human-readable description |
-| `required` | boolean | `false` | Must be set to start? |
-| `type` | enum | `"string"` | `"string"`, `"path"`, `"url"`, `"number"`, `"boolean"` |
-| `default` | string | — | Default value |
-| `choices` | string[] | — | Allowed values (renders as dropdown) |
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | **Yes** | Environment variable name the value is injected as |
+| `label` | string | **Yes** | Shown next to the input in the sidebar's "Configure" form |
+| `type` | `"text"` \| `"password"` | No | Defaults to a plain text input |
+| `optional` | boolean | No | Shows "(optional)" as the placeholder; doesn't change anything else |
 
----
+The person types values into Harbor's sidebar; Harbor stores them locally and injects them into `process.env` for JS servers run through the bridge. WASM servers don't get secrets injected today.
 
-### `secrets`
-
-Secret credentials that need secure storage.
-
-```json
-{
-  "secrets": [
-    {
-      "name": "OPENAI_API_KEY",
-      "description": "Your OpenAI API key",
-      "helpUrl": "https://platform.openai.com/api-keys",
-      "pattern": "^sk-[a-zA-Z0-9]{48}$"
-    }
-  ]
-}
-```
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `name` | string | **Required** | Environment variable name |
-| `description` | string | **Required** | Human-readable description |
-| `required` | boolean | `true` | Must be set to start? |
-| `helpUrl` | string | — | Where to get this credential |
-| `pattern` | string | — | Validation regex |
-| `placeholder` | string | — | Input placeholder text |
-
----
-
-### `oauth`
-
-OAuth requirements. If present, indicates this server needs OAuth.
+### OAuth
 
 ```json
 {
   "oauth": {
     "provider": "google",
-    "supportedSources": ["host", "user"],
-    "preferredSource": "host",
-    "scopes": [
-      "https://www.googleapis.com/auth/gmail.readonly"
-    ],
-    "apis": [
-      {
-        "name": "gmail.googleapis.com",
-        "displayName": "Gmail API",
-        "enableUrl": "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
-      }
-    ],
-    "hostMode": {
-      "tokenEnvVar": "GMAIL_ACCESS_TOKEN",
-      "refreshTokenEnvVar": "GMAIL_REFRESH_TOKEN"
-    },
-    "userMode": {
-      "clientCredentialsPath": "~/.gmail-mcp/gcp-oauth.keys.json",
-      "clientCredentialsEnvVar": "GMAIL_OAUTH_PATH",
-      "tokenStoragePath": "~/.gmail-mcp/credentials.json",
-      "tokenStorageEnvVar": "GMAIL_CREDENTIALS_PATH"
-    }
+    "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+    "tokenEnvVar": "GMAIL_ACCESS_TOKEN",
+    "refreshTokenEnvVar": "GMAIL_REFRESH_TOKEN"
   }
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `provider` | enum | **Yes** | `"google"`, `"github"`, `"microsoft"`, `"slack"`, `"custom"` |
-| `supportedSources` | string[] | **Yes** | Which modes does the server support? `["host", "user", "server"]` |
-| `preferredSource` | string | No | Preferred mode (defaults to first in `supportedSources`) |
-| `scopes` | string[] | **Yes** | Required OAuth scopes |
-| `description` | string | No | Human-readable description of what access is needed |
-| `apis` | Api[] | No | APIs to enable (Google Cloud, etc.) |
-| `hostMode` | object | No | Config for host-provided tokens (see below) |
-| `userMode` | object | No | Config for user-provided credentials (see below) |
-| `endpoints` | object | No | For custom providers: `{ authorization, token }` |
+| `provider` | `"google"` \| `"github"` | **Yes** | Harbor only has a built-in flow for these two |
+| `scopes` | string[] | **Yes** | OAuth scopes to request |
+| `tokenEnvVar` | string | **Yes** | Env var the access token is injected as |
+| `refreshTokenEnvVar` | string | No | Declared for completeness; Harbor doesn't currently inject a refresh token through it |
 
-**`supportedSources` values:**
+Harbor runs the OAuth flow, stores the tokens, and injects the access token before starting the server. There's no user-supplied-OAuth-app mode and no API-enablement wizard — that's on the person's Google/GitHub app, outside Harbor.
 
-| Value | Meaning | Harbor Action |
-|-------|---------|---------------|
-| `"host"` | Server accepts tokens from the host | Harbor does OAuth, injects tokens as env vars |
-| `"user"` | User must create their own app | Show setup wizard, prompt for credentials file |
-| `"server"` | Server handles OAuth itself | No Harbor intervention |
-
-**`hostMode` - when server supports host-provided tokens:**
-
-| Field | Description |
-|-------|-------------|
-| `tokenEnvVar` | Env var for access token (e.g., `"GMAIL_ACCESS_TOKEN"`) |
-| `refreshTokenEnvVar` | Env var for refresh token (e.g., `"GMAIL_REFRESH_TOKEN"`) |
-| `clientIdEnvVar` | Env var for client ID (if server needs it for refresh) |
-| `clientSecretEnvVar` | Env var for client secret (if server needs it) |
-
-**`userMode` - when user creates their own OAuth app:**
-
-| Field | Description |
-|-------|-------------|
-| `clientCredentialsPath` | Where to save the OAuth client JSON |
-| `clientCredentialsEnvVar` | Env var server reads for credentials path |
-| `tokenStoragePath` | Where server stores tokens after auth |
-| `tokenStorageEnvVar` | Env var server reads for token path |
-
-**`apis` array:**
-
-For providers like Google that require explicit API enablement:
+### Tools
 
 ```json
 {
-  "apis": [
+  "tools": [
     {
-      "name": "gmail.googleapis.com",
-      "displayName": "Gmail API",
-      "enableUrl": "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
+      "name": "search",
+      "description": "Search for items",
+      "inputSchema": {
+        "type": "object",
+        "properties": { "query": { "type": "string" } },
+        "required": ["query"]
+      }
     }
   ]
 }
 ```
 
-Harbor will guide users to enable these APIs when using `"user"` mode.
-
----
-
-## What Harbor Does With This
-
-| Manifest Field | Harbor Action |
-|----------------|---------------|
-| `package.type: "npm"` | Run with `npx @example/server` |
-| `package.type: "docker"` | Run with `docker run` |
-| `runtime.hasNativeCode: true` | Prefer Docker on macOS; auto-retry with Docker if native fails |
-| `environment[].type: "path"` | Show path picker |
-| `secrets[]` | Show password input, secure storage |
-| `oauth.provider: "google"` | Use Harbor's Google OAuth flow |
-| `oauth.supportedSources: ["host"]` | Harbor handles OAuth, injects tokens |
-| `oauth.supportedSources: ["user"]` | Show Google Cloud setup wizard |
-| `oauth.apis[]` | Tell user which APIs to enable |
+Optional. If present, Harbor shows these before the server has ever started. Once a server starts successfully, Harbor replaces this list with whatever `tools/list` actually returns and persists that — so a stale static declaration doesn't linger.
 
 ---
 
 ## Common Patterns
 
-### Simple API Key Server
+### Simple API-key server
 
 ```json
 {
-  "manifestVersion": "1.0.0",
+  "id": "openai-server",
   "name": "OpenAI Server",
-  "package": { "type": "npm", "name": "@example/openai-mcp" },
-  "secrets": [
-    {
-      "name": "OPENAI_API_KEY",
-      "description": "OpenAI API key",
-      "helpUrl": "https://platform.openai.com/api-keys"
-    }
-  ]
+  "version": "1.0.0",
+  "runtime": "js",
+  "scriptUrl": "server.js",
+  "capabilities": { "network": { "hosts": ["api.openai.com"] } },
+  "secretsDecl": [{ "name": "OPENAI_API_KEY", "label": "OpenAI API key" }]
 }
 ```
 
-### Server with Native Code
+### GitHub OAuth server
 
 ```json
 {
-  "manifestVersion": "1.0.0",
-  "name": "SQLite Server",
-  "package": { "type": "npm", "name": "@example/sqlite-mcp" },
-  "runtime": { "hasNativeCode": true }
-}
-```
-
-Harbor will automatically prefer Docker on macOS for servers with native code, and will auto-retry with Docker if native execution fails with security errors.
-
-### Filesystem Server
-
-```json
-{
-  "manifestVersion": "1.0.0",
-  "name": "Filesystem Server",
-  "package": { "type": "npm", "name": "@modelcontextprotocol/server-filesystem" }
-}
-```
-
-Note: Harbor automatically handles filesystem servers appropriately - no special flags needed.
-
-### GitHub OAuth Server
-
-```json
-{
-  "manifestVersion": "1.0.0",
+  "id": "github-server",
   "name": "GitHub Server",
-  "package": { "type": "npm", "name": "@example/github-mcp" },
+  "version": "1.0.0",
+  "runtime": "js",
+  "scriptUrl": "server.js",
+  "capabilities": { "network": { "hosts": ["api.github.com"] } },
   "oauth": {
     "provider": "github",
-    "supportedSources": ["host"],
-    "scopes": ["repo", "read:user"]
+    "scopes": ["repo", "read:user"],
+    "tokenEnvVar": "GITHUB_TOKEN"
   }
 }
 ```
 
-### Google API Server (User Creates App)
+### Remote server
 
 ```json
 {
-  "manifestVersion": "1.0.0",
-  "name": "Google Drive Server",
-  "package": { "type": "npm", "name": "@example/gdrive-mcp" },
-  "oauth": {
-    "provider": "google",
-    "supportedSources": ["user"],
-    "scopes": ["https://www.googleapis.com/auth/drive.readonly"],
-    "apis": [
-      {
-        "name": "drive.googleapis.com",
-        "displayName": "Google Drive API",
-        "enableUrl": "https://console.cloud.google.com/apis/library/drive.googleapis.com"
-      }
-    ],
-    "userMode": {
-      "clientCredentialsPath": "~/.config/gdrive-mcp/client-secret.json",
-      "clientCredentialsEnvVar": "GDRIVE_CLIENT_SECRET_PATH",
-      "tokenStoragePath": "~/.config/gdrive-mcp/tokens.json"
-    }
-  }
+  "id": "my-remote-server",
+  "name": "My Remote Server",
+  "version": "1.0.0",
+  "runtime": "remote",
+  "remoteUrl": "https://example.com/mcp",
+  "remoteTransport": "sse"
 }
 ```
-
----
-
-## JSON Schema
-
-Validate your manifest:
-
-```json
-{
-  "$schema": "https://harbor.dev/schemas/mcp-manifest.v1.json",
-  ...
-}
-```
-
-Full schema available at `docs/schemas/mcp-manifest.v1.schema.json`.

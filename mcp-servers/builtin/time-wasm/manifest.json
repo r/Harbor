@@ -1,6 +1,4 @@
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
   "id": "time-wasm",
   "name": "mcp-time",
   "displayName": "Time MCP Server",
@@ -14,12 +12,8 @@
   "repository": "https://github.com/r/harbor",
   "keywords": ["time", "datetime", "demo", "wasm"],
 
-  "wasm": {
-    "file": "target/wasm32-wasip1/release/mcp_time_wasm.wasm",
-    "wasi": {
-      "version": "preview1"
-    }
-  },
+  "runtime": "wasm",
+  "moduleUrl": "target/wasm32-wasip1/release/mcp-time-wasm.wasm",
 
   "tools": [
     {

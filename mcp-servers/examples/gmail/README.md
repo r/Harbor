@@ -146,10 +146,10 @@ Combine queries: `from:boss@company.com subject:urgent after:2024/01/01`
 
 ## Security
 
-- Runs in Harbor's sandboxed JavaScript runtime
-- Only `gmail.googleapis.com` network access is allowed
-- No filesystem access
-- OAuth tokens are managed securely by Harbor
+- Runs in the native bridge's QuickJS, not the browser
+- Declares `gmail.googleapis.com` as its only network host
+- No filesystem access — WASM servers get none; this is a JS server and doesn't ask for any
+- OAuth tokens are managed and injected by Harbor
 - Never stores credentials in the server code
 
 ## Capabilities Required
@@ -158,7 +158,6 @@ Combine queries: `from:boss@company.com subject:urgent after:2024/01/01`
 {
   "capabilities": {
     "network": {
-      "required": true,
       "hosts": ["gmail.googleapis.com"]
     }
   },
@@ -168,7 +167,8 @@ Combine queries: `from:boss@company.com subject:urgent after:2024/01/01`
       "https://www.googleapis.com/auth/gmail.readonly",
       "https://www.googleapis.com/auth/gmail.send",
       "https://www.googleapis.com/auth/gmail.modify"
-    ]
+    ],
+    "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
   }
 }
 ```
