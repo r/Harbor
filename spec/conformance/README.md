@@ -24,6 +24,8 @@ Each case ends **passed**, **failed**, or **unsupported**. Unsupported means the
 | `site-server-link` | A page names its site's MCP server with `<link rel="mcp-server">`; the agent can call that server's tool. |
 | `site-server-script` | A page registers its site's MCP server with `window.agent.mcp.register()`; the agent can call it. |
 | `agent-guide` | The site's `/.well-known/agent-guide.json` (the WebMCP site-guide proposal, webmachinelearning/webmcp#340) reaches the agent. |
+| `agent-capabilities` | `window.agent.capabilities()` reports `apiVersion`, `features` and a `scopes` list that includes `model:prompt`. |
+| `agent-permissions` | A malformed `requestPermissions()` rejects with `TypeError`. A request for `model:prompt` resolves granted once the person (the runner) allows it, and `permissions.list()` then shows the grant for the page's origin. |
 | `page-apis` | Not judged: which agent-related APIs a page can see, including any that reach outside the page's own document (`window.agent.browser`, tabs). A site shouldn't control anything outside its document, so a host offering those shows it here. A browser's own APIs count too: Skink's `LanguageModel`, for one, is Chromium's built-in Prompt API, not something Skink adds. |
 
 Page tools return plain strings, the most neutral WebMCP answer. Every tool declares `readOnlyHint`, so hosts that ask before acting tools don't stop the run; whether a host honors annotations isn't checked here, since the agent's model never sees them.
@@ -81,10 +83,12 @@ Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile. `out
 | `site-server-link` | unsupported | unsupported |
 | `site-server-script` | unsupported | passed |
 | `agent-guide` | unsupported | unsupported |
+| `agent-capabilities`, `agent-permissions` | passed | passed |
 
 - **outside:** harbor-mcp gives an agent outside the browser a page's own tools, not the site's MCP servers.
 - **acp:** a server the page registers with `agent.mcp.register()` reaches the agent once the person allows it. A `<link rel="mcp-server">` alone doesn't: `agent.mcp.discover()` reports the page's links back to the page, and the page registers what it wants the agent to have.
 - **Both:** Harbor doesn't read `/.well-known/agent-guide.json`.
+- **`agent-capabilities` and `agent-permissions`** were run later, on both paths, with the extension that rejects a malformed `requestPermissions()` with `TypeError`. On `acp`, the page's request for `model:prompt` needed no prompt: the runner had already granted it to start `agent.run()`.
 
 Page APIs: `document.modelContext.registerTool`, `window.agent` (with `mcp.register`, `run` and `chat.open`) and `LanguageModel` yes; `navigator.modelContext` and `window.ai` no, both removed. `window.agent.browser` and its tabs are defined, and reach outside the page's document: Harbor keeps them as an experimental stopgap: the sidebar's Browser Interaction and Browser Control settings are off by default, and Harbor refuses the calls while they're off. The report only sees that they exist.
 
