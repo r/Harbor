@@ -21,7 +21,7 @@ separate, independent specification. Harbor also implements the
 [Proofreader API](https://webmachinelearning.github.io/proofreader-api/) draft
 (`Proofreader`), and the
 [Translation API](https://github.com/webmachinelearning/translation-api) draft
-(`Translator`, `LanguageDetector`) draft — see
+(`Translator`, `LanguageDetector`) — see
 [Relationship to the Prompt API](#relationship-to-the-prompt-api) for how those relate
 to this document, and `docs/WEB_AGENTS_API.md` for their full shape.
 
@@ -213,7 +213,8 @@ const availability = await LanguageModel.availability();
 // 'unavailable' | 'downloadable' | 'downloading' | 'available'
 ```
 
-`agent-ready`'s `detail` is `{ version, languageModelDetected, features }`. There is
+`agent-ready`'s `detail` is `{ version, languageModelDetected, features }`, where
+`version` is the same string as `capabilities().apiVersion`. There is
 no `detail.providers`: a page never learns which provider or agent answers — see
 [Model Selection](#open-questions), below. Harbor fires
 it once it has `DOMContentLoaded` and the person's real settings, and again, only
@@ -1278,19 +1279,7 @@ for (let r = await run.next(); !r.done; r = await run.next()) {
 
 ### Implementation-Specific Namespaces
 
-Implementations MAY expose additional namespaces for implementation-specific features. For example, Harbor exposes `window.harbor`:
-
-```typescript
-// Harbor-specific (not part of the Web Agent API specification)
-window.harbor = {
-  ai: AIApi;          // Harbor's AI API
-  agent: AgentApi;    // Agent API
-  version: string;    // Harbor version (e.g., '1.0.0')
-  chromeAiDetected: boolean;  // Whether Chrome's built-in AI was detected
-}
-```
-
-Other implementations may expose their own namespaces as needed.
+Implementations MAY expose additional namespaces for implementation-specific features. Harbor exposes none: a page sees only `window.agent`, `document.modelContext` and the standard interfaces (`LanguageModel`, `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector`, and WebMCP's `ModelContext`, `Tool`, `ToolActivatedEvent` and `ToolCancelEvent`).
 
 ---
 

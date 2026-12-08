@@ -135,7 +135,7 @@ function dispatchAgentReady(): void {
   window.dispatchEvent(
     new CustomEvent('agent-ready', {
       detail: {
-        version: '1.0.0',
+        version: API_VERSION,
         languageModelDetected: languageModelAlreadyDetected,
         features: {
           textGeneration: liveFlags.textGeneration,
