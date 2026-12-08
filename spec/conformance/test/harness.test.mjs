@@ -386,3 +386,27 @@ test("the site's MCP servers answer tools/list and tools/call", async (t) => {
   const guide = await (await fetch(`${site.origin}/.well-known/agent-guide.json`)).json();
   assert.match(guide.sections[0].summary, /guide-marker-7f3a/);
 });
+
+test("Skink's adapter finds a page tool whose name Skink shortened", async () => {
+  const { skinkAdapter } = await import('../hosts/skinkAdapter.mjs');
+  const tools = [
+    'pages__webpane_open',
+    'pages__127_0_0_1_8000_page__conformance_echo',
+    'pages__127_0_0_1_18d938__conformance_agent_capabilities',
+    'site_127_0_0_1__conformance_server_ping',
+  ];
+  assert.equal(skinkAdapter.find(tools, { open: '/' }), 'pages__webpane_open');
+  assert.equal(
+    skinkAdapter.find(tools, { page: 'conformance_echo' }),
+    'pages__127_0_0_1_8000_page__conformance_echo'
+  );
+  assert.equal(
+    skinkAdapter.find(tools, { page: 'conformance_agent_capabilities' }),
+    'pages__127_0_0_1_18d938__conformance_agent_capabilities'
+  );
+  assert.equal(
+    skinkAdapter.find(tools, { server: 'conformance_server_ping' }),
+    'site_127_0_0_1__conformance_server_ping'
+  );
+  assert.equal(skinkAdapter.find(tools, { page: 'echo' }), undefined);
+});
