@@ -90,22 +90,23 @@
       on the page means going back to a DOM agent — and most of them don't.
     </p>
     <p>
-      The model is still the vendor's. The context still mostly leaves your machine.
-      Sidebars are politer than agent browsers, but the trust model is the same.
+      The model is usually the vendor's (Brave Leo lets you bring your own). The context
+      still mostly leaves your machine. Sidebars are politer than agent browsers, but
+      the trust model is the same.
     </p>
 
     <h2 id="prompt-api">3. Prompt API + WebMCP, alone</h2>
     <p>
       The standards-track answer is two complementary drafts. Chrome's Prompt API
       gives the page a <code>window.LanguageModel</code>-shaped object backed by a browser-bundled
-      model. W3C's WebMCP draft lets the page declare tools an agent can call:
+      model. WebMCP's draft lets the page declare tools an agent can call:
       <code>document.modelContext.registerTool</code>.
     </p>
     <p>
       Each is good. Each is partial.
     </p>
     <ul>
-      <li>The Prompt API gives the page a model, but only the browser's own model — Gemini Nano in Chrome, Edge's Aion Instruct through its own origin trial — never the person's.</li>
+      <li>Today's implementations of the Prompt API give the page only the browser's own model — Gemini Nano in Chrome, Edge's Aion Instruct through its own origin trial — never the person's; the spec itself leaves the model to the implementation.</li>
       <li>WebMCP gives the page a vocabulary for verbs, and agents such as ChatGPT's already call them, but only inside the browser or app that agent comes with. The person can't bring their own.</li>
     </ul>
     <p>

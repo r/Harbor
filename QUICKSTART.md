@@ -164,11 +164,11 @@ When Apple Intelligence is available, you can use it immediately. To use another
 The Getting Started demo ends with `agent.run()`, which needs all of the following:
 
 - A working [default model](#configure-a-model).
-- The built-in **Time Server**, which starts automatically when first installed. Existing saved server settings are preserved; if you previously stopped it, click **Start** under **Tools**. See [Troubleshooting](#no-tools-available) if no tools are available.
+- The built-in **Time Server**, which starts automatically when first installed. Existing saved server settings are preserved; if you previously stopped it, click **Start** under **Settings → Tools**. See [Troubleshooting](#no-tools-available) if no tools are available.
 - **Agentic Tool Use** enabled in the **Harbor** sidebar, under **Browser Agent Capabilities**. This gates `agent.run()` itself; the separate **Tool Access** toggle instead gates a site registering its own MCP server (`agent.mcp.register()`) and doesn't need to be on for this demo. Agentic Tool Use is on by default for new installs. Existing saved choices are preserved: if yours is off, turn it on for this demo, then reload the demo page so it picks up the setting.
 - Permission granted to the demo's origin when it asks for `model:prompt`, `model:tools`, `mcp:tools.list` and `mcp:tools.call`. Enabling an API does not grant websites permission to use it.
 
-Detection, permissions and tool listing can succeed without a model or Agentic Tool Use. Check these prerequisites before **Run Agent** so the final step is ready too.
+Detection and permission requests can succeed without a model or Agentic Tool Use. Check these prerequisites before the demo's "Ask 'What time is it?'" step (**Run Step** button) so the final step is ready too.
 
 ---
 
@@ -323,15 +323,32 @@ async function handleToolCall(toolName, args) {
 
 ### 3. Load in Harbor
 
-1. Open Harbor sidebar → "Tools"
+The sidebar's **+ File** picker reads a single `.json` or `.wasm` file; it
+doesn't fetch a separate `server.js` next to it. Embed your script in the
+manifest instead, as base64, replacing the template's `scriptUrl`:
+
+```bash
+node -e "console.log(Buffer.from(require('fs').readFileSync('server.js')).toString('base64'))"
+```
+
+Paste the output into `manifest.json` as `"scriptBase64": "<paste here>"` in
+place of `"scriptUrl": "server.js"`. Then:
+
+1. Open Harbor's sidebar → **Settings → Tools**
 2. Click **+ File**
 3. Select your `manifest.json` file
 
 ### 4. Use Your Tool
 
-Ask your agent to use it, inside `agent.run()`:
+Grant the site permission to have the agent call this tool, then ask the
+agent to use it, inside `agent.run()`:
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['my-js-server/my_tool'],
+});
+
 for await (const event of window.agent.run({
   task: 'Process this with my_tool: hello world',
 })) {
@@ -371,13 +388,13 @@ curl http://localhost:11434/api/tags  # Should return models
 
 A running Ollama provider is not a configured model. Follow [Configure a Model](#configure-a-model), including the default selection and connection test.
 
-### "Feature disabled: toolCalling"
+### "Agentic Tool Use is disabled"
 
-Enable **Agentic Tool Use** in the Harbor sidebar and reload the demo page. This is separate from manual Tool Access and from granting site permissions.
+Enable **Agentic Tool Use** in the Harbor sidebar and reload the demo page. This is separate from Tool Access and from granting site permissions.
 
 ### "No tools available"
 
-The built-in **Time Server** provides `time.now` and starts automatically when first installed. Existing saved stop choices are preserved, so a listed server may still be stopped. In the Harbor sidebar under **Tools**, click **Start** on Time Server, then retry **Check Available Tools** in the demo.
+The built-in **Time Server** provides `time.now` and starts automatically when first installed. Existing saved stop choices are preserved, so a listed server may still be stopped. In the Harbor sidebar under **Settings → Tools**, click **Start** on Time Server, then retry the "Ask 'What time is it?'" step in the demo.
 
 ---
 

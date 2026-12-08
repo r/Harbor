@@ -51,8 +51,7 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 
 - **Permission Request Flow**: Shows how to request and handle permissions
 - **Text Generation**: Basic prompt → response using `LanguageModel`
-- **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()`
-- **Tool Listing**: View available MCP tools
+- **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()` — a page can't list the person's installed tools, only name one and ask the agent to use it
 - **Streaming Responses**: Both research demos use the configured model through `promptStreaming()`, accumulating its text chunks. Their shared `shared/research.js` helper limits context to three 1,500-character source excerpts, allows two minutes for the stream, and closes the session on success, error or timeout. A failed model request shows an error, never a simulated article.
 - **Chat Without Building One**: A page hands the conversation to your agent's chat with `window.agent.chat.open()`
 
@@ -124,6 +123,8 @@ session.destroy();
 
 ### Read Active Tab
 
+Needs the `browser:activeTab.read` scope, and Browser Interaction or Browser Control enabled in the sidebar (both are off by default):
+
 ```javascript
 const tab = await window.agent.browser.activeTab.readability();
 console.log(tab.title, tab.text);
@@ -142,6 +143,6 @@ console.log(tab.title, tab.text);
 
 **No tools available**
 - On a fresh install, the built-in Time Server starts automatically for the Getting Started checklist.
-- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under MCP Servers in the Harbor sidebar.
+- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under Settings → Tools in the Harbor sidebar.
 - The final agent step also needs an available model. Ready Apple Intelligence works automatically; otherwise configure your preferred model using the [Quickstart](../QUICKSTART.md#configure-a-model).
 

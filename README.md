@@ -26,10 +26,10 @@ This repository contains a browser extension plus a small native bridge that imp
 
 - **Vendor agent browsers** (ChatGPT Atlas, Comet, Gemini in Chrome, Copilot Mode in Edge, Dia) ask you to pick a side. Each replaces your browser with their agent and routes your context to one company.
 - **Sidebar AI assistants** (Brave Leo, Mozilla's AI Window) let you bring your own model, but only to chat with yourself. Websites can't program against them.
-- **Standards** like W3C [WebMCP](https://webmachinelearning.github.io/webmcp/) (April 2026) and Chrome's [Prompt API](https://developer.chrome.com/docs/ai/built-in-apis) solve slices — page-side tools, one on-device model — but neither answers the central question: *how does an arbitrary website call the user's chosen AI, with the user's chosen tools, on whatever browser the user happens to be on?*
+- **Standards** like [WebMCP](https://webmachinelearning.github.io/webmcp/) (April 2026) and the [Prompt API](https://developer.chrome.com/docs/ai/built-in-apis) solve slices — page-side tools, and, in today's Chrome, one on-device model — but neither answers the central question: *how does an arbitrary website call the user's chosen AI, with the user's chosen tools, on whatever browser the user happens to be on?*
 - **Agent-to-company protocols** (remote MCP servers, [A2A](https://a2a-protocol.org), the [Personal Agent Protocol](https://personalagentprotocol.org)) let your agent reach a company's servers. None defines how the company's web page talks to your agent once the page is open.
 
-**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through standard APIs (`LanguageModel`, `window.agent`, `document.modelContext`). Permissions are per-origin and revocable — `LanguageModel.create()` asks you for consent itself if a site doesn't already have it. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
+**The vision:** treat AI like `fetch()`. The browser holds your model connections, your credentials, and your tools. Websites declare what they need through the standard `LanguageModel` and `document.modelContext` APIs, plus Harbor's experimental `window.agent`. Permissions are per-origin and revocable — `LanguageModel.create()` asks you for consent itself if a site doesn't already have it. Websites delegate through scoped APIs instead of an agent driving the DOM, which keeps the prompt-injection surface smaller. Harbor also has browser-control APIs that let an agent click, fill and navigate in a page under your login, for sites that don't offer scoped APIs yet. They're a stopgap.
 
 ```javascript
 // Any website can use AI — no API keys, no backend, no vendor lock-in
@@ -69,7 +69,7 @@ The Web Agent API gives your web pages access to:
 | `LanguageModel.create()` | Chat with AI models (asks for consent itself, if needed) |
 | `document.modelContext.registerTool()` | Register your page's own tools (WebMCP) |
 | `window.agent.run()` | Run autonomous agent tasks, including the person's installed tools (search, files, databases) |
-| `window.agent.browser.activeTab.readability()` | Read page content |
+| `window.agent.browser.activeTab.readability()` | Read page content (needs the `browser:activeTab.read` scope, and Browser Interaction or Browser Control enabled; both are off by default) |
 
 ### Minimal Example
 
@@ -185,7 +185,7 @@ await window.agent.requestPermissions({
 ```bash
 # Watch mode
 cd extension && npm run dev    # Auto-rebuild on changes
-cd bridge-rs && cargo build    # Rebuild after Rust changes
+cd bridge-rs && cargo build --release    # Rebuild after Rust changes
 
 # Test
 cd bridge-rs && cargo test

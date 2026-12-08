@@ -14,20 +14,14 @@ Self-contained demos that exercise active-tab interaction APIs. Each step increa
 - `agent.browser.activeTab.click(selector)`
 - `agent.browser.activeTab.fill(selector, value)`
 - `agent.browser.activeTab.select(selector, value)`
-- `agent.browser.activeTab.scroll(options)`
+- `agent.browser.activeTab.scroll(direction, amount?)`
 
-### Tab Management (multi-tab)
-- `agent.browser.tabs.create({ url, active })` — Create new tabs
-- `agent.browser.tabs.list()` — List all tabs
-- `agent.browser.tabs.close(tabId)` — Close a spawned tab
-- `agent.browser.tab.readability(tabId)` — Extract content from a spawned tab (only while it shows a page on your own origin)
-- `agent.browser.tab.waitForLoad(tabId)` — Wait for a spawned tab to finish loading
+### Web Fetch
+- `agent.browser.fetch(url)` — Used by the Research Agent to fetch search result pages, with the `web:fetch` scope.
 
 ## Permissions & Flags
 
 - `browser:activeTab.interact` — Required for click/fill/select/scroll.
-- `browser:activeTab.read` — Required for `readability` on active tab.
-- `browser:tabs.create` — Required for creating and controlling spawned tabs.
-- `browser:tabs.read` — Required for listing tabs.
+- `web:fetch` — Required for the Research Agent's `agent.browser.fetch`.
 - Feature flag: "Browser Interaction" must be enabled for active-tab interactions.
-- Feature flag: "Browser Control" must be enabled for tab management APIs.
+- Feature flag: "Browser Control" must be enabled for `agent.browser.fetch`.

@@ -9,7 +9,6 @@ The bridge is a Rust binary that runs locally and communicates with the browser 
 - **MCP Tool Registry** — Mirrors the extension's WASM/JS tool list so Safari's HTTP-only surface can query it
 - **OAuth Flows** — Handles OAuth authentication for MCP servers
 - **ACP Agents** — Starts agents that speak the Agent Client Protocol (goose, Claude Code, Codex) and relays their messages
-- **Filesystem Access** — Scoped file read/write for MCP servers
 
 ---
 
@@ -82,6 +81,8 @@ Safari doesn't use native messaging. The extension reaches the bridge over HTTP 
 ./target/release/harbor-bridge --http-server
 ```
 
+HTTP mode answers requests from any web origin, not only Harbor's. Run it only while you're using Safari with Harbor, and don't browse untrusted sites while it's running.
+
 You don't need to run `install.sh` for Safari. See [Safari Setup](../docs/QUICKSTART_SAFARI.md) to build and load the Safari app.
 
 ---
@@ -108,13 +109,15 @@ default model configured".
 ### Run Directly (for testing)
 
 ```bash
-cargo run
+cargo run --bin harbor-bridge
 ```
+
+Without `--native-messaging` or `--http-server`, the binary doesn't do anything useful from a terminal (`src/main.rs`); see [Run in HTTP Mode](#safari) above for a way to exercise it with `curl`.
 
 ### Watch Mode
 
 ```bash
-cargo watch -x run
+cargo watch -x 'run --bin harbor-bridge'
 ```
 
 ### Run Tests
@@ -208,14 +211,21 @@ cat ~/.cache/harbor-bridge.log
 ```
 bridge-rs/
 ├── src/
-│   ├── main.rs              # Entry point, native messaging loop
+│   ├── main.rs              # Entry point, mode selection
 │   ├── native_messaging.rs  # Native messaging protocol
+│   ├── http_server.rs       # HTTP/WebSocket mode (Safari)
 │   ├── acp/                  # Starts ACP agents and relays their messages
+│   ├── agent_tabs.rs          # Lets an outside agent reach open tabs
+│   ├── page_tools.rs          # Relays page-tools requests for an outside agent
+│   ├── js/                   # QuickJS runtime for JS MCP servers
 │   ├── llm/                  # LLM provider integrations
-│   ├── mcp/                  # MCP server host
+│   ├── mcp/                  # MCP tool registry (Safari)
 │   ├── oauth/                # OAuth flow handling
-│   ├── fs/                   # Filesystem access
-│   └── rpc/                  # JSON-RPC handlers
+│   ├── fs/                   # Filesystem RPC methods (registered, not implemented)
+│   ├── paths.rs               # OS config/data directory resolution
+│   ├── rpc/                  # JSON-RPC handlers
+│   └── bin/
+│       └── harbor_mcp.rs      # harbor-mcp: lets an outside agent reach open tabs
 ├── any-llm-rust/            # LLM abstraction layer (submodule)
 ├── native-messaging/         # Manifest templates
 ├── install.sh               # Installation script
@@ -237,9 +247,10 @@ The bridge reads configuration from:
 |----------|-------------|
 | `OPENAI_API_KEY` | OpenAI API key |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
-| `OLLAMA_HOST` | Ollama server URL (default: `http://localhost:11434`) |
-| `HARBOR_GOOGLE_CLIENT_ID` / `HARBOR_GOOGLE_CLIENT_SECRET` | OAuth client credentials for the "google" provider, if not already stored in `~/.harbor/oauth_credentials.json` |
-| `HARBOR_GITHUB_CLIENT_ID` / `HARBOR_GITHUB_CLIENT_SECRET` | OAuth client credentials for the "github" provider, if not already stored in `~/.harbor/oauth_credentials.json` |
+| `HARBOR_GOOGLE_CLIENT_ID` / `HARBOR_GOOGLE_CLIENT_SECRET` | OAuth client credentials for the "google" provider; takes precedence over any client stored in `~/.harbor/oauth_credentials.json` |
+| `HARBOR_GITHUB_CLIENT_ID` / `HARBOR_GITHUB_CLIENT_SECRET` | OAuth client credentials for the "github" provider; takes precedence over any client stored in `~/.harbor/oauth_credentials.json` |
+
+Ollama's URL isn't read from an environment variable; set it per provider in the sidebar, or it defaults to `http://localhost:11434`.
 
 ### ACP agents
 

@@ -1,35 +1,35 @@
 # Page Summarizer Demo
 
-A simple demonstration of the Web Agent API that summarizes any webpage using AI.
+A bookmarklet that summarizes the page you're on, using the Prompt API's `LanguageModel`.
 
 ## How It Works
 
-This demo showcases the minimal Web Agent API usage needed to:
+This demo page gives you a "Summarize Page" bookmarklet to drag to your
+bookmarks bar. Dragged onto any page, it:
 
-1. **Request Permissions** — Ask for access to the AI model and browser tab
-2. **Read Page Content** — Extract readable text from the active tab
-3. **Generate Summary** — Create a text session and prompt the AI
+1. **Checks for the API** — Confirms `window.agent` and `LanguageModel` exist on the page.
+2. **Reads page text** — Takes `document.body.innerText` directly, no permission request needed.
+3. **Generates a summary** — Creates a `LanguageModel` session and prompts it; `create()` asks for the `model:prompt` grant itself.
 
 ## API Usage
 
 ```javascript
-// Request the one permission LanguageModel.create() doesn't ask for itself
-await window.agent.requestPermissions({
-  scopes: ['browser:activeTab.read'],
-  reason: 'Summarize the current page'
-});
+// "unavailable" means no model or agent is set up to answer.
+if (await LanguageModel.availability() === 'unavailable') {
+  throw new Error('No model is available. Set one up in Harbor first.');
+}
 
-// Get page content using Readability
-const tab = await window.agent.browser.activeTab.readability();
+// Get page text directly — no permission needed for this
+const text = document.body.innerText.slice(0, 15000);
 
 // Create a session with a summarization prompt; this shows its own
 // permission prompt for model:prompt
 const session = await LanguageModel.create({
-  initialPrompts: [{ role: 'system', content: 'Summarize clearly and concisely.' }]
+  initialPrompts: [{ role: 'system', content: 'You are a helpful assistant that summarizes web pages.' }]
 });
 
 // Generate the summary
-const summary = await session.prompt(tab.text);
+const summary = await session.prompt('Please summarize this page content:\n\n' + text);
 
 // Clean up
 session.destroy();
@@ -47,14 +47,13 @@ session.destroy();
 
 3. Make sure a Web Agent API implementation (like Harbor) is installed and running
 
-4. Navigate to any webpage, then click "Summarize Current Page"
+4. Drag the "Summarize Page" button to your bookmarks bar, visit any page, then click it
 
 ## Required Permissions
 
 | Scope | Description |
 |-------|-------------|
 | `model:prompt` | Basic text generation using the configured LLM; `LanguageModel.create()` requests this itself |
-| `browser:activeTab.read` | Read the content of the currently active tab |
 
 ## Files
 

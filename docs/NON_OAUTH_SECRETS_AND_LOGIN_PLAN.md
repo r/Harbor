@@ -1,6 +1,6 @@
 # Plan: Non-OAuth Secrets Storage and Login Flow
 
-Status: built. Per-server secrets storage is `extension/src/storage/server-secrets.ts`, and `browser.loginThenCapture` is implemented in `extension/src/handlers/host-request-handlers.ts`. "Web Agents" below, which this plan expected to perform the login, is Harbor itself — the separate Web Agents extension was retired and merged into Harbor (see [docs/MCP_BROWSER_CAPTURE_DESIGN.md](MCP_BROWSER_CAPTURE_DESIGN.md) §10–11 and [docs/PERMISSIONS.md](PERMISSIONS.md) for current gating).
+Status: built. Per-server secrets storage is `extension/src/storage/server-secrets.ts`, and `browser.loginThenCapture` is implemented in `extension/src/handlers/host-request-handlers.ts`. "Web Agents" below, which this plan expected to perform the login, is Harbor itself — the separate Web Agents extension was retired and merged into Harbor (see [docs/MCP_BROWSER_CAPTURE_DESIGN.md](MCP_BROWSER_CAPTURE_DESIGN.md) §10–11). Current gating is `isAllowedOrigin` in `extension/src/handlers/host-request-handlers.ts` and `browser-capture.ts`.
 
 ## Goal
 

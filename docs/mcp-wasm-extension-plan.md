@@ -1,6 +1,6 @@
 # MCP WASM Extension + Rust Bridge Implementation Plan
 
-Status: largely built, but not as specified. The WASM MCP runtime, the Rust bridge and `any-llm-rust` all shipped (see [ARCHITECTURE.md](../ARCHITECTURE.md) for the current design), but the extension-to-bridge transport is native messaging, not the HTTP JSON-RPC with a bearer token this plan proposed, and "Web Agents API" below is Harbor's own page-facing API (`extension/src/page-api/`), not a separate extension. Treat this as the founding plan, not current state.
+Status: largely built, but not as specified. The WASM MCP runtime, the Rust bridge and `any-llm-rust` all shipped (see [ARCHITECTURE.md](../ARCHITECTURE.md) for the current design), but the extension-to-bridge transport is native messaging, not the HTTP JSON-RPC with a bearer token this plan proposed (Safari's HTTP mode exists, but without the bearer token, and isn't the extension's normal transport), and "Web Agents API" below is Harbor's own page-facing API (`extension/src/page-api/`), not a separate extension. Treat this as the founding plan, not current state.
 
 ## Goals
 - Replace Docker-based MCP installs with WASM-only MCP servers.

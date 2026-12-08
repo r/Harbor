@@ -1,6 +1,6 @@
 # MCP Browser Capture: Message Up the Stack
 
-Status: built, as described in §10–11. §1–9 describe an earlier design where a separate "Web Agents" extension drove the browser; that extension was retired and merged into Harbor (see the CHANGELOG), so those sections' architecture no longer matches the code. Current permission gating for this flow is also documented in [docs/PERMISSIONS.md](PERMISSIONS.md).
+Status: built, as described in §10–11. §1–9 describe an earlier design where a separate "Web Agents" extension drove the browser; that extension was retired and merged into Harbor (see the CHANGELOG), so those sections' architecture no longer matches the code. Current gating for this flow is `isAllowedOrigin` in `extension/src/handlers/host-request-handlers.ts` and `browser-capture.ts`: only the Harbor sidebar may ask for browser capture.
 
 ## Goal
 

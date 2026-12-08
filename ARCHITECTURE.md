@@ -43,7 +43,7 @@ The system exposes AI capabilities to web pages through a layered architecture i
 
 ### The Web Agent API
 
-When a web page loads, Harbor's content script injects a script that exposes two global JavaScript objects:
+When a web page loads, Harbor's content script injects a script that exposes several global JavaScript objects:
 
 ```javascript
 // LanguageModel — Text generation (the Prompt API: https://webmachinelearning.github.io/prompt-api/).
@@ -177,12 +177,12 @@ For LLM inference, OAuth and JS MCP server execution, Harbor uses a Rust native 
 │  └─────────────────┘  └─────────────────┘  └─────────────────────────┘      │
 │                                                                              │
 │  ┌─────────────────┐  ┌─────────────────────────────────────────────────┐   │
-│  │  OAuth Manager  │  │           File System Access (fs/)              │   │
+│  │  OAuth Manager  │  │        File System Access (fs/) — stubbed       │   │
 │  │  (oauth/)       │  │                                                 │   │
-│  │                 │  │  • Configuration storage (~/.harbor/)           │   │
-│  │  • OAuth flows  │  │  • Credential management                        │   │
-│  │  • Token cache  │  │  • Session persistence                          │   │
-│  │  • Providers    │  │                                                 │   │
+│  │                 │  │  • fs.read/write/list are registered RPC       │   │
+│  │  • OAuth flows  │  │    methods, but all return "not implemented"   │   │
+│  │  • Token cache  │  │  • Config and credentials live in llm/config.rs,│   │
+│  │  • Providers    │  │    acp/config.rs and oauth/storage.rs instead   │   │
 │  └─────────────────┘  └─────────────────────────────────────────────────┘   │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -262,7 +262,7 @@ The native bridge (`bridge-rs/`) is a Rust binary that communicates with the bro
    - **Anthropic** — Claude models via Anthropic API
    - **llamafile** — Single-file local models
 
-2. **Configuration Management** — `llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS). `~/.harbor/` holds the rest: OAuth tokens and credentials (`oauth_tokens.json`, `oauth_credentials.json`, mode 600), the `agent.sock` socket an outside agent uses to reach tabs, and a per-site working directory for each ACP agent (`acp/workspaces/<sha256 of the site origin>/`, mode 700)
+2. **Configuration Management** — `llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS); `acp.json` is written mode 600, `llm.json` isn't restricted and holds provider API keys in plaintext. `~/.harbor/` holds the rest: `oauth_tokens.json` (mode 600), `oauth_credentials.json` (default file mode), the `agent.sock` socket an outside agent uses to reach tabs, and a per-site working directory for each ACP agent (`acp/workspaces/<sha256 of the site origin>/`, mode 700)
 
 3. **OAuth Handling** — Browser-based OAuth flows for services requiring authentication
 
@@ -346,21 +346,18 @@ Web Page                    Extension                    Bridge                 
 ### 2. Tool Call Flow (inside an agent.run())
 
 ```
-Web Page                    Extension                    Bridge                 MCP Server
-   │                           │                           │                        │
-   │ agent.run({ task })       │                           │                        │
-   ├──────────────────────────►│                           │                        │
-   │                           │ ① Check permission        │                        │
-   │                           │ ② host_call_tool          │                        │
-   │                           ├──────────────────────────►│                        │
-   │                           │                           │ ③ Check rate limit     │
-   │                           │                           │ ④ Resolve tool         │
-   │                           │                           │ ⑤ MCP call             │
-   │                           │                           ├───────────────────────►│
-   │                           │                           │◄───────────────────────┤
-   │                           │◄──────────────────────────┤                        │
-   │◄──────────────────────────┤                           │                        │
-   │ { result: ... }           │                           │                        │
+Web Page                    Extension                           Bridge
+   │                           │                                   │
+   │ agent.run({ task })       │                                   │
+   ├──────────────────────────►│                                   │
+   │                           │ ① Check permission                │
+   │                           │ ② Resolve tool                    │
+   │                           │ ③a WASM tool: run in-extension    │
+   │                           │ ③b JS tool: js.call ──────────────►│
+   │                           │                                   │ (runs in QuickJS)
+   │                           │◄──────────────────────────────────┤
+   │◄──────────────────────────┤                                   │
+   │ { result: ... }           │                                   │
 ```
 
 ### 3. Agent Run (Autonomous Task)
@@ -781,7 +778,7 @@ Tools available for invocation
 
 ## Data Storage
 
-`llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS); `acp.json` is written mode 600. Everything else persists under `~/.harbor/`:
+`llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS); `acp.json` is written mode 600, but `llm.json` isn't restricted and holds provider API keys in plaintext. Everything else persists under `~/.harbor/`:
 
 | File | Format | Contents |
 |------|--------|----------|
@@ -821,7 +818,7 @@ See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handlin
 | **Rate Limiting** | Prevents abuse |
 | **Tool Allowlisting** | Origins can be restricted to specific tools |
 | **Tab-Scoped Grants** | `granted-once` can be tied to a tab |
-| **Secret Storage** | Credentials stored with restricted file permissions |
+| **Secret Storage** | `acp.json`, `oauth_tokens.json`, and `agent.sock` are mode 600/700; `llm.json` and `oauth_credentials.json` aren't restricted |
 
 ---
 
@@ -840,13 +837,13 @@ The bridge uses native messaging with length-prefixed JSON frames.
 
 ### Message Types and Methods
 
-The top-level `type` is one of `ping`, `shutdown`, `rpc` (request/response) or `rpc_stream` (streaming); the extension also relays `host_request`/`host_response` for an outside agent reaching a tab (`agent_tabs.rs`). An `rpc`/`rpc_stream` message's `method` is namespaced by domain, registered in `bridge-rs/src/rpc/mod.rs`:
+The top-level `type` is one of `ping`, `status`, `shutdown` or `rpc`; streaming methods reply with `stream` messages. The extension also relays `host_request`/`host_response`, bridge to extension, for an outside agent reaching a tab (`agent_tabs.rs`), a JS MCP server's `MCP.requestHost()` (`js/mod.rs`), and page-tools relays. An `rpc` message's `method` is namespaced by domain, registered in `bridge-rs/src/rpc/mod.rs`:
 
 **System:** `system.health`
 
-**LLM:** `llm.chat` (streaming), `llm.list_models`, `llm.list_providers`, `llm.add_configured_model`, and the rest of provider/model configuration
+**LLM:** `llm.chat`, `llm.chat_stream` (streaming), `llm.list_models`, `llm.list_providers`, `llm.add_configured_model`, and the rest of provider/model configuration
 
-**Filesystem:** `fs.read`, `fs.write`, `fs.list`
+**Filesystem:** `fs.read`, `fs.write`, `fs.list` are registered but not implemented; each returns an error
 
 **JS MCP servers (QuickJS):** `js.start_server`, `js.stop_server`, `js.call`, `js.list_servers`
 
