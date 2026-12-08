@@ -248,7 +248,7 @@ Page tools run in your page's JavaScript context, with no network or MCP server 
 
 ## window.agent — autonomous agent (agent.run)
 
-The model can call tools to complete a task. Requires `toolCalling` feature flag and `model:tools` + tool scopes.
+The model can call tools to complete a task. Requires the `toolCalling` feature flag, and both the `model:prompt` and `model:tools` scopes (`agent.run()` checks both before it starts), plus `mcp:tools.list`/`mcp:tools.call` for the person's installed tools.
 
 ```javascript
 for await (const event of window.agent.run({
@@ -260,12 +260,13 @@ for await (const event of window.agent.run({
     case 'thinking':     console.log('[Thinking]', event.content); break;
     case 'tool_call':    console.log('[Tool]', event.tool, event.args); break;
     case 'tool_result':  console.log('[Result]', event.tool, event.result); break;
-    case 'token':        process.stdout.write(event.token); break;
     case 'final':        console.log('[Answer]', event.output); break;
     case 'error':        throw new Error(event.error?.message);
   }
 }
 ```
+
+These five event types are exhaustive — there's no `status` or `token` event, and `tool_result` has no `error` field (a failed tool call still reports a `tool_result`, with the failure text as its `result`). `agent.run()`'s output arrives in one piece on `final`, not as a stream of tokens.
 
 ---
 
@@ -495,4 +496,4 @@ To **test** your Web Agent API app (unit tests with mocks, E2E with the real ext
 
 ---
 
-**Version:** Web Agent API (Harbor) v1.x. This guide is intended to be copied into projects that build on the API; for the canonical source see the Harbor repository.
+This guide is intended to be copied into projects that build on the API; for the canonical source see the Harbor repository.
