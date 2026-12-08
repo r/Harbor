@@ -151,7 +151,7 @@ const { scopes, allowedTools } = await window.agent.permissions.list();
 ```javascript
 const caps = window.agent.capabilities();
 // {
-//   apiVersion: '1.4.0',
+//   apiVersion: '2.0.0',
 //   features: { textGeneration, toolCalling, toolAccess,
 //               browserInteraction, browserControl },
 //   surfaces: {
@@ -573,4 +573,4 @@ bridge-rs/src/             # Native messaging host (Rust)
 
 ## Version
 
-Web Agent API v1.4.0 / Harbor v1
+Web Agent API v2.0.0 / Harbor v1

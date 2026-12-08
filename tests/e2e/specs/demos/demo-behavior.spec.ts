@@ -36,7 +36,7 @@ async function installApi(page: Page, failure = '') {
         // fake needs one too. Every flag on: these fakes exist to
         // exercise the flows as if every feature were enabled.
         capabilities: () => ({
-          apiVersion: '1.4.0',
+          apiVersion: '2.0.0',
           features: {
             textGeneration: true,
             toolCalling: true,

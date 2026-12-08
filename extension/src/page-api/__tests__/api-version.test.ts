@@ -14,6 +14,6 @@ const INJECTED_PATH = resolveFromModule(import.meta.url, '../injected.ts');
 describe('agent.capabilities().apiVersion', () => {
   it('is 2.0.0, the first version without window.ai, agent.tools and agent.agents', () => {
     const { agent } = loadInjectedApi(INJECTED_PATH, ALL_FLAGS_TRUE);
-    expect(agent.capabilities().apiVersion).toBe('2.0.0');
+    expect((agent as { capabilities(): { apiVersion: string } }).capabilities().apiVersion).toBe('2.0.0');
   });
 });
