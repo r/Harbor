@@ -1,6 +1,4 @@
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
   "id": "gmail-harbor",
   "name": "Gmail (Harbor)",
   "displayName": "Gmail MCP Server",
@@ -19,9 +17,7 @@
 
   "capabilities": {
     "network": {
-      "required": true,
-      "hosts": ["gmail.googleapis.com"],
-      "description": "Communicates with the Gmail API to read and send emails"
+      "hosts": ["gmail.googleapis.com"]
     }
   },
 
@@ -34,15 +30,6 @@
     ],
     "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
   },
-
-  "secrets": [
-    {
-      "name": "GMAIL_ACCESS_TOKEN",
-      "description": "Gmail OAuth access token (provided by Harbor via OAuth)",
-      "required": true,
-      "helpUrl": "https://developers.google.com/gmail/api/auth/about-auth"
-    }
-  ],
 
   "tools": [
     {
