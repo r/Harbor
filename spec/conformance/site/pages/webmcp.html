@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WebMCP tools</title>
+
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>WebMCP tools</h1>
+<p id="status">Loading</p>
+<script>
+
+conformanceRegister({
+  name: 'conformance_echo',
+  description: 'Echoes the text back, prefixed with echo:.',
+  inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+  annotations: { readOnlyHint: true },
+  execute: function (args) { return 'echo:' + args.text; }
+}).then(function () {
+  return conformanceRegister({
+    name: 'conformance_fail',
+    description: 'Always fails with the message boom-from-page.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    execute: function () { throw new Error('boom-from-page'); }
+  });
+}).then(function () { conformanceStatus('Registered conformance_echo and conformance_fail'); },
+        function (e) { conformanceStatus('Failed: ' + e.message); });
+</script>
+</body>
+</html>

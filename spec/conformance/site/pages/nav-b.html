@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Navigation page B</title>
+
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>Navigation page B</h1>
+<p id="status">Loading</p>
+<script>
+
+conformanceRegister({
+  name: 'conformance_nav_b',
+  description: 'Answers nav:b. Only on nav-b.html.',
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  execute: function () { return 'nav:b'; }
+}).then(function () { conformanceStatus('Registered conformance_nav_b'); },
+        function (e) { conformanceStatus('Failed: ' + e.message); });
+</script>
+</body>
+</html>

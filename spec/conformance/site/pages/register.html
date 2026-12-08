@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A page that registers its site's MCP server from script</title>
+
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>A page that registers its site's MCP server from script</h1>
+<p id="status">Loading</p>
+<script>
+
+var api = window.agent && window.agent.mcp && window.agent.mcp.register;
+if (!api) {
+  conformanceStatus('No window.agent.mcp.register');
+} else {
+  Promise.resolve(window.agent.mcp.register({
+    url: location.origin + '/mcp-js',
+    name: 'Conformance site',
+    tools: ['conformance_script_ping']
+  })).then(function () { conformanceStatus('Registered /mcp-js'); },
+           function (e) { conformanceStatus('Failed: ' + e.message); });
+}
+</script>
+</body>
+</html>
