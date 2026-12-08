@@ -57,8 +57,7 @@ work — sections below are kept so the spec reflects the full design intent):
   drive arbitrary other tabs (today only same-origin and "owned/spawned"
   tabs are addressable). See `docs/AGENTIC_BROWSER_ROADMAP.md`.
 
-If you are writing code today, prefer `docs/LLMS.txt` and
-`docs/WEB_AGENTS_API.md` — they describe only what is actually exposed.
+For a shorter, task-oriented guide to the same surface, see `docs/WEB_AGENTS_API.md`.
 
 ---
 
