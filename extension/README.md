@@ -1,14 +1,9 @@
-# Harbor WASM MCP Extension
+# Harbor Extension
 
-This is the new extension skeleton for the WASM-based MCP architecture.
+The browser extension itself: the page API (`src/page-api/`), the sidebar and directory UI, LLM provider selection, MCP server hosting, and the native bridge connection. Builds for Firefox (default), Chrome and Safari from this one source tree; see the root [README](../README.md) and [QUICKSTART](../QUICKSTART.md) for setup and [ARCHITECTURE.md](../ARCHITECTURE.md) for how the pieces fit together.
 
 ## Notes
-- The extension is TypeScript-first, build tooling TBD.
-- WASM MCP servers are loaded via WASI + wasmtime (planned).
-- Local LLMs and filesystem access are routed through the Rust bridge.
+- TypeScript, built with esbuild (`build.mjs`); `npm run build` (Firefox), `build:chrome`, `build:safari`, or `build:all`. `npm run dev` watches.
+- WASM MCP servers run in-browser on `@wasmer/wasi`'s WASI runtime (`src/wasm/`). JavaScript MCP servers normally run in the Rust bridge's QuickJS runtime; a built-in JS server can also run from a pre-bundled Web Worker when the bridge isn't connected (`src/js-runtime/`).
+- Local and cloud LLM calls, OAuth flows, and ACP agents (goose, Claude Code, Codex) are routed through the Rust bridge (`bridge-rs/`).
 - UI uses `src/design-tokens.css`, which takes its palette and type from the public site (`whitepaper/styles.css`). Change the two together.
-
-## Next Steps
-- Add build tooling (Vite or esbuild).
-- Implement the Web Agent API's content script injection.
-- Implement WASM MCP runtime and server registry.

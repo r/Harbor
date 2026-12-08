@@ -38,7 +38,7 @@ The system exposes AI capabilities to web pages through a layered architecture i
 
 1. **Page API** (`extension/src/page-api/`) — Injects the JavaScript APIs into web pages and routes their calls to the rest of Harbor
 2. **Harbor Extension** — Manages LLM provider selection, MCP servers, and provides the chat sidebar
-3. **Native Bridge (Rust)** — Handles LLM inference and native MCP server communication
+3. **Native Bridge (Rust)** — Handles LLM inference, OAuth flows, ACP agents and JS MCP server execution
 4. **WASM and JavaScript Runtimes** — Run MCP servers compiled to WebAssembly, or written in JavaScript, directly in the browser
 
 ### The Web Agent API
@@ -100,10 +100,10 @@ This path is ideal for:
 
 #### Path 2: Native Bridge Execution
 
-For LLM inference and native MCP servers, Harbor uses a Rust native messaging bridge:
+For LLM inference, OAuth and JS MCP server execution, Harbor uses a Rust native messaging bridge:
 
 - **LLM Communication** — Connects to Ollama, OpenAI, Anthropic, and other providers
-- **Native MCP Servers** — Runs stdio-based MCP servers as child processes
+- **JS MCP Servers** — Runs JavaScript MCP servers in its QuickJS runtime, when the extension sends it a server's code
 - **OAuth Flows** — Handles authentication with external services
 
 ---
@@ -262,16 +262,7 @@ The native bridge (`bridge-rs/`) is a Rust binary that communicates with the bro
    - **Anthropic** — Claude models via Anthropic API
    - **llamafile** — Single-file local models
 
-2. **Configuration Management** — Stores settings in `~/.harbor/`:
-   ```
-   ~/.harbor/
-   ├── harbor.db         # SQLite database for server configs
-   ├── catalog.db        # Cached MCP server catalog
-   ├── installed_servers.json
-   ├── secrets/
-   │   └── credentials.json  # API keys (mode 600)
-   └── sessions/         # Chat session history
-   ```
+2. **Configuration Management** — `llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS). `~/.harbor/` holds the rest: OAuth tokens and credentials (`oauth_tokens.json`, `oauth_credentials.json`, mode 600), the `agent.sock` socket an outside agent uses to reach tabs, and a per-site working directory for each ACP agent (`acp/workspaces/<sha256 of the site origin>/`, mode 700)
 
 3. **OAuth Handling** — Browser-based OAuth flows for services requiring authentication
 
@@ -293,7 +284,7 @@ The WASM runtime (`extension/src/wasm/`) executes MCP servers compiled to WebAss
 │                                                                  │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────────┐  │
 │  │ .wasm file   │───►│ WASI Runtime │───►│  MCP Protocol    │  │
-│  │ (compiled)   │    │ (jco/wasmer) │    │  (JSON-RPC)      │  │
+│  │ (compiled)   │    │ (@wasmer/wasi)│   │  (JSON-RPC)      │  │
 │  └──────────────┘    └──────────────┘    └──────────────────┘  │
 │                                                                  │
 │  Features:                                                       │
@@ -469,11 +460,10 @@ reads and deletes the marker before any page script runs.
 │    capabilities(),                                               │
 │    requestPermissions(options),                                  │
 │    permissions: { list() },                                      │
-│    tools: { list(), call() },                                    │
 │    browser: { activeTab: { readability(), click(), ... } },      │
 │    run(options),  // Returns AsyncIterable<RunEvent>             │
-│    sessions: { create(), list(), terminate() },                  │
-│    mcp: { discover(), register() },     // BYOC                  │
+│    sessions: { create(), get(), list(), terminate() },           │
+│    mcp: { discover(), register(), unregister() },  // BYOC       │
 │    chat: { canOpen(), open(), close() } // BYOC                  │
 │  }                                                               │
 └─────────────────────────────────────────────────────────────────┘
@@ -637,36 +627,25 @@ Harbor's extension and the Rust bridge use a **handler registry pattern** for me
 - **Extensibility** — New message types can be added without modifying core routing logic
 - **Type Safety** — Shared types ensure consistent request/response formats
 
-### TypeScript Handler Pattern (Extension)
+### TypeScript Handler Pattern (Page API)
 
 ```typescript
-// handlers/types.ts - Shared handler infrastructure
-export interface RequestContext {
-  id: string;
-  type: string;
-  payload: unknown;
-  sender: chrome.runtime.MessageSender;
-  origin: string;
-  tabId?: number;
-}
-
-export type HandlerResponse = Promise<TransportResponse | null>;
-export type MessageHandler = (ctx: RequestContext) => HandlerResponse;
-
-// handlers/index.ts - Central registry
+// page-api/handlers/index.ts - Central registry, keyed by the page's
+// dot-namespaced message type
 const handlers = new Map<string, MessageHandler>();
 
-export function routeMessage(ctx: RequestContext): HandlerResponse {
+export async function routeMessage(ctx: RequestContext): HandlerResponse {
   const handler = handlers.get(ctx.type);
   if (handler) return handler(ctx);
-  return Promise.resolve(errorResponse(ctx.id, 'ERR_INTERNAL', `Unknown: ${ctx.type}`));
+  return errorResponse(ctx.id, 'ERR_INTERNAL', `Unknown: ${ctx.type}`);
 }
 
-// handlers/ai-handlers.ts - Domain-specific handlers
-handlers.set('create_session', handleCreateSession);
-handlers.set('session_prompt', handleSessionPrompt);
-handlers.set('get_capabilities', handleGetCapabilities);
+handlers.set('languageModel.create', handleLanguageModelCreate);
+handlers.set('session.prompt', handleSessionPrompt);
+handlers.set('agent.requestPermissions', handleRequestPermissions);
 ```
+
+Harbor's own extension pages (the sidebar, the directory) instead use `registerHandler()`/`registerAsyncHandler()` from `extension/src/handlers/types.ts`, which add a listener per message type rather than populating one shared map; their message types mix dot and underscore naming (`session.list`, `llm_list_providers`).
 
 ### Rust Handler Pattern (Bridge)
 
@@ -713,89 +692,6 @@ A `handlers/` message is for Harbor's own extension pages (the sidebar, the dire
 
 ---
 
-## Process Isolation Architecture
-
-Harbor uses a multi-process architecture for crash isolation and security when running third-party MCP servers.
-
-### Why Process Isolation?
-
-MCP servers are third-party code downloaded from npm, PyPI, or GitHub. Without isolation:
-- A buggy server could crash the entire bridge
-- Memory leaks in one server affect all servers
-- A malicious server could potentially access data from other servers
-
-### Architecture
-
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                     MAIN BRIDGE PROCESS                           │
-│  - Native messaging (Firefox communication)                      │
-│  - Permission enforcement                                        │
-│  - Rate limiting                                                 │
-│  - Tool registry                                                 │
-│  - LLM communication                                             │
-└──────────────────┬────────────────────────────────┬──────────────┘
-                   │ IPC (fork)                     │ IPC (fork)
-                   ▼                                ▼
-┌──────────────────────────────┐  ┌──────────────────────────────┐
-│       MCP RUNNER PROCESS     │  │       MCP RUNNER PROCESS     │
-│       (one per server)       │  │       (one per server)       │
-│                              │  │                              │
-│  - Manages single server     │  │  - Manages single server     │
-│  - Crash isolated            │  │  - Crash isolated            │
-│  - Communicates via IPC      │  │  - Communicates via IPC      │
-│                              │  │                              │
-│  ┌────────────────────────┐  │  │  ┌────────────────────────┐  │
-│  │ stdio subprocess       │  │  │  │ stdio subprocess       │  │
-│  │ (npx, uvx, binary)     │  │  │  │ (npx, uvx, binary)     │  │
-│  └────────────────────────┘  │  │  └────────────────────────┘  │
-└──────────────────────────────┘  └──────────────────────────────┘
-```
-
-### Enabling Process Isolation
-
-Process isolation is opt-in. Enable it via environment variable:
-
-```bash
-export HARBOR_MCP_ISOLATION=1
-```
-
-### How It Works
-
-1. **Process Spawning**: When connecting to a server, the Rust bridge spawns the MCP server as a child process
-2. **Stdio Communication**: The bridge communicates with servers via stdin/stdout using JSON-RPC
-3. **Crash Recovery**: If a server crashes, only that server is affected; the bridge survives and can restart it
-
-### Server Commands
-
-The bridge manages servers via stdio JSON-RPC:
-
-| Command | Description |
-|---------|-------------|
-| `connect` | Spawn the MCP server and establish connection |
-| `disconnect` | Stop the server process |
-| `list_tools` | Get tools from the server |
-| `call_tool` | Execute a tool |
-| `list_resources` | Get resources from the server |
-| `read_resource` | Read a resource |
-| `get_prompt` | Get a prompt |
-| `shutdown` | Terminate the runner |
-
-### Catalog Worker
-
-A similar isolation pattern is used for the catalog system:
-
-- **Main bridge**: Only reads from the catalog database
-- **Catalog worker**: Separate process that handles network fetches and database writes
-- **Enabled via**: `HARBOR_CATALOG_WORKER=1`
-
-```bash
-# Enable catalog worker isolation
-export HARBOR_CATALOG_WORKER=1
-```
-
----
-
 ## Permission System
 
 Permissions are scoped per-origin with capability-based grants. Harbor holds the only grant store and the only consent prompt; Harbor's page API checks it (`permissions.check`, `permissions.request`) before every page call. A site with no tool allowlist may call no tools.
@@ -816,9 +712,9 @@ Permissions are scoped per-origin with capability-based grants. Harbor holds the
 
 | Type | Behavior | Storage |
 |------|----------|---------|
-| `ALLOW_ONCE` | Expires after 10 min or tab close | Memory |
-| `ALLOW_ALWAYS` | Persists across sessions | `browser.storage.local` |
-| `DENY` | Explicitly denied (no re-prompt) | `browser.storage.local` |
+| `granted-once` | Expires after 10 min or tab close | `browser.storage.local` |
+| `granted-always` | Persists across sessions | `browser.storage.local` |
+| `denied` | Explicitly denied (no re-prompt) | `browser.storage.local` |
 
 ### Enforcement Flow
 
@@ -827,17 +723,17 @@ Request arrives with origin "https://example.com"
         │
         ▼
 ┌───────────────────────────┐
-│ Check DENY grants         │─────► Denied? Return ERR_PERMISSION_DENIED
+│ Check denied grants       │─────► Denied? Return ERR_PERMISSION_DENIED
 └───────────────────────────┘
         │
         ▼
 ┌───────────────────────────┐
-│ Check ALLOW_ALWAYS grants │─────► Found? Proceed
+│ Check granted-always      │─────► Found? Proceed
 └───────────────────────────┘
         │
         ▼
 ┌───────────────────────────┐
-│ Check ALLOW_ONCE grants   │─────► Found & not expired? Proceed
+│ Check granted-once        │─────► Found & not expired? Proceed
 │ (check expiry & tab)      │─────► Expired? Remove & continue
 └───────────────────────────┘
         │
@@ -883,49 +779,16 @@ Tools available for invocation
 
 ---
 
-## Server Lifecycle
-
-```
-         ┌──────────────────┐
-         │    INSTALLING    │ Package download/build
-         └────────┬─────────┘
-                  │
-                  ▼
-         ┌──────────────────┐
-         │     STOPPED      │ Installed but not running
-         └────────┬─────────┘
-                  │ start
-                  ▼
-         ┌──────────────────┐
-         │    STARTING      │ Process spawning
-         └────────┬─────────┘
-                  │
-                  ▼
-         ┌──────────────────┐
-    ┌───►│     RUNNING      │ Connected and operational
-    │    └────────┬─────────┘
-    │             │ crash
-    │             ▼
-    │    ┌──────────────────┐
-    │    │     CRASHED      │ Unexpected exit
-    │    └────────┬─────────┘
-    │             │ auto-restart (up to 3 times)
-    └─────────────┘
-```
-
----
-
 ## Data Storage
 
-All persistent data is stored in `~/.harbor/`:
+`llm.json` and `acp.json` (LLM providers/models and configured ACP agents) live in the OS config directory (`dirs::config_dir()/harbor/`, e.g. `~/Library/Application Support/harbor/` on macOS); `acp.json` is written mode 600. Everything else persists under `~/.harbor/`:
 
 | File | Format | Contents |
 |------|--------|----------|
-| `harbor.db` | SQLite | Server configurations |
-| `catalog.db` | SQLite | Cached server catalog |
-| `installed_servers.json` | JSON | Installed server metadata |
-| `secrets/credentials.json` | JSON | API keys (file permissions: 600) |
-| `sessions/*.json` | JSON | Chat session history |
+| `oauth_tokens.json` | JSON | OAuth tokens per MCP server (mode 600) |
+| `oauth_credentials.json` | JSON | OAuth client ID/secret, when not supplied by environment variables |
+| `agent.sock` | Unix socket | Lets an agent running outside the browser reach open tabs (mode 700 directory) |
+| `acp/workspaces/<sha256 of site origin>/` | Directory | Per-site working directory for an ACP agent (mode 700) |
 
 ---
 
@@ -957,7 +820,7 @@ See [docs/WEB_AGENTS_API.md#error-handling](docs/WEB_AGENTS_API.md#error-handlin
 | **No Payload Logging** | Tool args/results not logged |
 | **Rate Limiting** | Prevents abuse |
 | **Tool Allowlisting** | Origins can be restricted to specific tools |
-| **Tab-Scoped Grants** | ALLOW_ONCE can be tied to a tab |
+| **Tab-Scoped Grants** | `granted-once` can be tied to a tab |
 | **Secret Storage** | Credentials stored with restricted file permissions |
 
 ---
@@ -971,22 +834,26 @@ The bridge uses native messaging with length-prefixed JSON frames.
 ```
 ┌─────────────────┬────────────────────────────────────────┐
 │ Length (4 bytes)│ JSON Payload (UTF-8)                   │
-│ Little-endian   │ { "type": "...", "request_id": "..." } │
+│ Little-endian   │ { "type": "rpc", "id": "...", "method": "llm.chat", "params": {...} } │
 └─────────────────┴────────────────────────────────────────┘
 ```
 
-### Message Categories
+### Message Types and Methods
 
-**Server Management:** `add_server`, `remove_server`, `list_servers`, `connect_server`, `disconnect_server`
+The top-level `type` is one of `ping`, `shutdown`, `rpc` (request/response) or `rpc_stream` (streaming); the extension also relays `host_request`/`host_response` for an outside agent reaching a tab (`agent_tabs.rs`). An `rpc`/`rpc_stream` message's `method` is namespaced by domain, registered in `bridge-rs/src/rpc/mod.rs`:
 
-**MCP Operations:** `mcp_connect`, `mcp_list_tools`, `mcp_call_tool`, `mcp_read_resource`
+**System:** `system.health`
 
-**BYOC:** `connect_remote_mcp`, `disconnect_remote_mcp`, `page_chat_message`
+**LLM:** `llm.chat` (streaming), `llm.list_models`, `llm.list_providers`, `llm.add_configured_model`, and the rest of provider/model configuration
 
-**LLM:** `llm_detect`, `llm_set_active`
+**Filesystem:** `fs.read`, `fs.write`, `fs.list`
 
-**Chat:** `chat_create_session`, `chat_send_message`, `chat_list_sessions`
+**JS MCP servers (QuickJS):** `js.start_server`, `js.stop_server`, `js.call`, `js.list_servers`
 
-**Host:** `host_list_tools`, `host_call_tool`, `host_grant_permission`
+**OAuth:** `oauth.start_flow`, `oauth.get_tokens`, `oauth.status`, `oauth.revoke`, `oauth.set_credentials`
 
-See [Developer Guide](docs/DEVELOPER_GUIDE.md) for complete message reference.
+**MCP tool registry (Safari):** `mcp.register_tools`, `mcp.unregister_tools`, `mcp.list_tools`, `mcp.call_tool`
+
+**ACP agents:** `acp.list_agents`, `acp.open` (streaming), `acp.send`, `acp.close`, `acp.resolve_command` — see [the ACP backend design](docs/ACP_BACKEND_DESIGN.md) and [bridge-rs/README.md](bridge-rs/README.md)
+
+**Page tools / agent-reaches-tabs:** `page_tools.open`, `page_tools.close`, `agent_tabs.info`

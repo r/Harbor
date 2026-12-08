@@ -5,8 +5,10 @@
 The bridge is a Rust binary that runs locally and communicates with the browser extension via [Native Messaging](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging). It provides:
 
 - **LLM Provider Access** — Connects to Ollama, OpenAI, Anthropic, and other providers
-- **MCP Server Execution** — Runs native MCP servers outside the browser sandbox
+- **JS MCP Server Execution** — Runs JavaScript MCP servers in its QuickJS runtime, outside the browser sandbox
+- **MCP Tool Registry** — Mirrors the extension's WASM/JS tool list so Safari's HTTP-only surface can query it
 - **OAuth Flows** — Handles OAuth authentication for MCP servers
+- **ACP Agents** — Starts agents that speak the Agent Client Protocol (goose, Claude Code, Codex) and relays their messages
 - **Filesystem Access** — Scoped file read/write for MCP servers
 
 ---
@@ -136,11 +138,12 @@ cargo test
 │                     HARBOR BRIDGE                           │
 │                                                             │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐         │
-│  │  LLM Layer  │  │  MCP Host   │  │ OAuth/Auth  │         │
+│  │  LLM Layer  │  │  MCP (js/)  │  │ OAuth/Auth  │         │
 │  │             │  │             │  │             │         │
 │  │ • Ollama    │  │ • JS runtime│  │ • Google    │         │
-│  │ • OpenAI    │  │ • WASM host │  │ • GitHub    │         │
-│  │ • Anthropic │  │ • Native    │  │ • Custom    │         │
+│  │ • OpenAI    │  │   (QuickJS) │  │ • GitHub    │         │
+│  │ • Anthropic │  │ • Tool      │  │             │         │
+│  │             │  │   registry  │  │             │         │
 │  └─────────────┘  └─────────────┘  └─────────────┘         │
 └─────────────────────────────────────────────────────────────┘
                                 │
@@ -192,10 +195,10 @@ grep allowed_origins ~/Library/Application\ Support/Google/Chrome/NativeMessagin
 
 ```bash
 # macOS
-cat ~/.harbor/logs/bridge.log
-
-# Or check the cache location
 cat ~/Library/Caches/harbor-bridge.log
+
+# Linux
+cat ~/.cache/harbor-bridge.log
 ```
 
 ---
@@ -224,8 +227,9 @@ bridge-rs/
 ## Configuration
 
 The bridge reads configuration from:
-- `~/.harbor/config.toml` — User configuration
-- Environment variables — For API keys and secrets
+- `llm.json` and `acp.json` in the OS config directory (`~/Library/Application Support/harbor/` on macOS) — LLM providers/models and configured ACP agents
+- `~/.harbor/oauth_tokens.json` and `~/.harbor/oauth_credentials.json` — OAuth tokens and client credentials
+- Environment variables — For API keys and OAuth client credentials (below)
 
 ### Environment Variables
 
@@ -234,6 +238,8 @@ The bridge reads configuration from:
 | `OPENAI_API_KEY` | OpenAI API key |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `OLLAMA_HOST` | Ollama server URL (default: `http://localhost:11434`) |
+| `HARBOR_GOOGLE_CLIENT_ID` / `HARBOR_GOOGLE_CLIENT_SECRET` | OAuth client credentials for the "google" provider, if not already stored in `~/.harbor/oauth_credentials.json` |
+| `HARBOR_GITHUB_CLIENT_ID` / `HARBOR_GITHUB_CLIENT_SECRET` | OAuth client credentials for the "github" provider, if not already stored in `~/.harbor/oauth_credentials.json` |
 
 ### ACP agents
 

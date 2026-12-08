@@ -164,8 +164,8 @@ When Apple Intelligence is available, you can use it immediately. To use another
 The Getting Started demo ends with `agent.run()`, which needs all of the following:
 
 - A working [default model](#configure-a-model).
-- The built-in **Time Server**, which starts automatically when first installed. Existing saved server settings are preserved; if you previously stopped it, click **Start** under **MCP Servers**. See [Troubleshooting](#no-tools-available) if no tools are available.
-- **Agentic Tool Use** enabled in the **Harbor** sidebar, under **Browser Agent Capabilities**. Manual **Tool Access** allows listing and calling tools directly; it does not enable `agent.run()`. Agentic Tool Use is on by default for new installs. Existing saved choices are preserved: if yours is off, turn it on for this demo, then reload the demo page so it picks up the setting.
+- The built-in **Time Server**, which starts automatically when first installed. Existing saved server settings are preserved; if you previously stopped it, click **Start** under **Tools**. See [Troubleshooting](#no-tools-available) if no tools are available.
+- **Agentic Tool Use** enabled in the **Harbor** sidebar, under **Browser Agent Capabilities**. This gates `agent.run()` itself; the separate **Tool Access** toggle instead gates a site registering its own MCP server (`agent.mcp.register()`) and doesn't need to be on for this demo. Agentic Tool Use is on by default for new installs. Existing saved choices are preserved: if yours is off, turn it on for this demo, then reload the demo page so it picks up the setting.
 - Permission granted to the demo's origin when it asks for `model:prompt`, `model:tools`, `mcp:tools.list` and `mcp:tools.call`. Enabling an API does not grant websites permission to use it.
 
 Detection, permissions and tool listing can succeed without a model or Agentic Tool Use. Check these prerequisites before **Run Agent** so the final step is ready too.
@@ -323,7 +323,7 @@ async function handleToolCall(toolName, args) {
 
 ### 3. Load in Harbor
 
-1. Open Harbor sidebar → "MCP Servers"
+1. Open Harbor sidebar → "Tools"
 2. Click **+ File**
 3. Select your `manifest.json` file
 
@@ -377,7 +377,7 @@ Enable **Agentic Tool Use** in the Harbor sidebar and reload the demo page. This
 
 ### "No tools available"
 
-The built-in **Time Server** provides `time.now` and starts automatically when first installed. Existing saved stop choices are preserved, so a listed server may still be stopped. In the Harbor sidebar under **MCP Servers**, click **Start** on Time Server, then retry **Check Available Tools** in the demo.
+The built-in **Time Server** provides `time.now` and starts automatically when first installed. Existing saved stop choices are preserved, so a listed server may still be stopped. In the Harbor sidebar under **Tools**, click **Start** on Time Server, then retry **Check Available Tools** in the demo.
 
 ---
 
