@@ -1,5 +1,7 @@
 # Testing the Browser Capture (MCP.requestHost) Flow
 
+This plan predates Harbor becoming a single extension. The separate "Web Agents" extension and its `host-run-handlers.ts` referenced below no longer exist; browser capture is handled entirely inside Harbor's own `host-request-handlers.ts` (see [docs/MCP_BROWSER_CAPTURE_DESIGN.md](MCP_BROWSER_CAPTURE_DESIGN.md) §10–11). The bridge-only test this plan proposed is implemented at `tests/e2e/test-host-request.mjs`.
+
 ## What to Test
 
 1. **Bridge**: When a JS MCP server calls `MCP.requestHost(method, params)`, the bridge sends `host_request` to the extension and blocks until `host_response` is received, then returns the result to the server.

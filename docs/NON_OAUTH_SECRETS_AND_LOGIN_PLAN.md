@@ -1,5 +1,7 @@
 # Plan: Non-OAuth Secrets Storage and Login Flow
 
+Status: built. Per-server secrets storage is `extension/src/storage/server-secrets.ts`, and `browser.loginThenCapture` is implemented in `extension/src/handlers/host-request-handlers.ts`. "Web Agents" below, which this plan expected to perform the login, is Harbor itself — the separate Web Agents extension was retired and merged into Harbor (see [docs/MCP_BROWSER_CAPTURE_DESIGN.md](MCP_BROWSER_CAPTURE_DESIGN.md) §10–11 and [docs/PERMISSIONS.md](PERMISSIONS.md) for current gating).
+
 ## Goal
 
 Enable Harbor to store **user-configured login credentials** (email/password or session cookie) per MCP server, inject them into the server at runtime, and support **browser-based login** so that an MCP server (e.g. Atlantic) can “log in” when the user is not already logged in. End-to-end: user enters credentials once in Harbor → server receives them via `process.env` → server can ask the host to perform login in the browser, then capture the page.

@@ -1,6 +1,6 @@
 # Design: running page requests on the user's own agent over ACP
 
-Status: **being built.** The bridge relay and the backend interface are on `main`; see the build plan.
+Status: **built.** Every unit in the build plan below has shipped, including the sidebar's Agent panel, the three presets, and the end-to-end demos against goose, Claude Code and Codex. This document is the design record and decision log; current behavior is documented in [docs/WEB_AGENTS_API.md](WEB_AGENTS_API.md) and [docs/PERMISSIONS.md](PERMISSIONS.md).
 
 Harbor implements the Web Agent API. Today every request a page makes runs on Harbor's own stack: a model reached through the native bridge, plus the MCP servers connected to Harbor. This document proposes a second backend. Harbor would act as a client of the [Agent Client Protocol](https://agentclientprotocol.com/get-started/introduction) (ACP) and pass a page's `agent.run` requests and `LanguageModel` sessions to an agent the user already runs. The first targets are [goose](https://goose-docs.ai/docs/gdk/acp/), Claude Code and Codex, each demonstrated end to end.
 

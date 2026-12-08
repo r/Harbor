@@ -2,7 +2,8 @@
 
 **Status**: Living design document
 **Author**: Raffi Krikorian
-**Last Updated**: May 2026
+
+Two things below have shipped since this was written: running a site's requests on the person's own agent over ACP (goose, Claude Code, Codex — see [`ACP_BACKEND_DESIGN.md`](./ACP_BACKEND_DESIGN.md)), and a non-browser consumer surface for the person's own agent to reach open tabs (`harbor-mcp` over a Unix socket — see [`AGENT_REACHES_TABS.md`](./AGENT_REACHES_TABS.md)), which covers "real gap" #3 below in a different shape than proposed (no WebSocket on `bridge-rs`, no `@harbor/client`). `bridge-ts`, referenced in a few places below, was removed; those references are stale. The rest of this roadmap (Hermes-style background agents, an agentic-browser trust tier, visual-context capture) is still unbuilt.
 
 ---
 
