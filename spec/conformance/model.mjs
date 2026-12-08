@@ -79,12 +79,17 @@ export function startModel() {
     run.toolsSeen = tools;
     if (run.pending) {
       const answer = messages.find((m) => m.role === 'tool' && m.tool_call_id === run.pending.id);
-      const step = run.pending.step;
+      const { step, list } = run.pending;
+      const text = answer ? textOf(answer.content) : '';
       run.pending = null;
-      if (!judge(step, answer ? textOf(answer.content) : ''))
-        return { text: `CASE_${run.status.toUpperCase()}` };
-      run.index += 1;
-      run.waits = 0;
+      if (list) {
+        run.listing = run.adapter.pages.toolsIn(text) ?? [];
+      } else {
+        if (!judge(step, text)) return { text: `CASE_${run.status.toUpperCase()}` };
+        if (step.open && run.adapter.pages) run.page = run.adapter.pages.handleIn(text);
+        run.index += 1;
+        run.waits = 0;
+      }
     }
     while (run.index < run.case.steps.length) {
       const step = run.case.steps[run.index];
@@ -100,6 +105,44 @@ export function startModel() {
         }
         const status = run.case.unsupportedIfMissing ? 'unsupported' : 'failed';
         return { text: finish(status, `the agent never received "${step.seen}"`) };
+      }
+      // A host whose page tools sit behind a list tool and a call tool: list
+      // the open page's tools, then call the one the step names through the
+      // call tool. A tool that isn't listed counts as not offered yet.
+      const pageTool = run.adapter.pages && (step.page ?? step.report ?? step.gone?.page);
+      if (pageTool) {
+        if (run.listing === null) {
+          const name = run.adapter.find(tools, { list: true });
+          if (!name) return { text: missing(step, 'the page tool list') };
+          const id = `list_${run.case.id}_${run.index}_${Date.now()}`;
+          run.pending = { id, step, list: true };
+          return { call: { id, name, args: run.adapter.pages.listArgs(run.page) } };
+        }
+        const offered = run.listing.includes(pageTool);
+        run.listing = null;
+        if (step.gone && !offered) {
+          run.index += 1;
+          run.waits = 0;
+          continue;
+        }
+        if (!step.gone && offered) {
+          const name = run.adapter.find(tools, { call: true });
+          if (!name) return { text: missing(step, 'the page tool call') };
+          const id = `call_${run.case.id}_${run.index}_${Date.now()}`;
+          run.pending = { id, step };
+          return {
+            call: { id, name, args: run.adapter.pages.callArgs(run.page, pageTool, step.args ?? {}) },
+          };
+        }
+        if (run.waits < MAX_WAITS) {
+          run.waits += 1;
+          return { text: 'CASE_WAIT' };
+        }
+        return {
+          text: step.gone
+            ? finish('failed', `${pageTool} was still offered`)
+            : missing(step, pageTool),
+        };
       }
       if (step.gone) {
         if (!run.adapter.find(tools, step.gone)) {
@@ -216,6 +259,8 @@ export function startModel() {
             index: 0,
             waits: 0,
             pending: null,
+            page: null,
+            listing: null,
             results: [],
             notes: [],
             turnsEnded: 0,

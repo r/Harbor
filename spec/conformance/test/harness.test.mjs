@@ -40,6 +40,108 @@ function conversation(id = 'x') {
   };
 }
 
+// A host whose page tools aren't tools of their own: the agent lists a page's
+// tools with one tool and calls them through another, passing the page handle
+// the open returned (Harbor's harbor-mcp works this way).
+const listingAdapter = {
+  find(tools, step) {
+    if (step.open) return tools.find((n) => n === 'open');
+    if (step.list) return tools.find((n) => n === 'list_tools');
+    if (step.call) return tools.find((n) => n === 'call_tool');
+    return tools.find((n) => n === step.server);
+  },
+  openArgs: (url) => ({ url }),
+  opened: (text) => text.startsWith('opened'),
+  pages: {
+    handleIn: (text) => text.split(' ')[1],
+    listArgs: (page) => ({ page }),
+    toolsIn: (text) => (text.startsWith('[') ? JSON.parse(text) : null),
+    callArgs: (page, tool, input) => ({ page, tool, input }),
+  },
+};
+const LISTING_TOOLS = ['open', 'list_tools', 'call_tool'];
+
+test('a page tool reached through a list and a call tool passes, with the page handle', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ open: '/a' }, { page: 'echo', args: { text: 'hi' }, expect: 'echo:hi' }] },
+    listingAdapter,
+    'http://site'
+  );
+  const chat = conversation();
+  const open = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  chat.answer(open.tool_calls[0], 'opened p-1');
+  const list = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  assert.equal(list.tool_calls[0].function.name, 'list_tools');
+  assert.deepEqual(JSON.parse(list.tool_calls[0].function.arguments), { page: 'p-1' });
+  chat.answer(list.tool_calls[0], '["other","echo"]');
+  const call = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  assert.equal(call.tool_calls[0].function.name, 'call_tool');
+  assert.deepEqual(JSON.parse(call.tool_calls[0].function.arguments), {
+    page: 'p-1',
+    tool: 'echo',
+    input: { text: 'hi' },
+  });
+  chat.answer(call.tool_calls[0], 'echo:hi');
+  const done = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  assert.equal(done.content, 'CASE_DONE');
+  assert.equal(run.status, 'passed');
+});
+
+test('a listed page that never offers the tool waits, then fails', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ open: '/a' }, { page: 'echo', expect: 'x' }] },
+    listingAdapter,
+    'http://site'
+  );
+  const chat = conversation();
+  const open = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  chat.answer(open.tool_calls[0], 'opened p-1');
+  for (let i = 0; i < 3; i += 1) {
+    const list = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+    assert.equal(list.tool_calls[0].function.name, 'list_tools');
+    // "Still loading" isn't a list: it counts as not offered yet.
+    chat.answer(list.tool_calls[0], i === 0 ? 'still loading' : '["other"]');
+    assert.equal((await ask(model, { tools: LISTING_TOOLS, messages: chat.messages })).content, 'CASE_WAIT');
+  }
+  const last = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+  chat.answer(last.tool_calls[0], '["other"]');
+  assert.equal((await ask(model, { tools: LISTING_TOOLS, messages: chat.messages })).content, 'CASE_FAILED');
+  assert.equal(run.status, 'failed');
+  assert.match(run.notes[0], /echo was never offered/);
+});
+
+test('a listed tool that goes away passes a gone step; one that stays fails it', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  for (const [listed, status] of [['["other"]', 'passed'], ['["once"]', 'failed']]) {
+    const run = model.begin(
+      { id: 'x', steps: [{ open: '/a' }, { gone: { page: 'once' } }] },
+      listingAdapter,
+      'http://site'
+    );
+    const chat = conversation();
+    const open = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+    chat.answer(open.tool_calls[0], 'opened p-1');
+    let reply = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+    while (reply.tool_calls) {
+      chat.answer(reply.tool_calls[0], listed);
+      reply = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+    }
+    while (reply.content === 'CASE_WAIT') {
+      reply = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+      while (reply.tool_calls) {
+        chat.answer(reply.tool_calls[0], listed);
+        reply = await ask(model, { tools: LISTING_TOOLS, messages: chat.messages });
+      }
+    }
+    assert.equal(run.status, status);
+  }
+});
+
 test('a case passes when each tool answers as expected', async (t) => {
   const model = await startModel();
   t.after(() => model.close());
