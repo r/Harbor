@@ -622,6 +622,7 @@ async function main() {
       process.env.HARBOR_AGENT_SOCKET = socket;
       firefox = await startFirefox(controller.signal);
       await allowOutsideAgents(await openSidebar(firefox));
+      prompts = grantPromptsWhileRunning(firefox);
       agent = await startGoose({ goose, harborMcp, socket, modelUrl: model.url, root });
       for (const testCase of cases) report(await runOutsideCase(agent, model, site, testCase));
     } else {
