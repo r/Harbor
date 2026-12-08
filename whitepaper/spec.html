@@ -45,7 +45,7 @@
     <p class="deck">
       A small surface for browsers to broker AI capabilities to web pages —
       <code>LanguageModel</code> (the Prompt API) for text generation, <code>window.agent</code> for tool use,
-      <code>document.modelContext</code> (W3C&nbsp;WebMCP) for page-declared tools.
+      <code>document.modelContext</code> (WebMCP) for page-declared tools.
       Designed to be implementable natively.
     </p>
     <p>Harbor implements the Web Agent API: the API your agent and a site's page talk through.</p>
@@ -58,7 +58,7 @@
     <ul>
       <li>Give developers a stable browser API for AI without choosing the model, holding the keys, or running the inference.</li>
       <li>Let users keep their model, credentials, and context — and decide, per origin, what each website can use.</li>
-      <li>Implement the Prompt API's <code>LanguageModel</code> and W3C WebMCP. Polyfillable today, native tomorrow.</li>
+      <li>Implement the Prompt API's <code>LanguageModel</code> and WebMCP. Polyfillable today, native tomorrow.</li>
       <li>Make the threat surface small by construction: pages get verbs, not the DOM.</li>
     </ul>
 
@@ -87,12 +87,13 @@ const reply = await session.prompt(`Summarize this article: ${article}`);</pre>
     <p>
       This is the <a href="https://webmachinelearning.github.io/prompt-api/">Prompt API</a>'s own
       <code>LanguageModel</code> — the same code runs unmodified against a
-      browser that ships it natively. Harbor only defines the global when
-      one doesn't already exist, and answers with whatever model or agent
+      browser that ships it natively. Harbor defers to a native
+      <code>LanguageModel</code> unless the person picked a different
+      backend in Harbor, and answers with whatever model or agent
       the person has chosen.
     </p>
 
-    <h3 id="window-agent"><code>window.agent</code> — tools and autonomous runs</h3>
+    <h3 id="window-agent"><code>window.agent</code> — tools and autonomous runs (experimental)</h3>
     <p>
       A page can request scopes and run an autonomous loop the user has
       authorised. Only the agent inside that loop sees and calls the
@@ -112,7 +113,7 @@ for await (const ev of window.agent.run({
   if (ev.type === "final")     console.log(ev.output);
 }</pre>
 
-    <h3 id="model-context"><code>document.modelContext</code> — page-declared tools (W3C WebMCP)</h3>
+    <h3 id="model-context"><code>document.modelContext</code> — page-declared tools (WebMCP)</h3>
     <p>
       The page exposes its own JavaScript-backed tools. Any agent that
       supports WebMCP can call them: Harbor today, and already ChatGPT's
