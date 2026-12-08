@@ -2,7 +2,21 @@
  * TypeScript declarations for the Web Agent API (LanguageModel, window.agent,
  * and document.modelContext, the current WebMCP draft:
  * https://webmachinelearning.github.io/webmcp/).
- * Generated from Harbor's spec/testing harness; matches the real API surface.
+ * Generated from Harbor's spec/testing harness.
+ *
+ * What this matches: LanguageModel, document.modelContext, and
+ * window.agent's requestPermissions/requestCapabilities/permissions/
+ * capabilities/run/sessions/browser/mcp/chat are typed from the real API
+ * (docs/WEB_AGENTS_API.md, extension/src/page-api/injected.ts).
+ *
+ * What mock.js doesn't implement, even though it's typed here: agent.
+ * sessions, agent.browser, agent.mcp and agent.chat are absent from the
+ * mock's own `agent` object at runtime — only requestPermissions,
+ * requestCapabilities, capabilities, permissions and run exist there. A
+ * test that calls one of these on the mock gets `undefined is not a
+ * function`, not the typed behavior. The six writing-assistance/
+ * translation globals (Summarizer, Writer, Rewriter, Proofreader,
+ * Translator, LanguageDetector) aren't declared or mocked at all.
  */
 
 type PermissionScope =
@@ -25,11 +39,14 @@ type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-grant
 interface PermissionGrantResult {
   granted: boolean;
   scopes: Record<string, PermissionGrant>;
+  /** Tools the site may call; absent or empty means none. */
+  allowedTools?: string[];
 }
 
 interface PermissionStatus {
   origin: string;
   scopes: Record<string, PermissionGrant>;
+  allowedTools?: string[];
 }
 
 // The Prompt API's LanguageModel (https://webmachinelearning.github.io/prompt-api/),
@@ -187,6 +204,114 @@ interface AgentSession {
   terminate(): Promise<void>;
 }
 
+// agent.sessions.create()'s options, and the summary agent.sessions.list()/
+// get() return. Not implemented in mock.js — see the file header.
+interface CreateSessionOptions {
+  name?: string;
+  reason?: string;
+  capabilities: {
+    llm?: { provider?: string; model?: string; temperature?: number };
+    browser?: Array<'read' | 'interact' | 'screenshot'>;
+  };
+  limits?: { ttlMinutes?: number };
+  options?: { systemPrompt?: string; temperature?: number };
+}
+
+interface SessionSummary {
+  sessionId: string;
+  name?: string;
+  status: string;
+  type: 'explicit'; // always 'explicit' — only agent.sessions.create() sessions are listed here
+  createdAt: number;
+  usage: { promptCount: number };
+}
+
+// agent.browser.* shapes (extension/src/page-api/handlers/browser-handlers.ts,
+// tab-handlers.ts). Not implemented in mock.js — see the file header.
+interface ReadabilityContent {
+  url: string;
+  title: string;
+  text: string; // main text, line breaks kept, at most 50,000 characters
+}
+
+interface BrowserElement {
+  ref: string;
+  tag: string;
+  type?: string;
+  text?: string;
+  placeholder?: string;
+  value?: string;
+  role?: string;
+}
+
+interface TabInfo {
+  id: number;
+  url: string;
+  title: string;
+  active: boolean;
+  index: number;
+  windowId: number;
+  favIconUrl?: string;
+  status?: 'loading' | 'complete';
+  canControl: boolean;
+}
+
+interface FetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  body: string;
+  url: string;
+}
+
+interface AgentBrowser {
+  activeTab: {
+    readability(): Promise<ReadabilityContent>;
+    getElements(): Promise<BrowserElement[]>;
+    click(ref: string): Promise<{ success: boolean }>;
+    fill(ref: string, value: string): Promise<{ success: boolean }>;
+    scroll(direction: 'up' | 'down' | 'left' | 'right', amount?: number): Promise<{ success: boolean }>;
+    select(ref: string, value: string): Promise<{ success: boolean }>;
+    screenshot(): Promise<{ dataUrl: string }>;
+  };
+  navigate(url: string): Promise<{ success: boolean }>;
+  fetch(url: string, options?: RequestInit): Promise<FetchResponse>;
+  tabs: {
+    list(): Promise<TabInfo[]>;
+    create(options: { url: string; active?: boolean; index?: number; windowId?: number }): Promise<TabInfo>;
+    close(tabId: number): Promise<boolean>;
+  };
+  tab: {
+    readability(tabId: number): Promise<ReadabilityContent>;
+    getHtml(tabId: number, selector?: string): Promise<{ html: string; url: string; title: string }>;
+    waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void>;
+  };
+}
+
+// agent.mcp.* shapes (BYOC: a site's own MCP server, not the person's
+// installed tools). Not implemented in mock.js — see the file header.
+interface AgentMcp {
+  discover(): Promise<Array<{ url: string; name?: string; description?: string; tools?: string[]; transport?: string }>>;
+  register(options: {
+    url: string; name: string; description?: string; tools?: string[];
+    transport?: 'streamable-http' | 'sse' | 'websocket';
+  }): Promise<{ success: boolean; serverId?: string; tools?: string[]; error?: ApiError }>;
+  unregister(serverId: string): Promise<{ success: boolean }>;
+}
+
+// agent.chat.* shapes. Not implemented in mock.js — see the file header.
+// canOpen()'s declared shape is below; Harbor currently resolves the bare
+// string 'readily' instead, a known bug — check for both until it's fixed.
+interface AgentChat {
+  canOpen(): Promise<{ available: boolean; reason?: string } | 'readily'>;
+  open(options?: {
+    systemPrompt?: string; initialMessage?: string; tools?: string[];
+    style?: { theme?: 'light' | 'dark' | 'auto'; accentColor?: string; position?: 'right' | 'left' };
+  }): Promise<{ success: boolean; chatId?: string; error?: ApiError }>;
+  close(chatId: string): Promise<{ success: boolean }>;
+}
+
 /** window.agent.capabilities()'s return shape (extension/src/page-api/injected.ts). Synchronous. */
 interface AgentCapabilities {
   apiVersion: string;
@@ -282,13 +407,34 @@ declare global {
       permissions: { list(): Promise<PermissionStatus> };
       /** Synchronous. The recommended way to feature-detect before making other calls. */
       capabilities(): AgentCapabilities;
+      /**
+       * Makes a session from grants the site already holds. An optional
+       * capability it hasn't been granted is left out; a required one it
+       * lacks fails the request with ERR_PERMISSION_DENIED. Doesn't prompt.
+       */
+      requestCapabilities(options: {
+        require: CapabilityRequest[];
+        optional?: CapabilityRequest[];
+        budget?: { ttlMinutes?: number };
+        name?: string;
+        reason?: string;
+      }): Promise<AgentSession>;
       // No `tools` namespace: agent.tools.list()/call() are gone, with no
       // alias.
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
-      browser?: unknown;
-      sessions?: unknown;
-      mcp?: unknown;
-      chat?: unknown;
+      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      sessions?: {
+        create(options: CreateSessionOptions): Promise<AgentSession>;
+        get(sessionId: string): Promise<SessionSummary | null>;
+        list(): Promise<SessionSummary[]>;
+        terminate(sessionId: string): Promise<boolean>;
+      };
+      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      browser?: AgentBrowser;
+      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      mcp?: AgentMcp;
+      /** Typed from the real API; not implemented in mock.js — see the file header. */
+      chat?: AgentChat;
     };
   }
 }

@@ -21,7 +21,8 @@ Working examples demonstrating the Web Agent API (`LanguageModel` and `window.ag
 
 - A Web Agent API implementation installed (e.g., Harbor)
 - At least one AI backend configured (Ollama, OpenAI, etc.)
-- For tool examples: At least one MCP server connected
+- For [agent-with-tools.html](./agent-with-tools.html): at least one MCP server connected, **and** its tools allowlisted when you grant `mcp:tools.call` (`tools: [...]` on `requestPermissions()`) — a connected tool Harbor hasn't allowlisted for the site is never offered to the model
+- For [page-analyzer.html](./page-analyzer.html): the `browserInteraction` or `browserControl` feature flag turned on in Harbor's sidebar (both are off by default) — `browser:activeTab.read` needs one of them
 
 **Testing these examples or your own app?** See [Testing your app](../../docs/TESTING_YOUR_APP.md) — generate a test harness (mock + E2E) from the Harbor repo with `scripts/generate-test-harness.mjs`.
 
@@ -32,9 +33,12 @@ These examples are designed to be copy-paste friendly. Key patterns:
 ### Check for Web Agent API Availability
 
 ```javascript
-if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
-  console.log('Web Agent API not available');
-  return;
+function webAgentApiAvailable() {
+  if (typeof window.agent === 'undefined' || !('LanguageModel' in self)) {
+    console.log('Web Agent API not available');
+    return false;
+  }
+  return true;
 }
 ```
 

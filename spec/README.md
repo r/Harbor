@@ -72,7 +72,7 @@ const response = await session.prompt("Summarize this article");
 
 The developer **chooses** what to build:
 - Which tools to integrate (search, files, your own custom tools)
-- How much autonomy the AI gets (manual tool calls vs. autonomous `agent.run()`)
+- How much autonomy the AI gets (page-registered tools the agent calls, vs. an autonomous `agent.run()`)
 - What page tools to expose via `document.modelContext`
 
 The developer doesn't need to manage:
@@ -98,6 +98,7 @@ The user experience looks like:
 ┌────────────────────────────────────────────────┐
 │  example.com wants to:                         │
 │                                                │
+│  Generate text using AI                        │
 │  Use AI with tool calling                      │
 │  Use your tools:                               │
 │     [x] brave-search/search                    │
@@ -105,9 +106,7 @@ The user experience looks like:
 │                                                │
 │  "To help you research this topic"             │
 │                                                │
-│  ( ) Allow once    (*) Always allow            │
-│                                                │
-│  [ Deny ]                    [ Allow ]         │
+│  [ Deny ]  [ Allow for 10 minutes ]  [ Allow without asking ] │
 └────────────────────────────────────────────────┘
 ```
 
@@ -328,7 +327,7 @@ See [Security & Privacy](security-privacy.md) for the full threat model. Key pro
 - All operations require user consent
 - Permissions are scoped per-origin
 - Tool access is granular (users can allow specific tools)
-- Rate limiting prevents abuse
+- `agent.run()` caps tool calls per run (`maxToolCalls`), and the number of agents a site can keep busy at once is capped — there's no general per-origin rate limiter
 
 ### Can websites see my AI responses?
 

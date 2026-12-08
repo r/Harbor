@@ -32,9 +32,9 @@ This document describes the security and privacy aspects of the Web Agent API sp
 |-------|---------------------|
 | User consent | Explicit permission prompts |
 | User data (browsing) | Origin isolation, permission gates |
-| AI resources | Rate limiting, budget controls |
+| AI resources | `maxToolCalls` per run; a per-site cap on agents running at once. No per-origin rate limiter otherwise |
 | Tool access | Allowlisting, per-call validation |
-| Credentials | Stored in the browser's own extension storage (`storage.local`, `harbor_server_secrets`), alongside Harbor's other local data — Harbor doesn't separately encrypt them |
+| Credentials | MCP server secrets: the browser's own extension storage (`storage.local`, `harbor_server_secrets`), alongside Harbor's other local data — not separately encrypted. LLM provider API keys: the bridge's `llm.json`, on disk, plain. OAuth tokens: the bridge's `oauth_tokens.json`, file mode 0600. OAuth client credentials: the bridge's `oauth_credentials.json` — not file-permission-restricted, a known gap |
 
 ---
 
@@ -46,7 +46,7 @@ Each permission scope grants the minimum access needed:
 
 | Scope | Access Level | Justification |
 |-------|-------------|---------------|
-| `model:prompt` | Text generation only | No tool execution, no browser access. Asked for by `LanguageModel.create()` itself |
+| `model:prompt` | Text generation only | No tool execution, no browser access — except once the person has selected their own agent (over ACP): then `model:prompt` lets that agent answer with its own tools and memory, and carries the same medium risk as `model:tools`. Asked for by `LanguageModel.create()` itself |
 | `model:tools` | AI decides tool usage | User controls which tools via `mcp:tools.call` |
 | `mcp:tools.list` | Read-only metadata | Discovery without execution |
 | `mcp:tools.call` | Execute specific tools | Subject to allowlist |
@@ -60,18 +60,18 @@ Each permission scope grants the minimum access needed:
 
 | Grant Type | Storage | Duration | Use Case |
 |------------|---------|----------|----------|
-| `granted-always` | Persistent | Until revoked | Trusted apps |
-| `granted-once` | Memory | 10 min or tab close | One-time use |
+| `granted-always` | Persistent (`storage.local`, `harbor_origin_permissions`) | Until revoked | Trusted apps |
+| `granted-once` | Persistent (`storage.local`, same key), with an `expiresAt` and a per-tab expiry | 10 min or tab close | One-time use |
 | `denied` | Persistent | Until cleared | Block unwanted access |
 
 ### Denial Behavior
 
-When a user denies a permission:
+This is true only for the two calls that can deny-and-remember: `requestPermissions()` and `LanguageModel.create()`. When a user denies through one of these:
 - The decision is persisted
-- The origin will NOT be re-prompted automatically
+- The origin will NOT be re-prompted automatically for that scope
 - User must manually clear the denial to re-request
 
-This prevents permission fatigue attacks where malicious sites repeatedly prompt users.
+Every other prompt — `agent.chat.open()`, `agent.mcp.register()`, or one a policy rule raises — shows a "Not now" choice instead, and a decline there is never stored: the site can prompt again on the very next call. There's no cooldown on these either. This spec treats the first group as the mitigation for permission-fatigue attacks; the second group has none yet.
 
 ---
 
@@ -83,7 +83,7 @@ Each origin has completely isolated:
 - Permission grants
 - Tool allowlists
 - Session state
-- Rate limit budgets
+- `maxToolCalls` budgets and the per-site agent cap
 
 ```
 https://trusted-app.com     https://untrusted-site.com
@@ -154,9 +154,7 @@ Users can restrict which tools each origin may call:
 │  ☐ filesystem/write_file                                │
 │  ☐ github/create_issue                                  │
 │                                                          │
-│  [Select All] [Select None]                              │
-│                                                          │
-│  [Allow Always] [Allow Once] [Deny]                      │
+│  [ Deny ]  [ Allow for 10 minutes ]  [ Allow without asking ] │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -175,7 +173,7 @@ agent wants "filesystem/read_file"
         │ ✓
         ▼
 ┌─────────────────────────────┐
-│ 2. Check tool in allowlist  │──▶ not listed: Harbor asks the person
+│ 2. Check tool in allowlist  │──▶ not listed: never offered to the model
 └─────────────────────────────┘
         │ ✓
         ▼
@@ -218,12 +216,14 @@ When using cloud providers (OpenAI, Anthropic), data leaves the machine:
 
 ### Logging Policy
 
-Harbor's own debug/console logging does not include:
+For page-initiated calls, Harbor's own debug/console logging does not include:
 - Prompt content
 - AI responses
 - Tool arguments
 - Tool results
 - Page content from `activeTab.readability()`
+
+This doesn't extend to Harbor's own extension pages: the sidebar's Tool Tester, and `mcp_call_method`, do log tool arguments and results, for debugging a server you're setting up yourself.
 
 Console logs MAY include metadata for debugging:
 - Tool names (not arguments)
@@ -243,7 +243,8 @@ This is separate from the **agent turn record** Harbor keeps for the person's ow
 | Permission grants | Extension storage (`storage.local`, `harbor_origin_permissions`) | Until revoked | Remember user choices |
 | Tool allowlists | Extension storage (part of `harbor_origin_permissions`) | Until revoked | Access control |
 | Server configs and credentials | Extension storage (`harbor_mcp_servers`, `harbor_server_secrets`) | Until removed | MCP server management |
-| Agent turn records, kept only when the person's own agent (not Harbor's built-in model) answers a `LanguageModel`, `agent.sessions` or `agent.run` turn: site origin, which API started the turn, the prompt (truncated to 4,000 characters), each tool call's title and kind (not its arguments or result), and how the turn ended | Extension storage (`storage.local`, `harbor_agent_turns`) | Newest 200 turns; oldest drop as new ones are recorded | The sidebar's activity feed, so the person can see what a site asked their agent to do |
+| LLM provider API keys, OAuth tokens and OAuth client credentials | Bridge-side files on disk, outside the extension: `llm.json`, `oauth_tokens.json` (mode 0600), `oauth_credentials.json` (no file-permission restriction — a known gap) | Until removed | Talking to a cloud provider or an OAuth-protected MCP server |
+| Agent turn records, kept only when the person's own agent (not Harbor's built-in model) answers a `LanguageModel`, `agent.sessions`, `agent.run`, or writing-assistance (`Summarizer`/`Writer`/`Rewriter`/`Proofreader`/`Translator`/`LanguageDetector`) turn: site origin, which API started the turn, the prompt (truncated to 4,000 characters), each tool call's title and kind (not its arguments or result), and how the turn ended | Extension storage (`storage.local`, `harbor_agent_turns`) | Newest 200 turns; oldest drop as new ones are recorded | The sidebar's activity feed, so the person can see what a site asked their agent to do |
 | Policy audit records: origin, the typed action, resource identifiers (server/tool/host/path — not tool arguments or results), the decision and its reason, information-flow labels | In-memory ring buffer (default capacity 5,000 records) | Until the buffer rolls over, or the background page restarts | The activity feed, the "Why?" trace, and the watchdog's rolling stats |
 
 ### Data NOT Retained
@@ -310,8 +311,8 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 | Attack | Mitigation |
 |--------|------------|
 | Infinite tool loops | `maxToolCalls` limit (default: 5) |
-| Denial of service | Rate limiting per origin |
-| Concurrent abuse | At most 2 live agent processes per origin at once (`agent.run()` while running, plus a `LanguageModel` session for its whole life, counted together), when the person's own agent is selected over ACP (`extension/src/page-api/acp-agent-limits.ts`) |
+| Denial of service | `maxToolCalls` per run, and the per-site agent cap below. There is no general per-origin rate limiter |
+| Concurrent abuse | At most 2 live agent processes per origin at once, when the person's own agent is selected over ACP (`extension/src/page-api/acp-agent-limits.ts`). All of these count against that cap together: a running `agent.run()`, an open `LanguageModel` session, an `agent.sessions` session with LLM access, each writing-assistance instance, and an open page chat |
 | Slow tool calls | Timeouts per call: 60 seconds for a page's own tools (`extension/src/mcp/page-tools.ts`), 120 seconds for an installed MCP tool reached through the native bridge (`extension/src/llm/native-bridge.ts`) |
 
 ### Against Data Exfiltration
@@ -354,7 +355,7 @@ When building applications with Harbor APIs:
 - Include sensitive data in prompts without user awareness
 - Store AI responses containing user data
 - Assume tool calls will always succeed
-- Ignore rate limit errors
+- Retry `ERR_AGENT_BUSY` or a refused tool call in a tight loop
 
 ---
 

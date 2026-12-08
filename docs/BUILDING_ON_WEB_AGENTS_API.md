@@ -4,7 +4,7 @@
 
 The Web Agent API is provided by **Harbor**: a single browser extension that injects `LanguageModel` (the [Prompt API](https://webmachinelearning.github.io/prompt-api/)), `window.agent`, and `document.modelContext` into web pages. Your app runs in the browser and calls these APIs; you do **not** need to clone or build Harbor itself. For the full vision and proposal, see the [whitepaper (PDF)](../whitepaper/whitepaper.pdf).
 
-**The core idea: you choose everything.** Choose the LLM (Ollama, llamafile, OpenAI, Anthropic — whatever the user has configured). Choose the MCP servers (Brave Search, GitHub, filesystem, or your own). Choose the integration style (manual tool calls, autonomous agents, or page-registered tools). The API gives you building blocks, not opinions.
+**The core idea: you choose everything you can, and the person chooses the rest.** The person picks which model or agent answers, in Harbor — not your code. You choose the MCP servers to integrate (Brave Search, GitHub, filesystem, or your own), the integration style (`agent.run()`, page-registered tools via `document.modelContext`, or BYOC), and which permissions to ask for. The API gives you building blocks, not opinions.
 
 **Standards-aligned.** Harbor implements `document.modelContext` from the [W3C WebMCP proposal](https://github.com/webmachinelearning/webmcp) — the emerging standard (incubating at the W3C Web Machine Learning CG, published by engineers at Google and Microsoft) for pages to register client-side JavaScript tools that AI agents can call. Same API shape the standards track is converging on, available today.
 
@@ -185,7 +185,7 @@ const followUp = await session.prompt('Tell me more.');
 
 // Streaming — a ReadableStream of string deltas, readable with for-await
 for await (const chunk of session.promptStreaming('Write a short poem')) {
-  process.stdout.write(chunk);
+  out.textContent += chunk; // append to the page, not a Node stream
 }
 
 // Always destroy when done
@@ -234,7 +234,9 @@ const tools = await document.modelContext.getTools();
 // → [{ name: 'search_products', ... }]
 
 // Call a page tool yourself. It runs here, in the page.
-const results = await document.modelContext.executeTool('search_products', { query: 'red shoes', limit: 5 });
+// executeTool() needs an actual Tool from getTools() — not a name string.
+const [searchTool] = tools.filter(t => t.name === 'search_products');
+const results = await document.modelContext.executeTool(searchTool, { query: 'red shoes', limit: 5 });
 
 // Unregister when no longer needed
 registration.abort();
@@ -242,7 +244,7 @@ registration.abort();
 
 When Harbor (or another WebMCP implementation) is installed, `document.modelContext` is there before your page's own first script runs, so you can call `registerTool()` directly with no wait. A visitor without one installed never gets `document.modelContext` at all, so still feature-detect it (`if (!document.modelContext) { … }`) before you call anything on it.
 
-Page tools run in your page's JavaScript context, with no network or MCP server needed. The person's agent can call them too, during the `agent.run()` or `agent.chat.open()` your page starts. In `agent.run()`, Harbor's built-in agent sees them as `page:<host>/<tool>`. The person's own ACP agent (goose, Claude Code, Codex) gets them in both, as an MCP server named `page:<host>`. Page chat on Harbor's built-in model has no tools, so a page chat reaches your tools only when the person has chosen their own agent. Only the name, description and input schema leave the page, plus a `title`, `outputSchema` and `annotations` if you set them. Annotations such as `readOnlyHint` help the person's agent decide how to treat a tool; Harbor's own checks don't rely on them. They need no permission beyond the one that starts the run or chat. They last as long as the document: a reload drops them, and a hash or `pushState` change doesn't. Treat what your tools return as something an agent will read: return data, not instructions. The person's agent can also reach your page from outside the browser: if they open your page through their agent, or share the tab with it, the agent can list and call the same tools. So a page needs no "Ask" button of its own. Register your tools, and the person's agent can use them. See [WEB_AGENTS_API.md](WEB_AGENTS_API.md#page-tools-and-the-persons-agent).
+Page tools run in your page's JavaScript context, with no network or MCP server needed. The person's agent can call them too, during the `agent.run()` or `agent.chat.open()` your page starts. In `agent.run()`, Harbor's built-in agent sees them as `page:<host>/<tool>`. The person's own ACP agent (goose, Claude Code, Codex) gets them in both, as an MCP server named after your site's host (e.g. `shop.example`), served on `127.0.0.1` for that session only. Page chat on Harbor's built-in model has no tools, so a page chat reaches your tools only when the person has chosen their own agent. Only the name, description and input schema leave the page, plus a `title`, `outputSchema` and `annotations` if you set them. Annotations such as `readOnlyHint` help the person's agent decide how to treat a tool; Harbor's own checks don't rely on them. They need no permission beyond the one that starts the run or chat. They last as long as the document: a reload drops them, and a hash or `pushState` change doesn't. Treat what your tools return as something an agent will read: return data, not instructions. The person's agent can also reach your page from outside the browser: if they open your page through their agent, or share the tab with it, the agent can list and call the same tools. So a page needs no "Ask" button of its own. Register your tools, and the person's agent can use them. See [WEB_AGENTS_API.md](WEB_AGENTS_API.md#page-tools-and-the-persons-agent).
 
 ---
 
@@ -291,7 +293,7 @@ const session = await window.agent.sessions.create({
 const response = await session.prompt('Find recent AI news');
 
 for await (const token of session.promptStreaming('Summarize findings')) {
-  process.stdout.write(token);
+  console.log(token); // append to the page in a real app
 }
 
 await session.terminate();
@@ -305,16 +307,21 @@ await session.terminate();
 
 ```javascript
 const { url, title, text } = await window.agent.browser.activeTab.readability();
+const elements = await window.agent.browser.activeTab.getElements();
 ```
 
 **Interact with active tab** (requires `browser:activeTab.interact`):
 
 ```javascript
-const elements = await window.agent.browser.activeTab.getElements();
 await window.agent.browser.activeTab.click('ref-123');
 await window.agent.browser.activeTab.fill('ref-456', 'Hello');
 await window.agent.browser.activeTab.select('ref-789', 'option-value');
 await window.agent.browser.activeTab.scroll('down', 500);
+```
+
+**Screenshot the active tab** (requires `browser:activeTab.screenshot`):
+
+```javascript
 const { dataUrl } = await window.agent.browser.activeTab.screenshot();
 ```
 
@@ -394,8 +401,11 @@ async function summarizeCurrentPage() {
 
 ```javascript
 async function runTask(taskDescription) {
+  // tools allowlists which installed tools the agent may use; with no
+  // allowlist, agent.run() offers the model no installed tools at all.
   const { granted } = await window.agent.requestPermissions({
     scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+    tools: ['time-wasm/time.now'],
     reason: 'Run AI task with tools'
   });
   if (!granted) throw new Error('Permission denied');
@@ -416,11 +426,12 @@ async function runTask(taskDescription) {
 
 ## Error handling
 
-APIs throw errors with a `code` property. Handle the main cases:
+Most APIs throw errors with a `code` property. `LanguageModel`, the writing-assistance globals and `document.modelContext` throw `DOMException`s instead (check `err.name`), and `agent.run()` never throws — a failure is an `error` event. Handle the main cases:
 
 ```javascript
 try {
-  await document.modelContext.executeTool(tool, input);
+  await window.agent.requestPermissions({ scopes: ['browser:activeTab.read'] });
+  const content = await window.agent.browser.activeTab.readability();
 } catch (err) {
   switch (err.code) {
     case 'ERR_FEATURE_DISABLED':
@@ -449,13 +460,13 @@ try {
 
 | Flag | Default | Enables |
 |------|---------|--------|
-| `textGeneration` | On | `LanguageModel` |
-| `toolAccess` | On | `agent.mcp.register/discover/unregister` (site MCP server registration) |
+| `textGeneration` | On | `LanguageModel`, and the writing-assistance/translation globals (`Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector`) |
+| `toolAccess` | On | `agent.mcp.register()` (site MCP server registration); `discover()`/`unregister()` need no flag |
 | `toolCalling` | On | `agent.run()` |
 | `browserInteraction` | Off | `agent.browser.activeTab.*` (click, fill, scroll, screenshot) |
-| `browserControl` | Off | `agent.browser.navigate()`, `tabs.*`, `fetch()` |
+| `browserControl` | Off | `agent.browser.navigate()`, `tabs.*`, `tab.*`, `fetch()` |
 
-If a feature is off, its APIs throw `ERR_FEATURE_DISABLED`.
+If a feature is off, calling it refuses with `ERR_FEATURE_DISABLED` — except `agent.run()`, which yields an `error` event instead of throwing, `LanguageModel`/the writing-assistance globals, which throw a `NotAllowedError` `DOMException`, and `availability()`, which resolves `'unavailable'` rather than rejecting.
 
 ---
 

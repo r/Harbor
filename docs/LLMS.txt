@@ -1,6 +1,6 @@
 # Harbor Web Agent API - Reference for AI Coding Assistants
 
-> **WHAT THIS IS**: A compact, token-efficient reference for Claude, Cursor, Copilot, or any AI assistant building web apps with the Web Agent API. This doc matches `extension/src/page-api/injected.ts` exactly — if it's not here, it isn't shipped.
+> **WHAT THIS IS**: A compact, token-efficient reference for Claude, Cursor, Copilot, or any AI assistant building web apps with the Web Agent API. It covers the common surface; for the full one (`sessions.get/terminate`, `chat.canOpen`, `executeTool`, `waitForToolsUntil`, the `toolchange`/`toolactivated`/`toolcancel` events), see `docs/WEB_AGENTS_API.md`.
 >
 > **HUMAN DOCS**: For prose explanations, see `docs/WEB_AGENTS_API.md`, `docs/BUILDING_ON_HARBOR.md`, and `docs/AGENTIC_BROWSER_ROADMAP.md`.
 
@@ -15,9 +15,12 @@ if (!window.agent) throw new Error('Web Agents API not available');
 const caps = window.agent.capabilities();
 if (!caps.features.textGeneration) throw new Error('Text generation disabled');
 
-// 2. Request permissions (REQUIRED before any API use)
+// 2. Request permissions (REQUIRED before any API use). agent.run() needs
+// BOTH model:prompt and model:tools, plus mcp:tools.list/call and an
+// allowlisted tool to use any installed tool — no allowlist means no tools.
 const { granted } = await window.agent.requestPermissions({
-  scopes: ['model:prompt', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
   reason: 'Enable AI features'
 });
 if (!granted) throw new Error('Permissions denied');
@@ -34,6 +37,7 @@ session.destroy();
 if (caps.features.toolCalling) {
   for await (const ev of window.agent.run({ task: 'Search for AI news' })) {
     if (ev.type === 'final') console.log(ev.output);
+    if (ev.type === 'error') console.error(ev.error.code, ev.error.message);
   }
 }
 ```
@@ -77,12 +81,12 @@ const caps = window.agent.capabilities();
 
 ## Permissions (MUST REQUEST FIRST)
 
-All APIs require permission. There are two paths — pick one per session:
+Most APIs require permission; `capabilities()`, `availability()`, `mcp.discover()`/`unregister()` and `document.modelContext` need none, and `LanguageModel.create()`/the writing-assistance globals ask for `model:prompt` themselves. For everything else, there are two paths — pick one per session:
 
 ### Recommended — `agent.requestCapabilities()` (typed actions)
 
 Creates a session for the actions you ask for. Model and browser access need the origin grant first (requestPermissions); it fails without one.
-Plays nicely with budgets and the activity feed.
+Takes a `budget: { ttlMinutes }` — the only budget there is.
 
 ```javascript
 const session = await window.agent.requestCapabilities({
@@ -127,8 +131,8 @@ else { /* check result.scopes['model:prompt'] === 'granted-always' */ }
 | `browser:activeTab.interact` | High | `click`, `fill`, `select`, `scroll` |
 | `browser:activeTab.screenshot` | Medium | `agent.browser.activeTab.screenshot` |
 | `browser:navigate` | High | `agent.browser.navigate` (active tab) |
-| `browser:tabs.read` | Medium | `agent.browser.tabs.list`, `tab.*` reads |
-| `browser:tabs.create` | Medium | `agent.browser.tabs.create/close`, drive spawned tabs |
+| `browser:tabs.read` | Medium | `agent.browser.tabs.list` |
+| `browser:tabs.create` | Medium | `agent.browser.tabs.create/close`, drive spawned tabs, all of `agent.browser.tab.*` (`readability`, `getHtml`, `waitForLoad`) |
 | `web:fetch` | High | `agent.browser.fetch` (CORS-bypassing) |
 | `chat:open` | Low | `agent.chat.open/close` (messages sent from the chat also need `model:prompt`) |
 
@@ -188,7 +192,7 @@ const response = await session.prompt('What is 2+2?');
 
 // Streaming — a ReadableStream of plain string deltas, readable with for-await
 for await (const chunk of session.promptStreaming('Tell me a story')) {
-  process.stdout.write(chunk);
+  console.log(chunk); // append to the page in a real app
 }
 
 session.destroy();
@@ -437,23 +441,27 @@ See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the
 
 ```javascript
 try {
-  await document.modelContext.executeTool(tool, input);
+  await window.agent.requestPermissions({ scopes: ['browser:activeTab.read'] });
+  await window.agent.browser.activeTab.readability();
 } catch (err) {
   if (err.code === 'ERR_FEATURE_DISABLED') { /* tell user to enable in sidebar */ }
   if (err.code === 'ERR_PERMISSION_DENIED') { /* fall back */ }
 }
+// LanguageModel, the writing-assistance globals and document.modelContext
+// throw DOMExceptions instead — check err.name there, not err.code.
+// agent.run() never throws; a failure is an `error` event (see above).
 ```
 
 ---
 
 ## Feature Flags
 
-Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`. A turned-off flag leaves its surface present but refusing (`ERR_FEATURE_DISABLED`) — the surface itself always exists, whatever the flags say. The one exception is `LanguageModel.availability()`, which resolves `"unavailable"` with `textGeneration` off rather than throwing, matching the Prompt API's own contract that `availability()` never rejects.
+Users toggle these in Harbor's sidebar. Read them at runtime via `agent.capabilities().features`. A turned-off flag leaves its surface present but refusing — the surface itself always exists, whatever the flags say. How it refuses varies: `agent.run()` yields an `error` event with code `ERR_FEATURE_DISABLED` rather than throwing; `LanguageModel` and the writing-assistance globals throw a `NotAllowedError` `DOMException`, not `{code}`; `document.modelContext` is ungated. The one exception to refusing at all is `LanguageModel.availability()`, which resolves `"unavailable"` with `textGeneration` off rather than throwing, matching the Prompt API's own contract that `availability()` never rejects.
 
 | Flag | Default | Surfaces |
 |------|---------|----------|
-| `textGeneration` | ON | `LanguageModel` |
-| `toolAccess` | ON | `agent.mcp.register/discover/unregister` (site MCP server registration) |
+| `textGeneration` | ON | `LanguageModel`, `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector` |
+| `toolAccess` | ON | `agent.mcp.register()` (site MCP server registration); `discover()`/`unregister()` need no flag |
 | `toolCalling` | ON | `agent.run()` |
 | `browserInteraction` | OFF | `agent.browser.activeTab.*` |
 | `browserControl` | OFF | `agent.browser.navigate/fetch/tabs/tab` |
@@ -523,7 +531,8 @@ async function init() {
   const caps = window.agent.capabilities();
   if (!caps.features.textGeneration) { showError('Enable text generation'); return false; }
   const { granted } = await window.agent.requestPermissions({
-    scopes: ['model:prompt', 'mcp:tools.list', 'mcp:tools.call'],
+    scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+    tools: ['time-wasm/time.now'],
     reason: 'Enable AI features',
   });
   return granted;
