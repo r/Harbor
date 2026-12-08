@@ -43,8 +43,15 @@ All API calls require permission from the user. Permissions are scoped per-origi
 | `mcp:tools.call` | Let your agent use your installed MCP tools | `agent.run()` |
 | `mcp:servers.register` | Register website MCP servers | `agent.mcp.register()` |
 | `browser:activeTab.read` | Read content from active tab | `agent.browser.activeTab.readability()` |
+| `browser:activeTab.interact` | Click, fill, scroll, select on the active tab | `agent.browser.activeTab.click/fill/scroll/select()` |
+| `browser:activeTab.screenshot` | Capture a screenshot of the active tab | `agent.browser.activeTab.screenshot()` |
+| `browser:navigate` | Navigate the active tab | `agent.browser.navigate()` |
+| `browser:tabs.read` | See open tabs' URLs and titles | `agent.browser.tabs.list()` |
+| `browser:tabs.create` | Open and control new tabs | `agent.browser.tabs.create()`, and the spawned-tab `agent.browser.tab.*` calls |
+| `web:fetch` | CORS-bypassing fetch via the extension | `agent.browser.fetch()` |
 | `chat:open` | Open browser's chat UI | `agent.chat.open()` |
-| `web:fetch` | Proxy fetch requests | Not implemented in v1 |
+
+These are all 13 scopes Harbor knows (`extension/src/page-api/types.ts`); see [PERMISSIONS.md](PERMISSIONS.md) for the typed actions and policy tiers behind them.
 
 ### Permission Grants
 
@@ -189,6 +196,10 @@ const response = await session.prompt(
   `Based on this article:\n\n${tab.text}\n\nSummarize the key points.`
 );
 ```
+
+### The rest of agent.browser
+
+`agent.browser` also has `activeTab.getElements()`, `activeTab.click(ref)`, `activeTab.fill(ref, value)`, `activeTab.scroll(direction, amount?)`, `activeTab.select(ref, value)` and `activeTab.screenshot()` on the active tab; `navigate(url)` and `fetch(url, options?)` on the active tab's origin or another one; and `tabs.list()`, `tabs.create(options)`, `tabs.close(tabId)` plus `tab.readability(tabId)`, `tab.getHtml(tabId, selector?)` and `tab.waitForLoad(tabId, options?)` for a tab the page opened. Each needs the matching scope from the table above, and `browserInteraction` or `browserControl` switched on in the sidebar (see [WEB_AGENTS_API.md § Browser APIs](WEB_AGENTS_API.md#browser-apis) for the full signatures).
 
 ---
 
@@ -877,13 +888,14 @@ declare global {
       permissions: {
         list(): Promise<PermissionStatus>;
       };
-      tools: {
-        list(): Promise<ToolDescriptor[]>;
-        call(options: { tool: string; args: Record<string, unknown> }): Promise<unknown>;
-      };
+      // No tools.list()/tools.call(): a page reaches its own tools through
+      // WebMCP (document.modelContext), and the person's installed tools
+      // only through agent.run()/agent.chat.open() on the person's agent.
       browser: {
         activeTab: {
           readability(): Promise<ActiveTabReadability>;
+          // Plus getElements(), click(), fill(), scroll(), select(),
+          // screenshot() — see "The rest of agent.browser" above.
         };
       };
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
@@ -909,8 +921,13 @@ type PermissionScope =
   | 'mcp:tools.call'
   | 'mcp:servers.register'
   | 'browser:activeTab.read'
-  | 'chat:open'
-  | 'web:fetch';
+  | 'browser:activeTab.interact'
+  | 'browser:activeTab.screenshot'
+  | 'browser:navigate'
+  | 'browser:tabs.read'
+  | 'browser:tabs.create'
+  | 'web:fetch'
+  | 'chat:open';
 
 type PermissionGrant =
   | 'granted-once'
@@ -926,13 +943,6 @@ interface PermissionGrantResult {
 interface PermissionStatus {
   origin: string;
   scopes: Record<PermissionScope, PermissionGrant>;
-}
-
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-  serverId?: string;
 }
 
 interface ActiveTabReadability {

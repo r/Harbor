@@ -11,9 +11,9 @@ Harbor is a browser extension that implements the **Web Agent API** — a propos
 **Browser Support:**
 | Browser | Status |
 |---------|--------|
-| **Firefox** | ✅ Primary — recommended for development |
-| **Chrome** | ✅ Supported — also works with Edge, Brave, Arc |
-| **Safari** | ⚠️ Experimental — macOS only |
+| **Firefox** | Primary — recommended for development |
+| **Chrome** | Supported — also works with Edge, Brave, Arc |
+| **Safari** | Experimental — macOS only, built and loaded locally, not distributed |
 
 **With Harbor, you can:**
 - Use AI-powered features on websites that support the Web Agent API
@@ -35,6 +35,10 @@ In Chrome, **Your models** also lists Chrome's own on-device model. If Chrome ha
 
 Chrome also answers sites' Prompt API requests (`LanguageModel`) with that model itself, without Harbor. Harbor leaves that alone unless you choose something else to run sites on, such as your own agent or a model through the bridge; then Harbor answers those requests instead and asks before each site uses them. The note under **Run sites on** says which applies. Reload open tabs after a change.
 
+### Apple Intelligence (macOS, Apple Silicon)
+
+On a Mac with Apple Silicon, **Your models** also lists Apple's on-device model, through a small helper the bridge runs alongside itself — no extra setup beyond having the bridge installed. Make it the default (it shows up as **Apple Intelligence**) and sites run on it, on your device, like any other local model. It answers text only, so it doesn't use tools.
+
 ### Bring your own agent (optional)
 
 The sidebar's welcome card names the agent sites run on. **Settings → Your agent** (also reached with **Change** on that card) lets you run sites on an agent you already use instead of Harbor's built-in model: pick a preset (goose, Claude Code, Codex) or add a custom command line, then select it under "Run sites on." Harbor starts the agent without your shell environment, so give its tools their own keys in the agent's own settings — each preset links to its own settings docs for that. Press "Check" to confirm the agent starts; it reports "Ready (\<agent name\> vN)" using the name you gave it here, not whatever package name the agent itself reports. A site still asks for the same permissions either way; selecting an agent only changes who answers.
@@ -45,7 +49,7 @@ Once you've selected an agent, everything a site asks of a model goes to it, inc
 
 If you talk to your own agent outside the browser (goose, Claude Code, Codex), it can open pages and use the tools those pages offer, such as a reader's "play" and "pause".
 
-1. In the sidebar's **Agent** panel, turn on **Let your agent open and use pages**.
+1. In **Settings → Your agent**, turn on **Let your agent open and use pages**.
 2. Copy the command shown there and add it to your agent as an MCP server that runs a command:
    - **goose:** for one session, `goose session --with-extension "harbor:<command>"`. To keep it, add this to `~/.config/goose/config.yaml` (`args` is required even when empty, and `cmd` must be the absolute path):
      ```yaml
@@ -68,13 +72,11 @@ Your agent can only call the tools a page offers. It can't click, type or read t
 
 ### Install Your First MCP Server
 
-MCP servers give the AI tools like file access, memory, or web search.
+MCP servers give the AI tools like timezone conversion, email, or a server of your own.
 
-1. In "Curated Servers", find **"Memory"** (a good starter)
-2. Click **"Install"**
-3. Wait for installation to complete
-4. Click **"Start"** to run the server
-5. The server should show a green "Running" status
+1. Open the sidebar's **Tools** panel and click **Directory** to browse the bundled servers (Time Server, Echo Server, Gmail).
+2. Click **Install** on one, for example the Time Server.
+3. Harbor starts it for you; back in the Tools panel it shows a **Running** status.
 
 ---
 
@@ -85,12 +87,14 @@ MCP servers give the AI tools like file access, memory, or web search.
 When you visit a website that uses the Web Agent API, it may request permissions:
 
 1. **Permission Prompt**: A Harbor popup appears asking for access
-2. **Review Scopes**: See what capabilities the site is requesting:
+2. **Review Scopes**: See what capabilities the site is requesting — for example:
    - `model:prompt` — Generate text with AI
    - `model:tools` — Use AI with tool calling
    - `mcp:tools.list` — Let your agent see your installed tools for this site
    - `mcp:tools.call` — Let your agent use your installed tools for this site
    - `browser:activeTab.read` — Read the current page
+
+   See [PERMISSIONS.md](PERMISSIONS.md) for the full list of scopes.
 3. **Allow or refuse**:
    - **Allow for 10 minutes** — Temporary permission, for the requesting tab
    - **Allow these permissions for this site without asking** — Lasts until you revoke it in the sidebar
@@ -101,18 +105,18 @@ When you visit a website that uses the Web Agent API, it may request permissions
 
 The Harbor sidebar lets you:
 
-- **Chat** — Send messages to the AI directly
-- **Manage Servers** — Install, start, stop MCP servers
-- **View Tools** — See all available tools from connected servers
-- **Configure Settings** — LLM provider, debug options
+- **Agent sessions** — See every site with a session open, and stop it with **Terminate** (shown only while one exists)
+- **Activity** — Every permission decision, newest first, with a **Why?** link; above it, every turn a site ran on your own agent, with its tool calls
+- **Site permissions** — What you've allowed or denied, site by site, with **Revoke**
+- **Browser agent capabilities** — Switches for whole families of the API: Text Generation, Tool Access, Agentic Tool Use, Browser Interaction, Browser Control
+- **Tools** — Install, start and stop MCP servers, and open the Directory to browse bundled ones
+- **Settings** — Your agent (built-in model or an ACP agent), Harbor's built-in model, and app credentials for OAuth
+
+A site's own chat (opened with `agent.chat.open()`) appears on the page itself, not in the sidebar.
 
 ### Demo
 
-Try the included demos to see Harbor in action:
-
-1. Make sure you have MCP servers running
-2. Open a new tab and go to: `http://localhost:8000` (if demo server is running)
-3. Or open the demo from the sidebar by clicking **"API Demo"**
+The demos are static pages, not something the sidebar opens. Follow [Quickstart § Run the Demos](../QUICKSTART.md#run-the-demos) to serve and open them, for example `http://localhost:8000/web-agents/getting-started/`.
 
 ---
 
@@ -120,38 +124,30 @@ Try the included demos to see Harbor in action:
 
 ### Installing Servers
 
-**From Curated List:**
-1. Find a server in "Curated Servers"
-2. Click "Install"
-3. Wait for download/installation
+**From the bundled list:** open the sidebar's **Tools** panel, click **Directory**, then **Install** on a server. Harbor starts it automatically.
 
-**From GitHub URL:**
-1. Click "Install from URL"
-2. Paste the GitHub repository URL
-3. Harbor detects the package type and installs
+**From a URL or file:** in the Directory's "Install from URL or File" section, give the address of an MCP server package — a single-file distributable manifest (`.json`/`.mcp.json`), a `.zip` package, or a URL whose manifest points at hosted files — or drop the file itself. This isn't a generic "paste a GitHub repo" installer: the URL or file has to be one of these package shapes.
 
-**Import from Claude/Cursor:**
-1. Click "Import JSON"
-2. Paste your Claude Desktop or Cursor MCP configuration
-3. Servers are added to "My Servers"
+**A remote server you run yourself:** in the sidebar's **Tools** panel, click **+ Remote** and give its address (SSE or WebSocket) and, if it needs one, an authorization header.
 
 ### Server Status
 
+A server's status is one of two states, plus one variant:
+
 | Status | Meaning |
 |--------|---------|
-| 🟢 Running | Server is connected and operational |
-| ⚪ Stopped | Installed but not running |
-| 🟡 Starting | Server is starting up |
-| 🔴 Crashed | Server exited unexpectedly |
+| Running | Server is connected and operational |
+| Running (Stub) | A JS-runtime server with no bridge connected — it runs in a bundled in-browser fallback with no real tools |
+| Stopped | Installed but not running |
 
 ### API Keys
 
-Some MCP servers require API keys (e.g., GitHub, Brave Search):
+Some MCP servers need credentials (an API key, for example):
 
-1. Click the **key icon** next to the server
+1. Click **Configure** next to the server (shown when it declares required secrets)
 2. Enter the required credentials
-3. Click "Save"
-4. Restart the server
+3. Click **Save**
+4. Restart the server so it picks up the new secret
 
 ---
 
@@ -205,8 +201,7 @@ Some MCP servers require API keys (e.g., GitHub, Brave Search):
 ### Safari: "Extension not enabled"
 
 1. Open **Safari → Settings → Extensions**
-2. Make sure it's checked:
-   - ☑️ Harbor
+2. Make sure **Harbor** is checked
 3. For unsigned extensions, first enable: **Safari → Develop → Developer Settings… → Allow Unsigned Extensions**. Safari turns it off when it quits.
    - If the Develop menu is missing: **Safari → Settings → Advanced → Show features for web developers**
 
@@ -221,45 +216,37 @@ Some MCP servers require API keys (e.g., GitHub, Brave Search):
    curl http://localhost:8080/v1/models
    ```
 
-2. Click **"Detect"** again in Harbor settings
+2. Click **Refresh** next to **Your models** in Harbor settings
 
 ### "Server Won't Start"
 
-1. **Check for missing dependencies**:
-   - Some servers need API keys configured first
-   - Click the key icon to see required credentials
-
-2. **Check runtime availability**:
-   - npm servers need Node.js
-   - Python servers need Python + uvx
-   - Check sidebar "Runtimes" section
-
-3. **View server logs**:
-   - Click the server name → "Logs"
-   - Look for error messages
+1. **Check for missing credentials**: some servers need a secret configured first. Click **Configure** next to the server to see what it needs.
+2. **Check the server's runtime**: a `js`-runtime server needs the native bridge connected — if it isn't, the server shows as **Running (Stub)** instead of failing outright. A `wasm`-runtime server needs no bridge.
+3. **Check the Browser Console** (`Cmd+Shift+J`) for errors — there's no separate per-server log view yet.
 
 ### "Permission Denied" on Websites
 
 1. You may have previously denied permission
-2. Go to Harbor sidebar → Settings → Permissions
-3. Find the site and remove the denial
+2. Go to Harbor sidebar → **Site permissions**
+3. Find the site and click **Revoke**, so it's asked again
 4. Refresh the page and try again
 
 ---
 
 ## Data Storage
 
-Harbor stores data in `~/.harbor/`:
+Most of what Harbor remembers — installed servers and their secrets, permissions, feature-flag switches, chat sessions — lives in the extension's own storage (`browser.storage.local`), not on disk. Removing the extension (below) clears it.
+
+The native bridge keeps a smaller set of files under `~/.harbor/`:
 
 | File | Contents |
 |------|----------|
-| `harbor.db` | Server configurations |
-| `catalog.db` | Cached server catalog |
-| `installed_servers.json` | Installed server metadata |
-| `secrets/credentials.json` | API keys (encrypted) |
-| `sessions/*.json` | Chat history |
+| `oauth_tokens.json` | OAuth access/refresh tokens |
+| `oauth_credentials.json` | OAuth client ID/secret you've configured, per provider |
+| `agent.sock` | The socket your outside agent uses to reach pages |
+| `acp/workspaces/` | Per-site working directories for your ACP agent |
 
-To completely reset Harbor:
+To clear just the bridge's data:
 ```bash
 rm -rf ~/.harbor
 ```
@@ -270,9 +257,11 @@ rm -rf ~/.harbor
 
 ### Firefox/Chrome
 
-1. **Remove extensions:**
-   - Firefox: Go to `about:debugging#/runtime/this-firefox` → click "Remove" on each extension
-   - Chrome: Go to `chrome://extensions` → click "Remove" on each extension
+1. **Remove the extension:**
+   - Firefox: Go to `about:debugging#/runtime/this-firefox` → click "Remove" on Harbor
+   - Chrome: Go to `chrome://extensions` → click "Remove" on Harbor
+
+   This also clears everything the extension stored (servers, permissions, sessions).
 
 2. **Remove native messaging:**
    ```bash
@@ -283,7 +272,7 @@ rm -rf ~/.harbor
    rm ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/harbor_bridge.json
    ```
 
-3. **Remove user data:**
+3. **Remove the bridge's own data:**
    ```bash
    rm -rf ~/.harbor
    ```
@@ -291,8 +280,8 @@ rm -rf ~/.harbor
 ### Safari
 
 1. Delete the `installer/safari/build/` directory, which holds the app
-2. Safari unregisters the extension when the app is deleted
-3. Remove user data:
+2. Safari unregisters the extension when the app is deleted, clearing what it stored
+3. Remove the bridge's own data:
    ```bash
    rm -rf ~/.harbor
    ```
