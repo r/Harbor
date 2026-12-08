@@ -152,7 +152,7 @@ HARBOR_GITHUB_CLIENT_SECRET="your-client-secret"
 
 Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — there's no callback-port variable the bridge reads, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
 
-**A separate warning, if you run `bridge-rs/target/release/harbor-bridge --http-server` (the Safari build's mode):** that mode accepts requests, including `oauth.get_tokens`, from any web origin, not just the extension. Run it only while you need it, and not while browsing untrusted sites.
+**If you run `bridge-rs/target/release/harbor-bridge --http-server` (the Safari build's mode):** that mode answers `oauth.get_tokens` to any Safari web extension and to local programs, though never to a web page.
 
 ### Runtime Overrides (for end users)
 

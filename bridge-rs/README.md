@@ -81,7 +81,7 @@ Safari doesn't use native messaging. The extension reaches the bridge over HTTP 
 ./target/release/harbor-bridge --http-server
 ```
 
-HTTP mode answers requests from any web origin, not only Harbor's. Run it only while you're using Safari with Harbor, and don't browse untrusted sites while it's running.
+HTTP mode refuses web pages. It answers only Safari web extensions (any installed one, not only Harbor) and local programs that send no `Origin` header, such as `curl`.
 
 You don't need to run `install.sh` for Safari. See [Safari Setup](../docs/QUICKSTART_SAFARI.md) to build and load the Safari app.
 

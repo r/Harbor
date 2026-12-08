@@ -157,7 +157,7 @@ curl -X POST http://127.0.0.1:8766/rpc -H 'Content-Type: application/json' \
   -d '{"id":"1","method":"system.health","params":{}}'
 ```
 
-HTTP mode answers requests from any web origin, not only Harbor's. Run it only while you need it, and don't browse untrusted sites while it's running.
+HTTP mode refuses web pages. It answers only Safari web extensions (any installed one, not only Harbor) and local programs that send no `Origin` header, such as `curl`.
 
 **MCP Server Logs:** There's no per-server log viewer in the sidebar today. A JS MCP server's `console.log` calls reach the bridge, which the extension can listen for (`extension/src/llm/native-bridge.ts`'s `onConsoleLog`), but nothing in the sidebar does yet; check the Browser Console and the bridge log file above instead.
 

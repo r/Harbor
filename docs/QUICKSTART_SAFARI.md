@@ -36,9 +36,7 @@ bridge-rs/target/release/harbor-bridge --http-server
 
 The sidebar shows the bridge as connected within a few seconds.
 
-HTTP mode answers requests from any web origin, not only Harbor's. Run it
-only while you're using Safari with Harbor, and don't browse untrusted
-sites while it's running.
+HTTP mode refuses web pages. It answers only Safari web extensions (any installed one, not only Harbor) and local programs that send no `Origin` header, such as `curl`.
 
 ## What Works and What Doesn't
 
