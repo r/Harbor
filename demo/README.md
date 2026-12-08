@@ -21,7 +21,7 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 | **Page Tools** | A page offers its own functions with `document.modelContext.registerTool()`, and your own agent calls them through Harbor. There's no Ask button: you ask your agent | `/demo/web-agents/page-tools/` |
 | **Basic Actions** | Practice click, fill, and select | `/demo/web-agent-control/basic-actions/` |
 | **Multi-step Form** | Form validation and step navigation | `/demo/web-agent-control/multi-step-form/` |
-| **Research Agent** | Multi-tab search and synthesis | `/demo/web-agent-control/research-agent/` |
+| **Research Agent** | Fetch-based search and synthesis across sites, no tabs or cookies | `/demo/web-agent-control/research-agent/` |
 
 ## Quick Start
 
@@ -51,8 +51,7 @@ Open the [Harbor demo directory](https://r.github.io/Harbor/demo/). The demos fo
 
 - **Permission Request Flow**: Shows how to request and handle permissions
 - **Text Generation**: Basic prompt → response using `LanguageModel`
-- **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()`
-- **Tool Listing**: View available MCP tools
+- **Agent Tasks**: Run autonomous tasks with tool access using `window.agent.run()` — a page can't list the person's installed tools, only name one and ask the agent to use it
 - **Streaming Responses**: Both research demos use the configured model through `promptStreaming()`, accumulating its text chunks. Their shared `shared/research.js` helper limits context to three 1,500-character source excerpts, allows two minutes for the stream, and closes the session on success, error or timeout. A failed model request shows an error, never a simulated article.
 - **Chat Without Building One**: A page hands the conversation to your agent's chat with `window.agent.chat.open()`
 
@@ -96,17 +95,24 @@ console.log(response);
 
 ### Agent with Tools
 
-`agent.run()` requires the `toolCalling` feature flag in Harbor's sidebar. It yields **typed events** (not raw tokens):
+`agent.run()` requires the `toolCalling` feature flag in Harbor's sidebar, plus `requestPermissions()` for `model:prompt` and `model:tools` (and, to use an installed tool, `mcp:tools.list`/`mcp:tools.call` and a `tools` allowlist naming it — with no allowlist, the agent sees no installed tools). It yields **typed events** (not raw tokens):
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'Let your agent check the current time'
+});
+
 for await (const event of window.agent.run({
-  task: 'Search for recent news about AI',
+  task: 'What time is it in Tokyo right now?',
   maxToolCalls: 5,
 })) {
   if (event.type === 'thinking')    console.log('thinking:', event.content);
   if (event.type === 'tool_call')   console.log('calling:', event.tool, event.args);
   if (event.type === 'tool_result') console.log('result:', event.tool, event.result);
   if (event.type === 'final')       console.log('answer:', event.output);
+  if (event.type === 'error')       console.error('error:', event.error.code, event.error.message);
 }
 ```
 
@@ -123,6 +129,8 @@ session.destroy();
 ```
 
 ### Read Active Tab
+
+Needs the `browser:activeTab.read` scope, and Browser Interaction or Browser Control enabled in the sidebar (both are off by default):
 
 ```javascript
 const tab = await window.agent.browser.activeTab.readability();
@@ -142,6 +150,6 @@ console.log(tab.title, tab.text);
 
 **No tools available**
 - On a fresh install, the built-in Time Server starts automatically for the Getting Started checklist.
-- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under MCP Servers in the Harbor sidebar.
+- Existing saved stop choices are preserved. If you previously stopped Time Server, start it under Settings → Harbor's built-in model → Tools in the Harbor sidebar.
 - The final agent step also needs an available model. Ready Apple Intelligence works automatically; otherwise configure your preferred model using the [Quickstart](../QUICKSTART.md#configure-a-model).
 

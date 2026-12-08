@@ -25,8 +25,9 @@ Harbor supports two server runtimes:
 | **Development Speed** | Fast - no build step | Slower - requires compilation |
 | **Ecosystem** | npm packages (bundled) | Cargo crates |
 | **Performance** | Good | Excellent |
-| **Security** | Good (Web Worker) | Excellent (WASI sandbox) |
-| **Best For** | API wrappers, prototypes | Production, security-critical |
+| **Runs in** | The native bridge's QuickJS | The browser extension, via WASI |
+| **Network access** | Capability-gated `fetch`, via the bridge | None today |
+| **Best For** | API wrappers, prototypes | Sandboxed computation with no network needs |
 
 **Choose JavaScript if:**
 - You want to iterate quickly
@@ -34,9 +35,9 @@ Harbor supports two server runtimes:
 - You're comfortable with JavaScript
 
 **Choose WASM if:**
-- You need maximum security
+- Your server doesn't need the network or filesystem
 - You need high performance
-- You're building for production
+- You're comfortable with Rust (or another language that targets `wasm32-wasip1`)
 
 ---
 
@@ -100,23 +101,27 @@ main().catch(console.error);
 |--------|-------------|
 | `MCP.readLine()` | Read next JSON-RPC request (returns Promise) |
 | `MCP.writeLine(str)` | Write JSON-RPC response |
-| `fetch(url, opts)` | Proxied fetch (only allowed hosts) |
+| `MCP.requestHost(method, params)` | Ask the extension to run a host-mediated action: browser-capture methods (gated to the Harbor sidebar/Tool Tester), or `http.get` (open to any server, `https://` only, no capability check); most servers don't need either |
+| `fetch(url, opts)` | Only defined if `capabilities.network.hosts` is non-empty — currently on/off, not yet a per-host filter |
 | `process.env` | Environment variables and secrets |
-| `console.*` | Logging (forwarded to host) |
-| `JSON`, `crypto`, `TextEncoder`, `URL` | Standard globals |
+| `console.*` | Logging, prefixed `[JS:<server-id>]` in the browser console |
+| `JSON`, `Promise`, `Map`, `Set`, `Date` | Native QuickJS — not Harbor additions |
+| `setTimeout`/`setInterval`/`clearTimeout`/`clearInterval` | Polyfilled; drained between MCP calls |
+
+Not available: `crypto`, `TextEncoder`/`TextDecoder`, `URL`. Don't rely on them.
 
 ### Blocked Globals
 
-These are removed from the sandbox:
-- `fetch` (original) - replaced with proxied version
+These are never defined in the sandbox:
 - `XMLHttpRequest`, `WebSocket` - use `fetch` instead
 - `importScripts` - bundle your dependencies
-- `chrome.*` - extension APIs not available
+- `chrome.*` / `browser.*` - the bridge has no browser extension APIs
+- `eval` - removed
 
 ### Making API Requests
 
 ```javascript
-// Only works if 'api.example.com' is in manifest capabilities
+// Only works if capabilities.network.hosts is non-empty in the manifest
 const response = await fetch('https://api.example.com/data', {
   method: 'POST',
   headers: {
@@ -145,30 +150,23 @@ rollup src/server.js --file dist/server.js --format=iife
 
 ```json
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
   "id": "my-js-server",
   "name": "My Server",
   "version": "1.0.0",
   "description": "A JavaScript MCP server",
   "runtime": "js",
   "scriptUrl": "server.js",
-  
+
   "capabilities": {
     "network": {
-      "required": true,
       "hosts": ["api.example.com"]
     }
   },
-  
-  "secrets": [
-    {
-      "name": "API_KEY",
-      "description": "Your API key",
-      "required": true
-    }
+
+  "secretsDecl": [
+    { "name": "API_KEY", "label": "Your API key" }
   ],
-  
+
   "tools": [
     {
       "name": "my_tool",
@@ -192,8 +190,8 @@ rollup src/server.js --file dist/server.js --format=iife
 ### Project Setup
 
 ```bash
-# Create new project
-cargo new --name my-mcp-server .
+# Create new project (cargo new refuses an existing directory, even an empty one; use init instead)
+cargo init --name my-mcp-server .
 
 # Add wasm target
 rustup target add wasm32-wasip1
@@ -332,25 +330,20 @@ fn write_error(id: serde_json::Value, code: i64, message: &str) {
 cargo build --release --target wasm32-wasip1
 ```
 
-The WASM binary will be at `target/wasm32-wasip1/release/my_mcp_server.wasm`.
+The WASM binary will be at `target/wasm32-wasip1/release/my-mcp-server.wasm` (Cargo keeps the hyphens from the package name).
 
 ### WASM Manifest
 
 ```json
 {
-  "$schema": "https://harbor.dev/schemas/mcp-wasm-manifest.v1.json",
-  "manifestVersion": "1.0.0",
+  "id": "my-wasm-server",
   "name": "my-wasm-server",
   "version": "1.0.0",
   "description": "A WASM MCP server",
-  
-  "wasm": {
-    "file": "target/wasm32-wasip1/release/my_mcp_server.wasm",
-    "wasi": {
-      "version": "preview1"
-    }
-  },
-  
+
+  "runtime": "wasm",
+  "moduleUrl": "target/wasm32-wasip1/release/my-mcp-server.wasm",
+
   "tools": [
     {
       "name": "greet",
@@ -375,10 +368,9 @@ The WASM binary will be at `target/wasm32-wasip1/release/my_mcp_server.wasm`.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `manifestVersion` | `"1.0.0"` | Always `"1.0.0"` |
 | `id` | string | The server's ID, unique among installed servers. Harbor names each tool `<id>/<tool>`, so the ID can't contain `/`; Harbor refuses to install a server whose ID does |
-| `name` | string | Machine-readable ID (lowercase, hyphens) |
-| `version` | string | Semver version |
+| `name` | string | Display name |
+| `version` | string | Semver version, by convention (Harbor doesn't validate it) |
 
 ### Runtime-Specific Fields
 
@@ -392,24 +384,17 @@ The WASM binary will be at `target/wasm32-wasip1/release/my_mcp_server.wasm`.
 **WASM:**
 | Field | Description |
 |-------|-------------|
-| `wasm.file` | Path to .wasm file |
-| `wasm.wasi.version` | `"preview1"` or `"preview2"` |
-| `wasm.memory.initial` | Initial memory (64KB pages) |
+| `moduleUrl` | URL/path to the `.wasm` file |
+| `moduleBytesBase64` | Or base64-encoded module bytes — prefer this; see [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md) |
 
 ### Optional Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `displayName` | string | Human-readable name |
-| `description` | string | Brief description |
-| `author` | string/object | Author info |
-| `license` | string | SPDX license |
-| `homepage` | string | Project URL |
-| `repository` | string | Source repo URL |
-| `keywords` | string[] | Discovery keywords |
-| `capabilities` | object | Required capabilities |
-| `environment` | array | Non-secret env vars |
-| `secrets` | array | API keys, tokens |
+| `displayName`, `description`, `author`, `license`, `homepage`, `repository`, `keywords` | — | For humans only; Harbor doesn't read any of these |
+| `capabilities.network.hosts` | string[] | JS only; turns on `fetch` |
+| `secretsDecl` | array | API keys, tokens the person fills in from the sidebar |
+| `oauth` | object | OAuth provider, scopes, token env var |
 | `tools` | array | Tool declarations |
 
 ---
@@ -511,63 +496,40 @@ Executes a tool.
 
 ### Network Access
 
+JS servers only — WASM servers have no network access today.
+
 ```json
 {
   "capabilities": {
     "network": {
-      "required": true,
-      "hosts": ["api.github.com", "*.googleapis.com"],
-      "description": "Fetches data from GitHub and Google APIs"
+      "hosts": ["api.github.com", "*.googleapis.com"]
     }
   }
 }
 ```
 
-**Host patterns:**
-- `api.example.com` - exact match
-- `*.example.com` - wildcard subdomain
-- `*` - any host (requires explicit approval)
+A non-empty `hosts` list turns on the sandbox's `fetch`; it's currently on/off rather than a per-host allowlist, so request only what you need and treat any host as reachable once it's on.
 
 ### Secrets
 
 ```json
 {
-  "secrets": [
-    {
-      "name": "GITHUB_TOKEN",
-      "description": "GitHub personal access token",
-      "required": true,
-      "helpUrl": "https://github.com/settings/tokens"
-    }
+  "secretsDecl": [
+    { "name": "GITHUB_TOKEN", "label": "GitHub personal access token" }
   ]
 }
 ```
 
-Access in code:
+The person fills in the value from Harbor's sidebar ("Configure"). Access it in code:
 ```javascript
 const token = process.env.GITHUB_TOKEN;
-```
-
-### Environment Variables
-
-```json
-{
-  "environment": [
-    {
-      "name": "MAX_RESULTS",
-      "description": "Maximum results to return",
-      "type": "number",
-      "default": 10
-    }
-  ]
-}
 ```
 
 ---
 
 ## OAuth Integration
 
-For APIs requiring OAuth (Google, GitHub, etc.), Harbor can handle the OAuth flow.
+For APIs requiring OAuth, Harbor has a built-in flow for Google and GitHub.
 
 ### Manifest Configuration
 
@@ -580,16 +542,11 @@ For APIs requiring OAuth (Google, GitHub, etc.), Harbor can handle the OAuth flo
       "https://www.googleapis.com/auth/gmail.send"
     ],
     "tokenEnvVar": "GMAIL_ACCESS_TOKEN"
-  },
-  "secrets": [
-    {
-      "name": "GMAIL_ACCESS_TOKEN",
-      "description": "Gmail OAuth token (managed by Harbor)",
-      "required": true
-    }
-  ]
+  }
 }
 ```
+
+No separate `secretsDecl` entry is needed for the token — Harbor injects it straight from the OAuth flow.
 
 ### Using the Token
 
@@ -606,39 +563,34 @@ const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/mes
 Harbor handles:
 - OAuth authorization flow
 - Token storage
-- Token refresh
+- Token refresh when the server starts (Start, or an autostart). A running server keeps its original token until it's restarted — on a 401, stop and start it
 
 ---
 
 ## Testing Your Server
 
-### Local Testing with stdio
+### Local Testing
 
-Test your server by piping JSON-RPC messages:
-
-```bash
-# List tools
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node server.js
-
-# Call a tool
-echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"greet","arguments":{"name":"World"}}}' | node server.js
-```
+There's no local harness for a JS server today: it depends on the `MCP` global the bridge's QuickJS engine injects, which plain Node doesn't provide, so `node server.js` fails with `ReferenceError: MCP is not defined`. To iterate, install the server in Harbor and watch the browser console (below), or write your own `MCP` stub if you need to run the protocol logic outside Harbor.
 
 ### Testing with Harbor
 
-1. Load your manifest in Harbor's "Add Server" dialog
-2. Point to your local files
-3. Use the Harbor sidebar to test tool calls
+There's no "Add Server" dialog. From **Settings → Harbor's built-in model → Tools** (shown only while Harbor's built-in model is selected):
+
+1. **JS server:** serve your directory over HTTP and install by URL in the Directory, or zip `manifest.json` with your script and install the zip. Either way, set `runtime: "js"` explicitly.
+2. **WASM server:** use **+ File** and pick the built `.wasm` directly — a URL or zip install currently falls back to a non-functional stub for WASM (see [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md)).
+3. Use the Harbor sidebar to test tool calls.
 
 ### Debugging
 
 **JavaScript:**
-- All `console.log` output appears in browser DevTools with `[JS MCP]` prefix
-- Check for network errors in the Network tab
+- `console.log` output appears in the browser's DevTools console, prefixed `[JS:<server-id>]`
+- Check that the bridge is connected if nothing shows up at all
 
 **WASM:**
-- Use `eprintln!` for debug output (goes to stderr)
+- `eprintln!` output doesn't currently surface anywhere Harbor shows you — stderr is folded into the same stream as a tool's JSON-RPC output, and any line that doesn't parse as JSON is silently dropped. Don't rely on it for debugging; test your logic outside WASI first.
 - Check WASI compatibility issues
+- Remember each call runs in a fresh WASI instance — no in-memory state between calls
 
 ---
 
@@ -646,24 +598,23 @@ echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"greet","ar
 
 ### Checklist
 
-- [ ] Manifest has all required fields
+- [ ] `id` and `name` are set, `id` has no `/`
 - [ ] Tools are documented with descriptions
-- [ ] Secrets have `helpUrl` for obtaining credentials
-- [ ] Capabilities are minimized (only request what you need)
+- [ ] Network capability (JS only) is minimized to the hosts you actually call
 - [ ] README explains installation and usage
 - [ ] License is specified
 
 ### Distribution Options
 
-1. **URL-based**: Host manifest and server files on a web server
-2. **Embedded**: Embed server code as base64 in manifest
-3. **Package**: Create a .mcpw archive (zip containing manifest + WASM)
+1. **URL-based**: host `manifest.json` and the server file on a web server
+2. **Embedded**: embed the server code as base64 directly in the manifest
+3. **Zip**: a `.zip` or `.mcp.zip` containing `manifest.json` plus the script or `.wasm` file it names
 
 ### Manifest with Embedded Code
 
 ```json
 {
-  "manifestVersion": "1.0.0",
+  "id": "my-server",
   "name": "my-server",
   "version": "1.0.0",
   "runtime": "js",
@@ -691,6 +642,7 @@ For complete working examples, see:
 ## Resources
 
 - [MCP Specification](https://modelcontextprotocol.io/)
+- [Manifest Spec](../docs/MCP_MANIFEST_SPEC.md)
 - [JS Server Spec](../docs/JS_MCP_SERVER_SPEC.md)
 - [WASM Manifest Spec](../docs/MCP_WASM_MANIFEST_SPEC.md)
 - [JSON-RPC 2.0](https://www.jsonrpc.org/specification)

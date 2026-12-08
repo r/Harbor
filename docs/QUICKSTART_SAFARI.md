@@ -36,6 +36,10 @@ bridge-rs/target/release/harbor-bridge --http-server
 
 The sidebar shows the bridge as connected within a few seconds.
 
+HTTP mode answers requests from any web origin, not only Harbor's. Run it
+only while you're using Safari with Harbor, and don't browse untrusted
+sites while it's running.
+
 ## What Works and What Doesn't
 
 Safari gets the same extension as Firefox and Chrome, including the page API (`LanguageModel`, `window.agent`, `document.modelContext`) and Harbor's permission prompts. These parts differ:

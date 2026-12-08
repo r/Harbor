@@ -28,7 +28,7 @@ This is the page's own tools only.
 your agent (goose)                 harbor-mcp (stdio)        bridge                     extension             tab
 ──────────────────                 ──────────────────        ──────                     ─────────             ───
 MCP over stdio ───────────────────▶ relays to the bridge's ──▶ agent session  ──host_request──▶ agent tabs ──▶ page tools
-  open_page(url)                     Unix socket (0600)        (holds no tool state)            registry       (HBR-148 relay)
+  open_page(url)                     Unix socket (0600)        (holds no tool state)            registry       (ACP tool relay)
   list_pages()
   list_page_tools(page)
   call_page_tool(page, tool, input)
@@ -53,11 +53,11 @@ MCP over stdio ───────────────────▶ rela
 
 Alternatives:
 
-- **A fixed localhost HTTP port with a bearer token** (like HBR-148's
+- **A fixed localhost HTTP port with a bearer token** (like the ACP tool relay's
   endpoint, but standing). Any local process can reach the port, so it needs a
   token stored somewhere the agent's config can read. More to set up and more
   to leak.
-- **Harbor starts the agent over ACP**, as HBR-148 does. That's the reverse of
+- **Harbor starts the agent over ACP**, as the ACP backend does. That's the reverse of
   this case: here the person's agent is already running and the conversation
   lives there.
 
@@ -115,7 +115,7 @@ they've connected. That's too broad as a default.
   error saying where to turn it on.
 - **Per tab:** opened by the agent, or shared by the person (§3).
 - **Per site:** the page offered its tools. They get the same gate as page
-  tools and site tools (HBR-156): no grant of their own, a policy check on
+  tools and site tools (one gate wherever they run): no grant of their own, a policy check on
   `tool.call` for `page:<host>` on every call, the audit log, and output
   treated as untrusted. A policy rule can turn a site off for outside agents.
 - **Budget:** there's no run to bound calls, so a per-connection rate limit
@@ -131,7 +131,7 @@ they've connected. That's too broad as a default.
   after a restart.
 - A handle stops working when its tab closes or moves to another origin.
   Calls then fail with a clear error.
-- Page tools keep HBR-148's lifetime. A reload ends the old document's tools.
+- Page tools keep the ACP relay's lifetime. A reload ends the old document's tools.
   The new document's tools appear when it registers them, so the agent calls
   `list_page_tools` again.
 - Closing the connection doesn't close the agent's tabs. They're the person's
@@ -189,7 +189,7 @@ they've connected. That's too broad as a default.
    permissions, refusal when the setting is off, the "Harbor isn't running"
    errors, and the relay.
 2. **Extension, the agent tabs registry:** open and share, origin pinning,
-   handles, list and call through HBR-148's registry and gate, and the rate
+   handles, list and call through the ACP relay's registry and gate, and the rate
    limit. Unit tests.
 3. **Extension, settings and UI:** the setting, the connect snippet, the list
    of connected agents, and "Share this tab". Following the calm design rules.
@@ -200,5 +200,5 @@ they've connected. That's too broad as a default.
 ## Out of scope
 
 Clicking and filling pages; the person's installed MCP servers (unchanged);
-site MCP servers through this route (HBR-156 can add them to
-`list_page_tools` later); Windows.
+site MCP servers through this route (a later change can add them to
+`list_page_tools`); Windows.

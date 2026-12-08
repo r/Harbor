@@ -59,7 +59,7 @@ cd mcp-servers/builtin/time-wasm
 cargo build --release --target wasm32-wasip1
 ```
 
-The WASM binary will be at `target/wasm32-wasip1/release/mcp_time_wasm.wasm`.
+The WASM binary will be at `target/wasm32-wasip1/release/mcp-time-wasm.wasm` (Cargo keeps the hyphens from the package name in `Cargo.toml`).
 
 ## Capabilities
 

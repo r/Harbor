@@ -13,7 +13,7 @@ export {};
 
 // Public API version exposed via window.agent.capabilities().apiVersion.
 // Bump on every shipped surface change so callers can negotiate.
-const API_VERSION = '1.4.0';
+const API_VERSION = '2.0.0';
 
 // Debug flag — opt in via:
 //   • <meta name="web-agents-api-debug" content="1">
@@ -135,7 +135,7 @@ function dispatchAgentReady(): void {
   window.dispatchEvent(
     new CustomEvent('agent-ready', {
       detail: {
-        version: '1.0.0',
+        version: API_VERSION,
         languageModelDetected: languageModelAlreadyDetected,
         features: {
           textGeneration: liveFlags.textGeneration,

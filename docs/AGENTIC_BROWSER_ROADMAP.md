@@ -2,7 +2,8 @@
 
 **Status**: Living design document
 **Author**: Raffi Krikorian
-**Last Updated**: May 2026
+
+Two things below have shipped since this was written: running a site's requests on the person's own agent over ACP (goose, Claude Code, Codex — see [`ACP_BACKEND_DESIGN.md`](./ACP_BACKEND_DESIGN.md)), and a non-browser consumer surface for the person's own agent to reach open tabs (`harbor-mcp` over a Unix socket — see [`AGENT_REACHES_TABS.md`](./AGENT_REACHES_TABS.md)), which partly covers "real gap" #3 below (an outside agent reaching page tools); a general local client surface and `@harbor/client` remain unbuilt. `bridge-ts`, referenced in a few places below, was removed; those references are stale. The rest of this roadmap (Hermes-style background agents, an agentic-browser trust tier, visual-context capture) is still unbuilt.
 
 ---
 
@@ -21,9 +22,9 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 | Capability | API | Permission | Feature flag | Status |
 |---|---|---|---|---|
 | Text generation | `LanguageModel.create()` | `model:prompt` (asked for by `create()` itself) | `textGeneration` (ON) | ✅ |
-| Page-declared tools (W3C WebMCP) | `document.modelContext.registerTool()` / `getTools()` / `executeTool()` | — | — | ✅ |
-| Autonomous tool-using loop, seeing and using the person's installed tools | `agent.run({task})` (typed event stream) | `model:tools`, `mcp:tools.list`, `mcp:tools.call` (+ allowlist) | `toolCalling` (OFF) | ✅ |
-| Read active tab | `agent.browser.activeTab.readability()` | `browser:activeTab.read` | — | ✅ |
+| Page-declared tools (WebMCP) | `document.modelContext.registerTool()` / `getTools()` / `executeTool()` | — | — | ✅ |
+| Autonomous tool-using loop, seeing and using the person's installed tools | `agent.run({task})` (typed event stream) | `model:prompt`, `model:tools`, `mcp:tools.list`, `mcp:tools.call` (+ allowlist) | `toolCalling` (ON) | ✅ |
+| Read active tab | `agent.browser.activeTab.readability()` | `browser:activeTab.read` | `browserInteraction` or `browserControl` (both OFF) | ✅ |
 | Same-tab interaction | `activeTab.click/fill/scroll/select/getElements` | `browser:activeTab.interact` | `browserInteraction` (OFF) | ✅ |
 | Same-tab screenshot | `activeTab.screenshot()` | `browser:activeTab.screenshot` | `browserInteraction` (OFF) | ✅ |
 | Navigate | `agent.browser.navigate(url)` | `browser:navigate` | `browserControl` (OFF) | ✅ |
@@ -31,7 +32,7 @@ The Web Agent API ships as one browser extension (Harbor) plus a Rust bridge. Th
 | Spawned-tab read (own origin only) | `agent.browser.tab.{readability, getHtml, waitForLoad}` | `browser:tabs.create` | `browserControl` (OFF) | ✅ |
 | CORS-bypass fetch | `agent.browser.fetch(url, opts)` | `web:fetch` | `browserControl` (OFF) | ✅ |
 | Capability-bounded sessions | `agent.sessions.create({capabilities, limits})` | (per declared capabilities) | — | ✅ |
-| Site-provided MCP servers (BYOC) | `agent.mcp.{discover, register, unregister}` | `mcp:servers.register` | — | ✅ Connected for the page's lifetime; tools offered to that page's `agent.run` (Harbor's agent or the person's ACP agent) |
+| Site-provided MCP servers (BYOC) | `agent.mcp.{discover, register, unregister}` | `mcp:servers.register` (for `register` only) | `toolAccess` for `register` (ON); `discover`/`unregister` need none | ✅ Connected for the page's lifetime; tools offered to that page's `agent.run` (Harbor's agent or the person's ACP agent) |
 | Open user's chat with config (BYOC) | `agent.chat.{canOpen, open, close}` | `chat:open`, and `model:prompt` for each message | — | ✅ |
 
 ### Architecture
@@ -123,7 +124,7 @@ Use these as concrete design forcing functions. Each one stresses a different pa
 **Shape.** A site that needs research done across several other sites doesn't orchestrate them itself. It hands the task to the person's own agent, which already has the person's authority and context, with `agent.run()`. The agent decides how to reach the other sites and which of its own tools to use.
 
 **What today's surface gives you.**
-- `agent.run({ task })`, with the person's installed tools gated by `model:tools`, `mcp:tools.list` and `mcp:tools.call`.
+- `agent.run({ task })`, which needs both `model:prompt` and `model:tools`, with the person's installed tools gated by `mcp:tools.list` and `mcp:tools.call`.
 
 **What's missing.**
 - Visibility into what a long `agent.run()` task did across sites, surfaced back to the page that started it and to the person in the sidebar.

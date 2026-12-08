@@ -22,11 +22,13 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 4. [LanguageModel API](#languagemodel-api)
 5. [Writing Assistance, Proofreader and Translation APIs](#writing-assistance-proofreader-and-translation-apis)
 6. [window.agent API](#windowagent-api)
+   - [agent.capabilities()](#agentcapabilities)
    - [Permissions](#permissions)
    - [Tools](#tools)
    - [Autonomous Agent](#autonomous-agent)
    - [Sessions](#sessions)
    - [Browser APIs](#browser-apis)
+   - [MCP and Chat (BYOC)](#mcp-and-chat-byoc)
 7. [Error Handling](#error-handling)
 8. [TypeScript Definitions](#typescript-definitions)
 9. [Examples](#examples)
@@ -83,14 +85,14 @@ A turned-off flag leaves its APIs present, but refusing: `LanguageModel`, `windo
 | Flag | Default | APIs Gated |
 |------|---------|--------------|
 | `textGeneration` | ✅ On | `LanguageModel`, `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector` |
-| `toolAccess` | ✅ On | `agent.mcp.register/discover/unregister` (site MCP server registration) |
+| `toolAccess` | ✅ On | `agent.mcp.register()` (site MCP server registration); `discover()`/`unregister()` need no flag |
 | `toolCalling` | ✅ On | `agent.run()` |
 | `browserInteraction` | ❌ Off | `agent.browser.activeTab.*` (click, fill, scroll); `activeTab.readability()` also works under `browserControl` |
-| `browserControl` | ❌ Off | `agent.browser.navigate()`, `agent.browser.tabs.*`, `agent.browser.fetch()` |
+| `browserControl` | ❌ Off | `agent.browser.navigate()`, `agent.browser.tabs.*`, `agent.browser.tab.*`, `agent.browser.fetch()` |
 
 Agentic Tool Use (`toolCalling`) is enabled by default when no saved value exists. Saved choices, including an explicit off setting, are preserved. Feature availability does not grant site permissions: model and tool requests still go through the existing permission checks. Browser interaction and browser control remain off by default.
 
-When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` (as a `NotAllowedError` `DOMException` on `LanguageModel`, which never uses Harbor's `{code, message}` shape). Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. The one exception is `LanguageModel.availability()`: with `textGeneration` off it resolves `"unavailable"`, matching the Prompt API's own contract that `availability()` never rejects, rather than throwing `ERR_FEATURE_DISABLED`.
+When a feature is disabled, calling its APIs throws an error with code `ERR_FEATURE_DISABLED` — except `LanguageModel` and the six writing-assistance/translation globals (`Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector`), which throw a `NotAllowedError` `DOMException` instead, and `agent.run()`, which never throws at all: a disabled `toolCalling` flag reaches it as an `error` event, not a rejection. None of these use Harbor's `{code, message}` shape for this. Harbor checks the setting again when the request arrives, so a page can't reach a disabled feature by messaging the extension directly. Prompts on an existing `LanguageModel` session are refused once `textGeneration` is off. The one exception to throwing at all is `LanguageModel.availability()`: with `textGeneration` off it resolves `"unavailable"`, matching the Prompt API's own contract that `availability()` never rejects, rather than throwing `ERR_FEATURE_DISABLED`.
 
 ---
 
@@ -194,7 +196,7 @@ const followUp = await session.prompt('Tell me more');
 // DOMException, never Harbor's {code, message} shape.
 try {
   for await (const chunk of session.promptStreaming('Write a poem')) {
-    process.stdout.write(chunk);
+    output.textContent += chunk; // append to the page, not a Node stream
   }
 } catch (err) {
   console.error(err.name, err.message);
@@ -252,7 +254,7 @@ const results = await detector.detect('Bonjour, comment allez-vous ?');
 detector.destroy();
 ```
 
-`Summarizer`, `Writer` and `Rewriter` also have `summarizeStreaming()`/`writeStreaming()`/`rewriteStreaming()` (each a `ReadableStream<string>` of plain-text deltas, readable with `for await`, matching `LanguageModel.promptStreaming()`), and `measureInputUsage()`/`inputQuota` (`inputQuota` is `Infinity`, matching `LanguageModel.inputQuota`, since there's no fixed context window to report).
+`Summarizer`, `Writer` and `Rewriter` also have `summarizeStreaming()`/`writeStreaming()`/`rewriteStreaming()` (each a `ReadableStream<string>` of plain-text deltas, readable with `for await`, matching `LanguageModel.promptStreaming()`), and `measureInputUsage()`/`inputQuota` (`inputQuota` is always `Infinity`, since there's no fixed context window to report — `LanguageModel` reports the same thing as `contextWindow`, since it has no `inputQuota` of its own). `Translator` and `LanguageDetector` have `measureInputUsage()`/`inputQuota` too, on the same terms.
 
 **Proofreader has no streaming call, no `measureInputUsage()`/`inputQuota`, no `sharedContext`, and no `outputLanguage`**: the draft spec doesn't define any of these for it. Proofreading reads the whole input as one unit rather than a budget to measure against or a longer document to give running context for — and, unlike Summarizer/Writer/Rewriter, Proofreader's job is to correct the input's own language, not translate it, so there's no option to make it answer in a different one. `outputLanguage` isn't a declared member of `Proofreader.create()`'s options at all; Harbor ignores it if a page passes it, the same way a real WebIDL dictionary ignores a member it doesn't declare, and never lets it reach the model.
 
@@ -271,6 +273,45 @@ All six follow the same **Text Generation** feature flag as `LanguageModel`, wit
 ## window.agent API
 
 Tools, browser access, and sessions.
+
+### agent.capabilities()
+
+Synchronously describes what this page can ask Harbor to do: the API version, the feature flags currently on, and which sub-namespaces of `window.agent` those flags leave available. This is the recommended way to feature-detect before making other calls — see [Detecting the API](#detecting-the-api), above.
+
+```typescript
+agent.capabilities(): {
+  apiVersion: string;  // e.g. '2.0.0'
+  features: {
+    textGeneration: boolean;
+    toolCalling: boolean;
+    toolAccess: boolean;
+    browserInteraction: boolean;
+    browserControl: boolean;
+  };
+  surfaces: {
+    languageModel: boolean;
+    writingAssistance: boolean;  // Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector
+    run: boolean;
+    browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
+    mcp: boolean; chat: boolean; sessions: boolean; modelContext: boolean;
+  };
+  scopes: PermissionScope[];  // every scope Harbor defines, not just the ones granted
+}
+```
+
+There is no async, richer `capabilities()` with live provider, tool or agent introspection — this is the whole shape, called with no arguments, no permission, and no wait. `capabilities().scopes` lists every `PermissionScope` Harbor defines; it is not the set of scopes this origin currently holds — call [`agent.permissions.list()`](#agentpermissionslist) for that. `surfaces.mcp`, `chat`, `sessions` and `modelContext` are always `true`, since no flag gates them.
+
+```javascript
+const caps = window.agent.capabilities();
+
+if (caps.features.textGeneration) {
+  const session = await LanguageModel.create();
+}
+
+if (caps.features.toolCalling) {
+  for await (const event of window.agent.run({ task: '…' })) { /* … */ }
+}
+```
 
 ### Permissions
 
@@ -317,7 +358,7 @@ cannot be overridden by any grant. See
 
 Request permission scopes from the user. Shows a permission prompt if scopes aren't already granted.
 
-A malformed call rejects with `TypeError` before Harbor asks the person anything: options missing or not an object; `scopes` missing, not an array, empty, or naming a scope Harbor doesn't know (the list is in [Permission scopes](#permission-scopes) and in `agent.capabilities().scopes`); `reason` present and not a string; or `tools` present and not an array of strings.
+A malformed call rejects with `TypeError` before Harbor asks the person anything: options missing or not an object; `scopes` missing, not an array, empty, or naming a scope Harbor doesn't know (the list is in [Permission Scopes](#permission-scopes) and in `agent.capabilities().scopes`); `reason` present and not a string; or `tools` present and not an array of strings.
 
 The call waits up to 5 minutes for the person to answer, then rejects with `ERR_TIMEOUT`. If the page stops waiting first, because of that timeout or because the tab closes, Harbor discards the answer, so a late Allow grants nothing.
 
@@ -359,27 +400,31 @@ if (result.granted) {
 interface PermissionGrantResult {
   granted: boolean;              // true if ALL requested scopes were granted
   scopes: Record<PermissionScope, PermissionGrant>;  // Status per scope
-  allowedTools: string[];        // Tools the site may call; empty means none
+  allowedTools?: string[];       // Tools the site may call; absent or empty means none
 }
 ```
 
 #### Permission Scopes
 
+Harbor defines 13 scopes. The Description column below is the permission prompt's own title text for that scope, verbatim; the prompt also shows a longer sentence under it.
+
 | Scope | Risk | Description |
 |-------|------|-------------|
-| `model:prompt` | 🟢 Low | Generate text using AI models (asked for by `LanguageModel.create()` itself) |
-| `model:tools` | 🟡 Medium | Use AI with tool calling (agentic loop) |
-| `mcp:tools.list` | 🟢 Low | List available MCP tools |
-| `mcp:tools.call` | 🟡 Medium | Execute MCP tools (may access external services) |
-| `mcp:servers.register` | 🟡 Medium | Register website MCP servers (BYOC) |
-| `browser:activeTab.read` | 🟡 Medium | Read content from the active tab |
-| `browser:activeTab.interact` | 🔴 High | Click, fill forms, scroll on active tab |
-| `browser:activeTab.screenshot` | 🟡 Medium | Capture screenshots of the active tab |
-| `browser:tabs.read` | 🟡 Medium | List browser tabs |
-| `browser:tabs.create` | 🔴 High | Open tabs on any site and close them; read them only while they show your own origin's pages |
-| `browser:navigate` | 🔴 High | Navigate the current tab to a different URL |
-| `chat:open` | 🟢 Low | Open the chat sidebar |
-| `web:fetch` | 🔴 High | Fetch URLs bypassing CORS |
+| `model:prompt` | 🟢 Low | Generate text using AI |
+| `model:tools` | 🟡 Medium | Use AI with tool calling |
+| `mcp:tools.list` | 🟢 Low | List available tools |
+| `mcp:tools.call` | 🔴 High | Use your tools |
+| `mcp:servers.register` | 🟡 Medium | Register tool servers |
+| `browser:activeTab.read` | 🟡 Medium | Read current page |
+| `browser:activeTab.interact` | 🔴 High | Interact with this page |
+| `browser:activeTab.screenshot` | 🟡 Medium | Take screenshots |
+| `browser:navigate` | 🔴 High | Navigate this tab |
+| `browser:tabs.read` | 🟡 Medium | See your open tabs |
+| `browser:tabs.create` | 🟡 Medium | Open and control new tabs |
+| `web:fetch` | 🔴 High | Make web requests |
+| `chat:open` | 🟢 Low | Open chat UI |
+
+`model:prompt` is asked for by `LanguageModel.create()` itself, if the page doesn't already hold it. `model:tools` is what `agent.run()` checks. Once the person has selected their own agent (over ACP), the prompt shows different wording for both `model:prompt` and `model:tools` — naming the agent and what it can do — and both carry the higher, medium risk tier instead of their own built-in one.
 
 #### Tool Allowlisting
 
@@ -418,9 +463,6 @@ const session = await window.agent.requestCapabilities({
   require: [
     { action: 'model.prompt.local' },
     { action: 'browser.read.activeTab' },
-  ],
-  optional: [
-    { action: 'network.egress.cross_origin' },
   ],
   budget: { ttlMinutes: 15 },
 });
@@ -539,10 +581,17 @@ allowlist) or `agent.chat.open()` on the person's own agent.
 
 ```javascript
 // Ask the agent to use an installed tool on your behalf
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'To check the time'
+});
+
 for await (const event of window.agent.run({
   task: 'What time is it in New York?',
 })) {
   if (event.type === 'tool_result') console.log('Current time:', event.result);
+  if (event.type === 'error') console.error(event.error.code, event.error.message);
 }
 ```
 
@@ -622,7 +671,7 @@ const [tool] = await document.modelContext.getTools();
 const result = await document.modelContext.executeTool(tool, { includeMetadata: true });
 ```
 
-`inputObject` can be any object, arrays included — accepts `{ anchor: 'p3' }` or `[1, 2, 3]` alike. Rejects with `NotFoundError` if the tool isn't currently registered in this document, `TypeError` if `inputObject` isn't an object (a string, number, boolean or `null`) or can't be turned into JSON (a circular structure, or a `toJSON()` that returns `undefined`), and `OperationError` if `execute` rejects or its result can't be serialized. `DataError` is reserved for the one case those checks don't already cover: an object whose JSON form, once parsed back, isn't itself an object — a boxed `new Number(1)`, say, which serializes to `"1"`.
+`tool` must be a `Tool` from this document's own `getTools()`; anything else — a string tool name included — rejects synchronously with `TypeError` ("executeTool requires a Tool from getTools()"). `inputObject` can be any object, arrays included — accepts `{ anchor: 'p3' }` or `[1, 2, 3]` alike. Rejects with `NotFoundError` if the tool isn't currently registered in this document, `TypeError` if `inputObject` isn't an object (a string, number, boolean or `null`) or can't be turned into JSON (a circular structure, or a `toJSON()` that returns `undefined`), and `OperationError` if `execute` rejects or its result can't be serialized. `DataError` is reserved for the one case those checks don't already cover: an object whose JSON form, once parsed back, isn't itself an object — a boxed `new Number(1)`, say, which serializes to `"1"`.
 
 Aborting `options.signal` before `execute` even starts rejects promptly with the abort reason; no `toolcancel` fires, since the execution never started. Aborting mid-call rejects with the abort reason first, then aborts the `execute` call's own signal with an `AbortError` `DOMException` (not your raw abort reason — that's what the rejection itself carries), then fires `toolcancel`.
 
@@ -648,10 +697,11 @@ const tools = await document.modelContext.getTools();
 #### Calling a page's own tool
 
 ```javascript
-const cart = await document.modelContext.executeTool('get_cart_items', { includeMetadata: true });
+const [tool] = (await document.modelContext.getTools()).filter(t => t.name === 'get_cart_items');
+const cart = await document.modelContext.executeTool(tool, { includeMetadata: true });
 ```
 
-Page tool errors produce `ERR_TOOL_FAILED` errors, matching the behavior of MCP tool errors, when the person's agent calls them during `agent.run()` or `agent.chat.open()`.
+When the person's agent calls a page tool during `agent.run()` or `agent.chat.open()`, a failure carries the internal code `ERR_TOOL_FAILED` on its way to the agent, the same as an MCP tool error — but the page never catches that code itself: `agent.run()` reports it as a `tool_result` event (on Harbor's built-in model its `result` is `{ error: message }`; on the person's own agent it's whatever the agent reports), and `agent.chat.open()` keeps it inside the agent's own tool-call turn.
 
 #### Page tools and the person's agent
 
@@ -660,7 +710,7 @@ A page's tools also reach the agent work that page starts: `agent.run()`, and `a
 - **Harbor's built-in agent** sees them in `agent.run()` as `page:<host>/<tool>`, beside Harbor's installed tools.
 - **The person's own ACP agent** (goose, Claude Code, Codex) gets them as an MCP server named after the site's host (for example `tale.example`), alongside the tools of the site's registered MCP servers (as `<server>__<tool>`), which Harbor serves on `127.0.0.1` for that session only. The agent needs to support HTTP MCP servers.
 - **No grant of their own.** The grant that lets the page start the run or chat covers them. `mcp:tools.list` and `mcp:tools.call` aren't needed, since those would also open the person's own MCP servers. A policy rule can still refuse them (`tool.list` or `tool.call` on the `page:<host>` server), and every check is in the audit log.
-- **Lifetime.** Tools last as long as the page's document. A reload or real navigation drops them, and a call in flight then fails with `ERR_TOOL_FAILED`. A same-document hash or `pushState` change keeps them. A call also fails with `ERR_TOOL_FAILED` when the handler throws (its message is passed on), the result is over 1 MB, or the page doesn't answer within 60 seconds. Calls are never retried.
+- **Lifetime.** Tools last as long as the page's document. A reload or real navigation drops them, and a call in flight then fails the same way described above — as an error the agent sees, not a code the page catches. A same-document hash or `pushState` change keeps them. A call also fails the same way when the handler throws (its message is passed on), the result is over 1 MB, or the page doesn't answer within 60 seconds. Calls are never retried.
 - **Budget.** An `agent.run`'s `maxToolCalls` counts page tool calls too.
 - **Untrusted output.** A tool's result reaches the agent as tool output only, never as instructions. An object result is also sent to an ACP agent as MCP `structuredContent`.
 - `LanguageModel` sessions never get page tools.
@@ -673,7 +723,7 @@ The page sends its current list before `agent.run()` or `agent.chat.open()`, so 
 
 Run an AI agent that can use tools to accomplish tasks.
 
-**Requires:** `toolCalling` feature flag enabled
+**Requires:** `toolCalling` feature flag enabled, and both the `model:prompt` and `model:tools` scopes — `agent.run()` checks both before it starts, and fails with `ERR_PERMISSION_DENIED` if either is missing. `mcp:tools.list` and `mcp:tools.call` are needed too for the agent to see and use the person's installed tools during the run.
 
 #### agent.run(options)
 
@@ -681,9 +731,15 @@ Execute an autonomous agent task. Returns an async iterator of events.
 
 `maxToolCalls` (default 5) caps the tool calls for the whole run, even when the model asks for several in one turn; calls past it don't run, and the model is told. A turn whose tool calls are refused because the site lacks `mcp:tools.call` also counts as one. When the budget is spent, the model gives a final answer without tools.
 
-When the person has chosen their own agent (over the Agent Client Protocol) instead of Harbor's built-in model, `maxToolCalls` is ignored: the agent decides how many tools to use.
+When the person has chosen their own agent (over the Agent Client Protocol) instead of Harbor's built-in model, `maxToolCalls` caps only the site's page tools and its registered servers' tools, served to that agent through Harbor's own endpoint — not the agent's own tools, which aren't counted.
 
 ```javascript
+await window.agent.requestPermissions({
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  tools: ['time-wasm/time.now'],
+  reason: 'Check the time',
+});
+
 for await (const event of window.agent.run({
   task: 'What is the current time in Tokyo?',
   maxToolCalls: 5,
@@ -723,6 +779,8 @@ for await (const event of window.agent.run({
 | `final` | `output` | Final response |
 | `error` | `error` (`{ code, message }`) | The run failed and is over |
 
+These five are exhaustive: there's no `status` or `token` event, and `tool_result` has no `error` field — a failed tool call still reports a `tool_result`, with the failure text as its `result`. `agent.run()`'s output arrives in one piece on `final`, not as a stream of tokens; use `LanguageModel`'s own `promptStreaming()` for streaming text.
+
 `agent.run()` doesn't throw when a run fails. Every failure arrives as one `error` event, after which the run ends: a refusal before it starts (for example, `ERR_PERMISSION_DENIED` without `model:prompt`), the site's permission being revoked partway through, Harbor's policy engine refusing the tool list or, on Harbor's own model, a model call (`ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`), or a model call failing (`ERR_MODEL_FAILED`).
 
 ---
@@ -759,14 +817,14 @@ console.log(response);
 
 // Streaming
 for await (const token of session.promptStreaming('Summarize your findings')) {
-  process.stdout.write(token);
+  console.log(token); // append to the page in a real app; this is a plain string delta
 }
 
 // Clean up
 await session.terminate();
 ```
 
-When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider`, `model` and `temperature` are ignored. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. If the person switches agents, or switches back to the built-in model, a session with model access ends: a prompt gets `ERR_SESSION_NOT_FOUND`, and it no longer appears in `agent.sessions.list()`. Create a new one. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
+When the person has chosen their own agent instead of Harbor's built-in model, `prompt()` and `promptStreaming()` run on that agent, and `capabilities.llm`'s `provider` and `model`, and the session's own `options.temperature`, are ignored. They don't limit the agent's own tools while it answers a prompt: those are the agent's, under its own settings. Any change to which backend answers — switching agents, switching back to the built-in model, or picking an agent for the first time — ends every session, `LanguageModel` session and writing-assistance instance that holds model access. A `session.prompt()` here gets `ERR_SESSION_NOT_FOUND`, and the session no longer appears in `agent.sessions.list()`; `LanguageModel`'s own calls reject with `InvalidStateError` (mapped from the same code). Create a new one. Like any session, one that expires or sits idle for an hour ends, and so does its agent.
 
 #### agent.sessions.list()
 
@@ -821,10 +879,10 @@ const content = await window.agent.browser.activeTab.readability();
 console.log('Title:', content.title);
 console.log('Content:', content.text);
 
-// Get interactive elements
+// Get interactive elements: { ref, tag, type?, text?, placeholder?, value?, role? }[]
 const elements = await window.agent.browser.activeTab.getElements();
 for (const el of elements) {
-  console.log(`[${el.ref}] ${el.role}: ${el.text || el.placeholder || ''}`);
+  console.log(`[${el.ref}] ${el.tag}: ${el.text || el.placeholder || ''}`);
 }
 
 // Click an element
@@ -836,7 +894,7 @@ await window.agent.browser.activeTab.fill('ref-456', 'Hello world');
 // Select dropdown option
 await window.agent.browser.activeTab.select('ref-789', 'option-value');
 
-// Scroll the page
+// Scroll the page (amount defaults to 300px)
 await window.agent.browser.activeTab.scroll('down', 500);  // direction, amount
 
 // Take a screenshot
@@ -894,13 +952,98 @@ console.log('Body:', response.body);
 
 ---
 
+### MCP and Chat (BYOC)
+
+Bring Your Own Chatbot: a site can register its own MCP server so its tools reach the person's agent, and open Harbor's chat UI with its own configuration. Neither needs the `mcp:tools.*` scopes or the origin's tool allowlist — those gate the person's *installed* tools, not a site's own.
+
+#### agent.mcp.discover()
+
+Finds MCP servers the page declares via `<link rel="mcp-server">` or `<link rel="mcp">` (neither relation is registered with IANA yet). Needs no permission or feature flag.
+
+```html
+<link rel="mcp-server" href="https://shop.example/mcp" title="Shop Assistant"
+      data-tools="search,add_to_cart" data-description="Product search and cart">
+```
+
+```javascript
+const servers = await window.agent.mcp.discover();
+// → [{ url, name, description, tools, transport }]
+```
+
+`name` comes from the link's `title` attribute, `description` from `data-description`, `tools` from a comma-separated `data-tools`, and `transport` from `data-transport` — `'streamable-http'` (the default), `'sse'` or `'websocket'`.
+
+#### agent.mcp.register(options)
+
+Connects Harbor to a server the page names, and offers its tools to this origin's `agent.run()` and `agent.chat.open()` calls.
+
+```javascript
+const result = await window.agent.mcp.register({
+  url: 'https://shop.example/mcp',
+  name: 'Shop Assistant',
+  transport: 'streamable-http', // 'streamable-http' (default) | 'sse' | 'websocket'
+});
+// → { success: true, serverId, tools }
+```
+
+`options.tools` is accepted but currently ignored — nothing reads it. The `tools` on the result is the server's real tool list, not a filter you can set.
+
+**Requires:** `mcp:servers.register` and the `toolAccess` feature flag. The server's `url` must be on the registering page's own origin, or — only when the page itself is also loopback — `localhost`/`127.0.0.1`/`[::1]`. Anything else fails with `ERR_PERMISSION_DENIED` before the permission check even runs.
+
+#### agent.mcp.unregister(serverId)
+
+```javascript
+await window.agent.mcp.unregister(result.serverId);
+```
+
+Needs no permission or feature flag.
+
+#### agent.chat.canOpen()
+
+Declared shape: `{ available: boolean; reason?: string }`.
+
+```javascript
+const { available, reason } = await window.agent.chat.canOpen();
+```
+
+Harbor currently resolves the bare string `'readily'` instead — a known bug, not the declared shape above. Until it's fixed, check for both: `const result = await window.agent.chat.canOpen(); const available = result === 'readily' || result?.available;`
+
+#### agent.chat.open(options?)
+
+Opens Harbor's chat UI, pre-configured with the origin's system prompt and styling.
+
+```javascript
+const chat = await window.agent.chat.open({
+  systemPrompt: 'You are a shopping assistant.',
+  initialMessage: 'How can I help?',
+  style: { theme: 'light', accentColor: '#ff9900', position: 'right' },
+});
+// → { success: true, chatId }
+```
+
+`options.tools` is accepted but currently ignored — nothing reads it. What tools the chat actually has depends on who's answering: on the person's own agent, the chat gets the site's page tools and any servers it registered through `mcp.register()`, the same as `agent.run()`; on Harbor's built-in model, the chat has no tools at all.
+
+**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. `chat.open()` can show its own consent prompt before this resolves. On the person's own agent over ACP, an open chat holds a per-site agent slot from its first message — counted together with `agent.run()`, every open `LanguageModel` session, every open `agent.sessions` session backed by the person's agent, and every open writing-assistance instance (Summarizer, Writer and the rest), all on that backend.
+
+Several calls can raise their own consent prompt outside `requestPermissions()`: `chat.open()`, `mcp.register()`, `LanguageModel.create()`, each of the six writing-assistance `create()` calls, and the first message sent through an open chat. `chat.open()` and `mcp.register()` use the page's normal 30-second request timeout, so a person who hasn't answered within 30 seconds leaves the page with `ERR_TIMEOUT` — but unlike `requestPermissions()`, an Allow after that timeout is still stored, since nothing tells the prompt the page stopped waiting. `LanguageModel.create()` waits up to 7 minutes instead. The writing-assistance `create()` calls currently get only the same 30-second default as `chat.open()`/`mcp.register()`, which is tight for a person reading a consent prompt.
+
+#### agent.chat.close(chatId)
+
+```javascript
+await window.agent.chat.close(chat.chatId);
+```
+
+Harbor makes every MCP call itself: the person's agent never sees the registered server's URL. Each server and each call is still checked by Harbor's policy engine and audited.
+
+---
+
 ## Error Handling
 
-All of `window.agent`'s APIs throw errors with consistent codes (`{ code, message }`). **`LanguageModel` is the exception**: it throws a `DOMException`, as the Prompt API spec requires, so check `err.name`, not `err.code` — see the mapping in [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api).
+Most of `window.agent`'s APIs throw errors with consistent codes (`{ code, message }`). **The exceptions** are `LanguageModel`, the six writing-assistance/translation globals, and `document.modelContext`: all of these throw a `DOMException` instead (`LanguageModel` because the Prompt API spec requires it; the others follow the same convention) — check `err.name`, not `err.code`, for those. `agent.run()` is also an exception in the other direction: it never throws at all, so a failure always arrives as an `error` event — see [Autonomous Agent](#autonomous-agent), above. See the `DOMException` name mapping in [spec/explainer.md](../spec/explainer.md#languagemodel-prompt-api).
 
 ```javascript
 try {
-  await document.modelContext.executeTool(tool, input);
+  await window.agent.requestPermissions({ scopes: ['browser:activeTab.read'] });
+  const content = await window.agent.browser.activeTab.readability();
 } catch (err) {
   switch (err.code) {
     case 'ERR_FEATURE_DISABLED':
@@ -935,7 +1078,7 @@ try {
 | `ERR_UNKNOWN_ACTION` | The policy engine doesn't know the requested action, so it refuses it |
 | `ERR_HARBOR_NOT_FOUND` | Harbor extension not found |
 | `ERR_TIMEOUT` | Request timed out |
-| `ERR_ABORTED` | The page aborted an `agent.run` or a `LanguageModel` prompt, its tab closed, or its port disconnected |
+| `ERR_ABORTED` | The page aborted an `agent.run`, its tab closed, or its port disconnected. A `LanguageModel` prompt hits the same case internally, but the page only ever sees it as an `AbortError` `DOMException` (see [Error Handling](#error-handling), above), never this code |
 | `ERR_INVALID_REQUEST` | The request was missing a required parameter or otherwise malformed |
 | `ERR_INTERNAL` | Internal error |
 | `ERR_NOT_IMPLEMENTED` | The requested method isn't implemented |
@@ -952,12 +1095,14 @@ try {
 
 **Agents**
 
+These, and `ERR_NOT_SUPPORTED`, also cover a `LanguageModel` session running on the person's own ACP agent — but a page never sees the `{code}` shape there either: `LanguageModel` always throws the mapped `DOMException` (see [Error Handling](#error-handling), above).
+
 | Code | Description |
 |------|-------------|
 | `ERR_AGENT_FAILED` | The agent loop running `agent.run`, or a `LanguageModel` session on the ACP backend, failed — a model call, or (on the ACP backend) a transport failure, an agent exit before it answered, or a JSON-RPC error |
 | `ERR_AGENT_REFUSED` | An ACP agent's turn ended with `stopReason: "refusal"` |
 | `ERR_AGENT_LIMIT` | An ACP agent's turn ended with `stopReason: "max_tokens"` or `"max_turn_requests"` |
-| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run` and `LanguageModel` sessions together), or the person's bridge-wide limit |
+| `ERR_AGENT_BUSY` | Too many ACP agents are already running: this site's own cap (2 at once, counting `agent.run`, `LanguageModel` sessions, `agent.sessions` sessions, page chat, and every open writing-assistance instance (Summarizer, Writer and the rest) together), or the person's bridge-wide limit |
 
 **Chat and MCP**
 
@@ -984,7 +1129,7 @@ interface FeatureFlags {
   browserControl: boolean;
 }
 
-// Permission types
+// Permission types (all 13 scopes Harbor defines)
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
@@ -994,9 +1139,9 @@ type PermissionScope =
   | 'browser:activeTab.read'
   | 'browser:activeTab.interact'
   | 'browser:activeTab.screenshot'
-  | 'browser:tabs.create'
-  | 'browser:tabs.read'
   | 'browser:navigate'
+  | 'browser:tabs.read'
+  | 'browser:tabs.create'
   | 'web:fetch'
   | 'chat:open';
 
@@ -1008,24 +1153,26 @@ interface PermissionGrantResult {
   allowedTools?: string[];
 }
 
+interface PermissionStatus {
+  origin: string;
+  scopes: Record<PermissionScope, PermissionGrant>;
+  allowedTools?: string[];
+}
+
 // LanguageModel's own types come from the Prompt API spec, not from Harbor —
 // see spec/explainer.md#languagemodel-prompt-api for its Web IDL.
 
-// Tools
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  serverId?: string;
-}
+// There is no window.agent.tools (no list()/call()) — a page reaches its own
+// tools through document.modelContext, and only the person's agent reaches
+// their installed tools, inside agent.run().
 
-// Agent run events
+// Agent run events (exhaustive — there is no `status` or `token` event)
 type AgentRunEvent =
   | { type: 'thinking'; content: string }
   | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
   | { type: 'tool_result'; tool: string; result: unknown }
   | { type: 'final'; output: string }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: { code: string; message: string } };
 
 // Session capabilities (LLM and browser only — no tool capability)
 interface SessionCapabilities {
@@ -1049,14 +1196,64 @@ interface ReadabilityContent {
   text: string; // main text, line breaks kept, at most 50,000 characters
 }
 
+// What activeTab.getElements() actually returns (extension/src/page-api/handlers/browser-handlers.ts's ElementInfo).
+// There is no `checked` or `rect`: for a checkbox/radio, `value` is the
+// element's `value` attribute, not whether it's checked.
 interface BrowserElement {
   ref: string;
-  role: string;
+  tag: string;    // the element's tag name, lowercased
+  type?: string;  // an <input>'s type attribute
   text?: string;
   placeholder?: string;
   value?: string;
-  checked?: boolean;
-  rect?: { x: number; y: number; width: number; height: number };
+  role?: string;  // the element's own role attribute, if it has one
+}
+
+interface TabInfo {
+  id: number;
+  url: string;
+  title: string;
+  active: boolean;
+  index: number;
+  windowId: number;
+  favIconUrl?: string;
+  status?: 'loading' | 'complete';
+  canControl: boolean; // this origin created the tab, and (list()/create() only) it still shows a page on that origin
+}
+
+// agent.capabilities()'s return shape — see the Permissions section, above.
+interface AgentCapabilities {
+  apiVersion: string;
+  features: FeatureFlags;
+  surfaces: {
+    languageModel: boolean;
+    writingAssistance: boolean;
+    run: boolean;
+    browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
+    mcp: boolean; chat: boolean; sessions: boolean; modelContext: boolean;
+  };
+  scopes: PermissionScope[];
+}
+
+// agent.sessions.create()'s options and agent.sessions.list()/get()'s summary shape.
+interface CreateSessionOptions {
+  name?: string;
+  reason?: string;
+  capabilities: {
+    llm?: { provider?: string; model?: string };
+    browser?: Array<'read' | 'interact' | 'screenshot'>;
+  };
+  limits?: { ttlMinutes?: number };
+  options?: { systemPrompt?: string; temperature?: number };
+}
+
+interface SessionSummary {
+  sessionId: string;
+  name?: string;
+  status: string;
+  type: 'explicit'; // always 'explicit' — only agent.sessions.create() sessions are listed here
+  createdAt: number;
+  usage: { promptCount: number };
 }
 
 // Global declarations
@@ -1074,11 +1271,17 @@ declare global {
       permissions: {
         list(): Promise<PermissionStatus>;
       };
-      
-      tools: {
-        list(): Promise<ToolDescriptor[]>;
-        call(options: { tool: string; args?: Record<string, unknown> }): Promise<unknown>;
-      };
+
+      /** Synchronous. The recommended way to feature-detect before making other calls. */
+      capabilities(): AgentCapabilities;
+
+      requestCapabilities(options: {
+        require: Array<{ action: string }>;
+        optional?: Array<{ action: string }>;
+        budget?: { ttlMinutes?: number };
+        name?: string;
+        reason?: string;
+      }): Promise<AgentSession>;
       
       run(options: {
         task: string;
@@ -1104,10 +1307,13 @@ declare global {
           screenshot(): Promise<{ dataUrl: string }>;
         };
         navigate(url: string): Promise<{ success: boolean }>;
-        fetch(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }>;
+        fetch(url: string, options?: RequestInit): Promise<{
+          ok: boolean; status: number; statusText: string;
+          headers: Record<string, string>; body: string; url: string;
+        }>;
         tabs: {
           list(): Promise<TabInfo[]>;
-          create(options: { url: string; active?: boolean }): Promise<TabInfo>;
+          create(options: { url: string; active?: boolean; index?: number; windowId?: number }): Promise<TabInfo>;
           close(tabId: number): Promise<boolean>;
         };
         tab: {
@@ -1115,6 +1321,24 @@ declare global {
           getHtml(tabId: number, selector?: string): Promise<{ html: string; url: string; title: string }>;
           waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void>;
         };
+      };
+
+      mcp: {
+        discover(): Promise<Array<{ url: string; name?: string; description?: string; tools?: string[]; transport?: string }>>;
+        register(options: {
+          url: string; name: string; description?: string; tools?: string[];
+          transport?: 'streamable-http' | 'sse' | 'websocket'; // default 'streamable-http'
+        }): Promise<{ success: boolean; serverId?: string; tools?: string[]; error?: { code: string; message: string } }>;
+        unregister(serverId: string): Promise<{ success: boolean }>;
+      };
+
+      chat: {
+        canOpen(): Promise<{ available: boolean; reason?: string }>;
+        open(options?: {
+          systemPrompt?: string; initialMessage?: string; tools?: string[];
+          style?: { theme?: 'light' | 'dark' | 'auto'; accentColor?: string; position?: 'right' | 'left' };
+        }): Promise<{ success: boolean; chatId?: string; error?: { code: string; message: string } }>;
+        close(chatId: string): Promise<{ success: boolean }>;
       };
     };
   }
@@ -1230,9 +1454,12 @@ declare global {
       output.textContent = 'Working...\n';
       
       try {
-        // Request permissions
+        // Request permissions, and allowlist the one installed tool this
+        // page wants the agent to use — with no allowlist, agent.run()
+        // offers the model no tools at all, installed or not.
         await window.agent.requestPermissions({
-          scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+          scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+          tools: ['time-wasm/time.now'],
           reason: 'To check the time'
         });
         
@@ -1249,6 +1476,9 @@ declare global {
           }
           if (event.type === 'final') {
             output.textContent += `\nAnswer: ${event.output}`;
+          }
+          if (event.type === 'error') {
+            output.textContent += `\nError: ${event.error.code} ${event.error.message}`;
           }
         }
       } catch (err) {
@@ -1316,9 +1546,5 @@ declare global {
 
 - [Developer Guide](./DEVELOPER_GUIDE.md) — Full Harbor developer guide
 - [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `LanguageModel` vs `agent.sessions`
-- [JS API Reference](./JS_AI_PROVIDER_API.md) — Detailed API reference
 - [Demo Code](../demo/web-agents/) — Working examples
-
----
-
-**Version:** Web Agents API v1.0
+- [spec/explainer.md](../spec/explainer.md) — the full spec, verified line by line against this code

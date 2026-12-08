@@ -1,7 +1,6 @@
-# Harbor Positioning (2026)
+# Harbor Positioning
 
-**Status:** Internal reference. It drives the website copy, talks and external materials.
-**Last updated:** 30 November 2026. This revision recasts Harbor as implementing the emerging standards, refreshes the standards landscape from primary sources, and separates what Harbor ships from what's experimental. The landscape entries for AI browsers and assistants were last checked in May 2026.
+**Status:** Internal reference. It drives the website copy, talks and external materials. The landscape entries for AI browsers and assistants were last checked against their sources in May 2026; recheck them before quoting.
 
 This document captures the current landscape, why Harbor matters in it, and the language we use to describe Harbor. "We" means the people working on Harbor. It doesn't mean Mozilla. Read it before you write a deck, a blog post or a landing page about Harbor.
 

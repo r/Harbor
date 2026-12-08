@@ -13,7 +13,12 @@ Rules: [the workflow](../../../docs/agent-workflow.md). This is the gate between
 4. **Review coverage.** Map each required outcome and each changed behavior to a test at the right boundary. Add missing edge, failure and regression cases. Cite the recorded red for each regression test. Record the mapping and the gaps. A material gap blocks readiness unless the maintainer accepts it.
 5. **Run the final gates** listed in the workflow for this change class, at the exact head. Record the commands and results, plus the type-error counts at base and head. Skips, timeouts and unrelated red are named gaps, not passes.
 6. **Exercise the surface** where the change is visible. Use Firefox in a temporary profile with Harbor and the bridge, a real model, the real interaction, and the console. Use the demo pages for page-facing behavior, and check both chat POC copies when either changes. If you re-registered the bridge, restore the previous registration afterward.
-7. **Update docs and lessons.** Put new and changed behavior into the area docs. Check `docs/POSITIONING.md` before changing any external framing. Put process lessons into the relevant skill. Say when nothing needs updating.
+7. **Update docs and lessons.** The docs ship with the change, not after it.
+   - Put new and changed behavior into the area docs.
+   - Search the whole repo, not just the routed docs, for every name, command, path and behavior the change removes, renames or replaces: `git grep -n -I '<old name>' -- ':!CHANGELOG.md'`. That reaches the README, QUICKSTARTs, `docs/` (including `LLMS.txt`), `spec/` (including the third-party test harness), `whitepaper/`, and the demo and mcp-servers READMEs. Fix each hit, or keep it only as a deliberate removal note. Record each search and its count in the ledger.
+   - A new page-facing surface goes everywhere the surfaces are listed: the README, `docs/WEB_AGENTS_API.md`, `docs/LLMS.txt`, `spec/explainer.md` and the site.
+   - Don't add hand-written "Updated" dates; git keeps them.
+   - Check `docs/POSITIONING.md` before changing any external framing. Put process lessons into the relevant skill. Say when nothing needs updating.
 8. **Package.** If publishing is authorized: commit through normal hooks, push, and open one PR. The PR follows [CONTRIBUTING](../../../CONTRIBUTING.md#writing-the-description):
    - The title has no ticket ID. The body has `Fixes HBR-<n>`.
    - The body covers the problem, the change, the testing (including what wasn't tested), and what's left.

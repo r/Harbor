@@ -61,6 +61,7 @@ htmlcov/
 
 # Build credentials (DO NOT COMMIT)
 installer/credentials.env
+config/*.env
 
 # Installer build artifacts
 installer/firefox/build/

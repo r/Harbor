@@ -272,7 +272,7 @@
         }
       });
       
-      // ---- Page Tools (document.modelContext, the WebMCP draft's surface — HBR-180) ----
+      // ---- Page Tools (document.modelContext, the WebMCP draft's surface) ----
       await test('Page Tools', 'document.modelContext exists, navigator.modelContext does not', async () => {
         assert(typeof document.modelContext === 'object', 'document.modelContext should be defined');
         assert(typeof document.modelContext.registerTool === 'function', 'registerTool should be a function');
@@ -338,9 +338,9 @@
       });
 
       // ---- Page API Contract ----
-      await test('Page API Contract', "agent.capabilities() reports apiVersion '1.4.0'", async () => {
+      await test('Page API Contract', "agent.capabilities() reports apiVersion '2.0.0'", async () => {
         const caps = window.agent.capabilities();
-        assert(caps.apiVersion === '1.4.0', `Expected apiVersion 1.4.0, got ${caps.apiVersion}`);
+        assert(caps.apiVersion === '2.0.0', `Expected apiVersion 2.0.0, got ${caps.apiVersion}`);
       });
 
       await test('Page API Contract', "LanguageModel.availability() returns 'available'", async () => {

@@ -4,7 +4,7 @@ The AAF billing form and embedded widget use the visitor’s Harbor-selected AI.
 
 ## Run in Firefox
 
-1. Build Harbor with `npm run build`. Load `extension/dist-firefox/` as a temporary Firefox add-on. Build and register the native bridge using the repository Quickstart, and verify **Bridge: Connected** in Harbor.
+1. Build Harbor with `npm run build`. Load `extension/dist-firefox/` as a temporary Firefox add-on. Build and register the native bridge using the repository Quickstart, and check that under **Settings → Developer**, *Bridge* shows connected.
 2. Configure a provider and model in Harbor. From `demo/`, run `npm install` and `npm start`.
 3. Open `http://localhost:8000/web-agents/aaf-invoice/`. Ask the embedded assistant “Create an invoice for alice@example.com for 120 EUR” and approve model access for this origin. Harbor’s current permission prompt also lists agent registration and invocation for model access. This demo uses `LanguageModel`, which asks for `model:prompt` on its own.
 4. Check the actual form contains `alice@example.com`, `120`, and `EUR`. The local draft count must stay unchanged while the form awaits review. Press **Save draft** and verify exactly one new draft. Inspect `localStorage['billing-app-invoices']` for the draft’s email, amount, currency, and `status: 'draft'`.

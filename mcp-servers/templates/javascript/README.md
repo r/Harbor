@@ -19,8 +19,8 @@ A starter template for building JavaScript MCP servers for Harbor.
    - Implement your tool handlers
    - Add business logic
 
-4. Test with Harbor:
-   - Load the manifest in Harbor
+4. Test with Harbor (there's no "Add Server" dialog or local stdio harness — `MCP` is only defined inside Harbor's bridge):
+   - Serve this directory over HTTP and install by URL in **Settings → Harbor's built-in model → Tools → Directory** (shown only while Harbor's built-in model is selected), or zip `manifest.json` with `server.js` and install the zip. Either way, set `"runtime": "js"` in the manifest.
    - Call your tools from the sidebar
 
 ## Files
@@ -51,13 +51,12 @@ The template includes:
 
 ## Adding Network Access
 
-If your server needs to call external APIs:
+If your server needs to call external APIs, list the hosts it needs — a non-empty list is what turns on `fetch` inside the sandbox:
 
 ```json
 {
   "capabilities": {
     "network": {
-      "required": true,
       "hosts": ["api.example.com"]
     }
   }
@@ -73,17 +72,12 @@ const data = await response.json();
 
 ## Adding Secrets
 
-For API keys or tokens:
+For API keys or tokens the person fills in from Harbor's sidebar:
 
 ```json
 {
-  "secrets": [
-    {
-      "name": "API_KEY",
-      "description": "Your API key",
-      "required": true,
-      "helpUrl": "https://example.com/get-api-key"
-    }
+  "secretsDecl": [
+    { "name": "API_KEY", "label": "Your API key" }
   ]
 }
 ```
@@ -100,7 +94,7 @@ If you use npm packages, bundle them:
 
 ```bash
 npm install
-npx esbuild src/server.js --bundle --format=iife --outfile=dist/server.js
+npx esbuild server.js --bundle --format=iife --outfile=dist/server.js
 ```
 
 Then update manifest to point to `dist/server.js`.

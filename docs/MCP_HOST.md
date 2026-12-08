@@ -1,418 +1,108 @@
 # MCP Host Implementation
 
-This document describes the MCP (Model Context Protocol) Execution Environment implementation in Harbor.
+This document describes where Harbor runs MCP servers and how it reaches them. "Host" here isn't one module — it's three places, depending on the server's runtime.
 
 > **See Also:**
-> - [Developer Guide](./DEVELOPER_GUIDE.md) - Comprehensive API reference
-> - [JS AI Provider API](./JS_AI_PROVIDER_API.md) - Web page APIs (`LanguageModel`, `window.agent`)
-> - [LLMS.txt](./LLMS.txt) - AI agent-optimized reference
+> - [Developer Guide](./DEVELOPER_GUIDE.md) — Bridge RPC method registry, permission system
+> - [PERMISSIONS.md](./PERMISSIONS.md) — the policy engine every tool list/call goes through
+> - [Web Agents API](./WEB_AGENTS_API.md) — Web page APIs (`LanguageModel`, `window.agent`)
 
 ## Overview
 
-The MCP Host is responsible for:
-- Managing MCP server connections
-- Discovering and registering tools
-- Invoking tools with permission and rate limit enforcement
-- Providing provenance tracking
-- Streaming events to callers
+A server's manifest (`McpServerManifest`, `extension/src/wasm/types.ts`) names a `runtime`: `wasm`, `js` or `remote`. That runtime decides where it runs:
+
+| Runtime | Runs in | Reached over |
+|---|---|---|
+| `wasm` | The extension's own WASM sandbox | In-process (`extension/src/wasm/`) |
+| `js` | The bridge's QuickJS sandbox (`bridge-rs/src/js/`); `echo-js`, the one bundled server with a fallback, instead runs as an in-browser Web Worker when the bridge isn't connected (`extension/src/js-runtime/`) | Native messaging (`js.start_server`/`js.call`/`js.stop_server`/`js.list_servers`) |
+| `remote` | Wherever the URL points — a site's own server (`agent.mcp.register()`) or one the person adds from the sidebar | A direct connection from the extension: SSE, WebSocket or streamable HTTP (`extension/src/mcp/remote-transport.ts`, `site-servers.ts`) |
+
+There is no generic subprocess MCP client in the bridge: nothing spawns `npx`, `uvx` or a Docker container, and there's no `host/*.ts` module tree. `extension/src/mcp/host.ts` is the lifecycle layer that every runtime shares — `initializeMcpHost`, `addServer`, `validateAndStartServer`, `stopServer`, `removeServer`, `callTool` — and it calls into `extension/src/wasm/runtime.ts`, which is the per-runtime dispatcher: `startMcpServer` branches on `remote`, `js` and `wasm` and runs each one differently, despite its filename. Permission checks live in the policy chokepoint described below, not in either of these files.
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     Firefox Extension                        │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐   │
-│  │   Sidebar    │  │  Background  │  │  Content Scripts │   │
-│  │     UI       │  │   Script     │  │  (vscode-detector)│  │
-│  └──────┬───────┘  └──────┬───────┘  └────────┬─────────┘   │
-│         │                 │                    │             │
-│         └────────────┬────┴────────────────────┘             │
-│                      │                                        │
-│              Native Messaging                                 │
-│                      │                                        │
-└──────────────────────┼────────────────────────────────────────┘
-                       │
-┌──────────────────────┼────────────────────────────────────────┐
-│                 Rust Bridge (Native Process)                  │
-│                      │                                        │
-│  ┌───────────────────┴───────────────────┐                   │
-│  │              MCP Host                  │                   │
-│  │  ┌─────────────┐  ┌─────────────────┐ │                   │
-│  │  │ Permissions │  │  Tool Registry  │ │                   │
-│  │  └─────────────┘  └─────────────────┘ │                   │
-│  │  ┌─────────────┐  ┌─────────────────┐ │                   │
-│  │  │Rate Limiter │  │ Observability   │ │                   │
-│  │  └─────────────┘  └─────────────────┘ │                   │
-│  └───────────────────┬───────────────────┘                   │
-│                      │                                        │
-│  ┌───────────────────┴───────────────────┐                   │
-│  │         MCP Client Manager             │                   │
-│  │  ┌────────────┐  ┌────────────────┐   │                   │
-│  │  │ Stdio/     │  │ HTTP/SSE       │   │                   │
-│  │  │ Subprocess │  │ Client         │   │                   │
-│  │  │ Client     │  │                │   │                   │
-│  │  └─────┬──────┘  └───────┬────────┘   │                   │
-│  └────────┼─────────────────┼────────────┘                   │
-│           │ stdio (isolated)│                                 │
-└───────────┼─────────────────┼─────────────────────────────────┘
-            │                 │
-┌───────────┴───────────┐     │
-│    MCP Server         │     │
-│  (spawned process)    │     │
-│  ┌─────────────────┐  │     │
-│  │ MCP Server CLI  │  │     │
-│  │   (npx/uvx)     │  │     │
-│  └────────┬────────┘  │   ┌─┴───────────┐
-│           │ stdio     │   │ Remote MCP  │
-└───────────────────────┘   │ (HTTP/SSE)  │
-                            └─────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│                           Browser Extension                              │
+│  ┌──────────────┐  ┌───────────────────────────────┐  ┌───────────────┐ │
+│  │   Sidebar /   │  │        Background script       │  │  Page API /   │ │
+│  │  Directory UI │  │  WASM runtime · remote/site MCP │  │content script │ │
+│  │               │  │  transports · PolicyEngine      │  │               │ │
+│  └───────┬───────┘  └────────────────┬────────────────┘  └───────┬───────┘ │
+│          └────────────────────────────┼───────────────────────────┘        │
+│                                       │ Native Messaging (length-prefixed  │
+│                                       │ JSON, `js.*` methods)              │
+└───────────────────────────────────────┼───────────────────────────────────┘
+                                        ▼
+                      ┌──────────────────────────────────┐
+                      │        Rust Bridge (bridge-rs)     │
+                      │  ┌──────────────────────────────┐ │
+                      │  │   QuickJS sandbox (js server)  │ │
+                      │  │  fetch (on/off switch, not a   │ │
+                      │  │  per-host filter; no fs)        │ │
+                      │  │  MCP.requestHost (browser       │ │
+                      │  │  capture + http.get, via        │ │
+                      │  │  host_request)                  │ │
+                      │  └──────────────────────────────┘ │
+                      └──────────────────────────────────┘
+                                        │
+                      ┌─────────────────┴─────────────────┐
+                      ▼                                     ▼
+              ┌──────────────┐                   ┌──────────────────┐
+              │ Remote/site   │                   │ Safari: a synced  │
+              │ MCP server    │                   │ tool registry      │
+              │ (reached from │                   │ (bridge-rs/src/     │
+              │ the extension,│                   │ mcp/mod.rs) so Web  │
+              │ not the       │                   │ Agents reached over │
+              │ bridge)       │                   │ HTTP can list tools │
+              └──────────────┘                   └──────────────────┘
 ```
 
 ## Components
 
-### 1. Permission System (`host/permissions.ts`)
+### 1. WASM runtime (`extension/src/wasm/`)
 
-Implements capability-based permissioning keyed by origin and profile.
+Despite its name, `runtime.ts` is the dispatcher for every server, not just `wasm` ones: `startMcpServer` branches on the manifest's `runtime` and runs `remote`, `js` or `wasm` servers differently. For a `wasm`-runtime server it runs the module directly in the extension, no bridge needed; `session.ts` drives one server's request/response cycle.
 
-#### Permission Scopes
+### 2. JS sandbox (`bridge-rs/src/js/`)
 
-| Scope | Description |
-|-------|-------------|
-| `mcp:tools.list` | List available tools |
-| `mcp:tools.call` | Call/invoke tools |
-| `mcp:server.connect` | Connect to servers |
-| `browser:activeTab.read` | Read active tab context |
+`mod.rs` holds the registry of running JS servers and the `start_server`/`stop_server`/`call_server`/`list_servers` entry points the `js.*` RPC methods call. `runtime.rs` runs the server's code in a QuickJS engine. `sandbox.rs` defines a `Capabilities` struct with a `network.allowed_hosts` list and a `filesystem` struct, but today only the network side is wired up, and only as an on/off switch: a non-empty `allowed_hosts` list turns on `fetch` to any host, not a per-host filter (`is_host_allowed` is defined but never called). The `filesystem` fields are declared and otherwise unused; there's no filesystem access for JS servers, and the bridge's `fs.*` RPC methods all return "not implemented". A JS server also gets `MCP.requestHost`, which round-trips through a `host_request`/`host_response` pair to ask the extension to do something on its behalf: a small set of browser-capture methods gated to the sidebar/Tool Tester origin, plus `http.get`, which any JS server can call for any https URL, with no capability check at all.
 
-#### Grant Types
+A JS server needs the bridge connected. Without it, the sidebar shows it as **Running (Stub)**. The one exception is `echo-js`, the only bundled server with a fallback: it instead runs as a real in-browser Web Worker (`extension/src/js-runtime/builtin-echo-worker.js`) with working tools, so it still works with no bridge — though the sidebar still labels it "Running (Stub)" while the bridge is down. Every other JS server without a bridge connection gets a stub that lists its declared tools and answers each call with a message explaining the bridge isn't connected. A JS server can also fall back to this stub with the bridge connected (a relative `scriptUrl` that 404s, or an `oauth` server that isn't signed in) — in that case the sidebar shows plain **Running**, not "(Stub)", so **Running** alone doesn't guarantee the server's real tools are there.
 
-| Type | Description |
-|------|-------------|
-| `ALLOW_ONCE` | Expires after TTL or tab close |
-| `ALLOW_ALWAYS` | Persisted across sessions |
-| `DENY` | Explicitly denied |
+### 3. Remote and site MCP transports (`extension/src/mcp/`)
 
-#### API
+`remote-transport.ts` implements SSE, WebSocket and streamable-HTTP client transports, used both for a `remote`-runtime installed server and for a site's own server registered with `agent.mcp.register()` (tracked per tab in `site-servers.ts`; see [WEB_AGENTS_API.md's `agent.mcp.register()`](WEB_AGENTS_API.md#mcp-and-chat-byoc) section). Harbor makes these connections itself — the agent working on a page's behalf never sees the server's URL.
 
-```typescript
-// Grant permission to an origin
-await grantPermission(
-  origin: string,
-  profileId: string,
-  scope: PermissionScope,
-  grantType: GrantType,
-  options?: {
-    expiresAt?: number;
-    tabId?: number;
-    allowedTools?: string[];
-  }
-);
+### 4. Safari tool registry (`bridge-rs/src/mcp/mod.rs`)
 
-// Check if permission is granted
-const result = checkPermission(origin, profileId, scope);
-// Returns: { granted: boolean; grant?: PermissionGrant; error?: ApiError }
+Safari's native messaging is HTTP-only, and a Web Agent there can't reach the extension's in-browser WASM/remote servers directly. The extension syncs its tool list to the bridge with `mcp.register_tools`/`mcp.unregister_tools`, so `mcp.list_tools`/`mcp.call_tool` can answer over HTTP. This is a registry and relay, not a second place servers run.
 
-// Expire all tab-scoped grants when tab closes
-expireTabGrants(tabId: number);
-```
+### 5. Tool identity (`extension/src/page-api/tool-id.ts`)
 
-### 2. Tool Registry (`host/tool-registry.ts`)
+Every tool's id is `{serverId}/{toolName}`. Server ids never contain `/`, so the id splits at the first `/`; a tool name may contain `/` itself. A site's tool allowlist (`agent.requestPermissions({ tools })`) and a policy rule's `resource.tool` both name tools this way.
 
-Maintains a registry of tools from all connected MCP servers with namespacing.
+## Permissions
 
-#### Namespacing Format
-
-Tools are namespaced as: `{serverId}/{toolName}`
-
-Example: `filesystem/read_file`, `github/search_issues`
-
-Server IDs never contain `/`, so the identity splits at the first `/` and a tool name may contain `/` itself (`filesystem/dir/list` is the `dir/list` tool). `extension/src/page-api/tool-id.ts` defines it. A site's tool allowlist names tools this way; a bare tool name grants nothing.
-
-#### API
-
-```typescript
-// Register tools from a server
-const tools = registerServerTools(
-  serverId: string,
-  serverLabel: string,
-  tools: Array<{ name: string; description?: string; inputSchema?: object }>
-);
-
-// Unregister tools when server disconnects
-unregisterServerTools(serverId: string);
-
-// List tools with permission enforcement
-const result = listTools(origin, profileId, options);
-// Returns: { tools?: ToolDescriptor[]; error?: ApiError }
-
-// Resolve a tool for invocation
-const result = resolveTool(origin, profileId, toolName);
-// Returns: { tool?: ToolDescriptor; error?: ApiError }
-```
-
-### 3. Rate Limiter (`host/rate-limiter.ts`)
-
-Enforces rate limits and budgets for tool calls.
-
-#### Default Limits
-
-| Limit | Default | Description |
-|-------|---------|-------------|
-| `maxCallsPerRun` | 5 | Max tool calls per run/session |
-| `maxConcurrentPerOrigin` | 2 | Max concurrent calls per origin |
-| `defaultTimeoutMs` | 30000 | Default timeout per tool call |
-
-#### API
-
-```typescript
-// Create a new run with budget
-const budget = createRun(origin, maxCalls?);
-
-// Acquire a call slot (blocks if limits exceeded)
-const { acquired, release, error } = acquireCallSlot(origin, runId?);
-if (acquired) {
-  try {
-    // ... make tool call ...
-  } finally {
-    release(); // Release the slot
-  }
-}
-
-// End a run
-const finalBudget = endRun(runId);
-```
-
-### 4. Observability (`host/observability.ts`)
-
-Provides logging and metrics without exposing payload content.
-
-#### Metrics Recorded
-
-- **Tool Calls**: name, serverId, origin, duration, success/failure, error code
-- **Server Health**: serverId, state, restart count
-- **Rate Limits**: origin, scope, limit type, blocked status
-- **Permissions**: origin, scope, action, result
-
-#### API
-
-```typescript
-// Record a tool call metric
-recordToolCall({
-  toolName: string;
-  serverId: string;
-  origin: string;
-  durationMs: number;
-  success: boolean;
-  errorCode?: string;
-  timestamp: number;
-});
-
-// Get aggregated statistics
-const stats = getToolCallStats();
-// Returns: {
-//   totalCalls, successfulCalls, failedCalls, avgDurationMs,
-//   callsByTool, callsByOrigin
-// }
-
-// Enable debug mode (logs more detail)
-setDebugMode(true);
-```
-
-### 5. MCP Host (`host/host.ts`)
-
-Main entry point that coordinates all components.
-
-#### API
-
-```typescript
-const host = getMcpHost();
-
-// Sync tools from all connected servers
-await host.syncTools();
-
-// List tools (with permission enforcement)
-const { tools, error } = host.listTools(origin, options);
-
-// Call a tool (with permission and rate limit enforcement)
-const result = await host.callTool(origin, toolName, args, options);
-// Returns: ToolResult | ToolError
-
-// Get statistics
-const stats = host.getStats();
-```
-
-## Error Codes
-
-See [WEB_AGENTS_API.md#error-handling](WEB_AGENTS_API.md#error-handling) for the full list.
-
-| Code | Description |
-|------|-------------|
-| `ERR_PERMISSION_DENIED` | Caller lacks required permission, or a required scope was missing and they declined |
-| `ERR_TOOL_FAILED` | Tool invocation failed — including a down server, a protocol error, or a timeout |
-| `ERR_INTERNAL` | Internal host error |
+There's no separate host-level permission module. Every tool list and tool call — whichever runtime it's on — goes through the same chokepoint the rest of the page API uses: `requireAction(ctx, sender, 'tool.list' | 'tool.call', { resource })`, which calls into the `PolicyEngine`. See [PERMISSIONS.md](PERMISSIONS.md) for the full tier ladder, the `mcp:tools.list`/`mcp:tools.call` scopes, and how a site's own tools (`page:`/`site:` servers) get one gate with no allowlist of their own.
 
 ## Server Lifecycle
 
-The MCP Client Manager handles server lifecycle with automatic crash recovery:
+A server's status is one of two states, shown in the sidebar's Tools panel (Settings → Harbor's built-in model → Tools): **Running** or **Stopped** (plus **Running (Stub)**, above, for a `js` server with no bridge). "Running" is in-memory state — whether the server has a live session right now, not anything stored. Starting a server successfully persists `autostart: true` on its manifest, plus whatever `tools/list` returned; stopping clears `autostart`. On the next extension load, every server with `autostart: true` is started again automatically — that's Harbor's restart policy, not "none". There's still no crash detection or process isolation mode beyond that — a running server either answers a call or it doesn't.
 
-1. **Starting**: Server process spawning
-2. **Running**: Server is connected and operational
-3. **Crashed**: Server exited unexpectedly
-4. **Restarting**: Attempting automatic restart
+## Error Codes
 
-### Automatic Restart
+See [WEB_AGENTS_API.md § Error Handling](WEB_AGENTS_API.md#error-handling) for the full list. From this layer:
 
-- Max restart attempts: 3
-- Exponential backoff: 2s × attempt number
-- Callbacks provided for crash, restart, and failure events
-
-```typescript
-mcpManager.setOnServerCrash((serverId, attempt, maxAttempts) => {
-  console.log(`Server ${serverId} crashed, restart attempt ${attempt}/${maxAttempts}`);
-});
-
-mcpManager.setOnServerRestarted((serverId) => {
-  console.log(`Server ${serverId} restarted successfully`);
-});
-
-mcpManager.setOnServerFailed((serverId, error) => {
-  console.log(`Server ${serverId} failed permanently: ${error}`);
-});
-```
-
-## Process Isolation
-
-MCP servers run third-party code from npm, PyPI, or GitHub. Harbor provides optional process isolation to protect the main bridge from buggy or malicious servers.
-
-### Why Isolate?
-
-Without isolation, a problematic server could:
-- Crash the entire bridge process
-- Cause memory leaks that affect all servers
-- Potentially access data from other server connections
-
-### How It Works
-
-When process isolation is enabled:
-
-1. **Spawned Processes**: Each MCP server runs as a spawned child process
-2. **Stdio Communication**: Main bridge communicates with servers via stdio (stdin/stdout)
-3. **Crash Isolation**: If a server crashes, only that server is affected; the bridge survives
-
-### Enabling Isolation
-
-```bash
-# Enable via environment variable
-export HARBOR_MCP_ISOLATION=1
-```
-
-### Server Management
-
-Each MCP server process is managed via stdio:
-
-| Component | Description |
-|-----------|-------------|
-| Server process | Spawned via `npx`, `uvx`, or direct binary |
-| Communication | JSON-RPC over stdio (stdin/stdout) |
-| Lifecycle | Managed by the Rust bridge |
-
-### Isolation Modes
-
-| Mode | Description | Use Case |
-|------|-------------|----------|
-| **Direct** (default) | Server runs as child process of bridge | Development, trusted servers |
-| **Docker** | Server runs in Docker container | Maximum isolation |
-
-### Performance Considerations
-
-Process isolation adds some overhead:
-- **Startup**: ~50-100ms for process spawn
-- **Communication**: stdio adds ~1-5ms per message
-
-For most use cases, this overhead is negligible compared to tool execution time.
-
-## Message Protocol
-
-The Host exposes handlers via the native messaging bridge:
-
-### Permission Handlers
-
-| Message Type | Description |
-|--------------|-------------|
-| `host_grant_permission` | Grant a permission |
-| `host_revoke_permission` | Revoke a permission |
-| `host_check_permission` | Check if permission granted |
-| `host_get_permissions` | Get all permissions for origin |
-| `host_expire_tab_grants` | Expire tab-scoped grants |
-
-### Tool Handlers
-
-| Message Type | Description |
-|--------------|-------------|
-| `host_list_tools` | List available tools |
-| `host_call_tool` | Call a tool |
-| `host_get_stats` | Get host statistics |
+| Code | Meaning |
+|------|---------|
+| `ERR_PERMISSION_DENIED` | The caller lacks the required scope, or declined the prompt |
+| `ERR_TOOL_FAILED` | The tool call failed — a down server, a protocol error, or a timeout |
+| `ERR_MCP_REGISTER` / `ERR_MCP_UNREGISTER` | Registering or unregistering a site's own MCP server failed |
 
 ## Security Considerations
 
-1. **Origin Isolation**: Permissions are scoped to origin + profile
-2. **No Payload Logging**: Tool args/results are never logged
-3. **Rate Limiting**: Prevents abuse by limiting concurrent and total calls
-4. **Tool Allowlisting**: Origins can be restricted to specific tools
-5. **Tab-Scoped Grants**: ALLOW_ONCE grants can be tied to a tab
-
-## Usage Example
-
-```typescript
-import { getMcpHost, grantPermission, GrantType, PermissionScope } from './host/index.js';
-
-const host = getMcpHost();
-const origin = 'https://example.com';
-
-// Grant permission to list and call tools
-await grantPermission(origin, 'default', PermissionScope.TOOLS_LIST, GrantType.ALLOW_ALWAYS);
-await grantPermission(origin, 'default', PermissionScope.TOOLS_CALL, GrantType.ALLOW_ALWAYS, {
-  allowedTools: ['filesystem/read_file', 'github/search_issues']
-});
-
-// List available tools
-const { tools, error } = host.listTools(origin);
-if (tools) {
-  console.log('Available tools:', tools.map(t => t.name));
-}
-
-// Call a tool
-const result = await host.callTool(origin, 'filesystem/read_file', {
-  path: '/tmp/test.txt'
-});
-
-if (result.ok) {
-  console.log('Result:', result.result);
-  console.log('Provenance:', result.provenance);
-} else {
-  console.error('Error:', result.error.code, result.error.message);
-}
-```
-
-## Testing
-
-The implementation supports the following acceptance tests:
-
-### Server Lifecycle
-- ✅ Starting Host spawns configured servers
-- ✅ Server crash triggers restart up to N retries
-- ✅ Server stop cleans up processes
-
-### Tool Discovery
-- ✅ Host can list tools from a test server
-- ✅ Tool names are namespaced serverId/toolName
-
-### Permission Gating
-- ✅ Without permission, tools.list and tools.call fail
-- ✅ ALLOW_ONCE works and expires
-- ✅ ALLOW_ALWAYS persists across restarts
-
-### Tool Call Correctness
-- ✅ Call known tool succeeds
-- ✅ Tool timeout returns ERR_TOOL_FAILED
-- ✅ Server down returns ERR_TOOL_FAILED
-
+1. **Origin-scoped tools.** A site's own tools (page or registered-server) never leave the tab that offers them, and reach an agent under a name Harbor builds from the page's host, which the site can't forge — see [PERMISSIONS.md § Tool spoofing](PERMISSIONS.md#5-handle-the-new-error-shapes).
+2. **No payload logging.** The audit log (`extension/src/policy/audit.ts`) records tool/server ids, never arguments or results.
+3. **Sandboxed JS, with two gaps.** A JS server's `fetch` is gated by `capabilities.network.hosts`, but only as an on/off switch — once any host is declared, `fetch` reaches any host. JS servers have no filesystem access at all. And `MCP.requestHost('http.get', ...)` bypasses `capabilities.network` entirely: it's open to every JS server, regardless of what the manifest declares, as long as the URL is `https://`. Only the browser-capture host methods (`browser.*`) are gated to the sidebar/Tool Tester origin.
+4. **One gate for the person's own tools, a different one for a site's own.** The person's installed MCP servers need `mcp:tools.list`/`mcp:tools.call` and a per-tool allowlist; a site's own tools ride on the grant that let the run or chat start in the first place. See [PERMISSIONS.md § Your tools](PERMISSIONS.md#part-2-for-site-authors).

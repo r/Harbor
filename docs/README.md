@@ -30,6 +30,9 @@
 ### Understand the full specification
 → **[Explainer](../spec/explainer.md)** — Full spec with Web IDL and security model
 
+### Understand the permission system
+→ **[Permissions](PERMISSIONS.md)** — The policy engine's design, the typed actions and scopes, and what a site author, extension contributor, or person using Harbor each need to know
+
 ### Contribute to Harbor
 → **[Contributing Guide](../CONTRIBUTING.md)** — Build, test, and submit changes
 
@@ -52,10 +55,12 @@
 | Document | Description |
 |----------|-------------|
 | **[Web Agent API Reference](WEB_AGENTS_API.md)** | Complete `LanguageModel` and `window.agent` docs |
+| **[Building on Harbor](BUILDING_ON_HARBOR.md)** | Concrete patterns for what people actually build on the API (BYOC, autonomous agents, agent browsers), with what's shipped vs. roadmap |
 | **[Building on the Web Agent API](BUILDING_ON_WEB_AGENTS_API.md)** | Portable guide for other projects — copy into your repo for examples, API summary, capabilities |
 | **[Testing your app](TESTING_YOUR_APP.md)** | Unit tests with mock, E2E with Playwright + the Harbor extension — generate harness via `scripts/generate-test-harness.mjs` |
-| **[JS API Reference](JS_AI_PROVIDER_API.md)** | Detailed API with TypeScript types |
 | [Sessions Guide](SESSIONS_GUIDE.md) | When to use `LanguageModel` vs `agent.sessions` |
+| [Agent Reaches Tabs](AGENT_REACHES_TABS.md) | Letting the person's own agent, outside the browser, open and use pages through Harbor |
+| [Page Tools for Agents](PAGE_TOOLS_FOR_AGENTS.md) | How a site's own tools reach an agent alongside the person's installed tools |
 | [Working Examples](../spec/examples/) | Copy-paste ready code |
 | [Demo Source](../demo/) | Full demo implementations |
 
@@ -93,7 +98,8 @@
 |----------|-------------|
 | [Architecture](../ARCHITECTURE.md) | System design and components |
 | [Contributing Guide](../CONTRIBUTING.md) | Development setup and workflow |
-| [MCP Host](MCP_HOST.md) | MCP execution environment internals |
+| [MCP Host](MCP_HOST.md) | Where Harbor runs MCP servers (WASM in the extension, JS in the bridge's QuickJS sandbox, remote/site transports) and how it reaches them |
+| [ACP Backend Design](ACP_BACKEND_DESIGN.md) | How a site's calls route to the person's own ACP agent instead of Harbor's built-in model |
 | [Test Suite](../tests/README.md) | Run and write Harbor's unit and E2E tests |
 | [Testing your app](TESTING_YOUR_APP.md) | Test your Web Agent API app (mock + E2E harness) |
 
@@ -102,6 +108,7 @@
 | Document | Description |
 |----------|-------------|
 | [User Guide](USER_GUIDE.md) | End-user installation and configuration |
+| [Permissions](PERMISSIONS.md) | The policy engine, typed actions, scopes, grants and the Watchdog — for site authors, extension contributors and end users alike |
 | [OAuth Guide](OAUTH_GUIDE.md) | OAuth setup, configuration, and troubleshooting |
 | [MCP Manifest Spec](MCP_MANIFEST_SPEC.md) | MCP server manifest format |
 | [MCP WASM Manifest](MCP_WASM_MANIFEST_SPEC.md) | WASM server manifest format |
@@ -129,7 +136,7 @@
 │                     │   │                     │   │                     │
 │ QUICKSTART (Part 2) │   │ QUICKSTART (Part 3) │   │ CONTRIBUTING.md     │
 │ WEB_AGENTS_API.md   │   │ AUTHORING_GUIDE.md  │   │ ARCHITECTURE.md     │
-│ JS_AI_PROVIDER_API  │   │ templates/          │   │ MCP_HOST.md         │
+│ LLMS.txt            │   │ templates/          │   │ MCP_HOST.md         │
 └─────────────────────┘   └─────────────────────┘   └─────────────────────┘
 ```
 
@@ -142,7 +149,7 @@
 | Install Harbor | [Quickstart](../QUICKSTART.md) |
 | Set up Ollama | [Quickstart](../QUICKSTART.md#configure-a-model) |
 | Request permissions | [Web Agent API](WEB_AGENTS_API.md#permissions) |
-| Create a chat session | [Web Agent API](WEB_AGENTS_API.md#windowai-api) |
+| Create a chat session | [Web Agent API](WEB_AGENTS_API.md#languagemodelcreateoptions) |
 | Call MCP tools | [Web Agent API](WEB_AGENTS_API.md#tools) |
 | Run autonomous agents | [Web Agent API](WEB_AGENTS_API.md#autonomous-agent) |
 | Understand feature flags | [Web Agent API](WEB_AGENTS_API.md#feature-flags) |
@@ -151,5 +158,5 @@
 | **Create a WASM MCP server** | [MCP Authoring Guide](../mcp-servers/AUTHORING_GUIDE.md#wasm-servers-rust) |
 | **Add OAuth to MCP server** | [OAuth Guide](OAUTH_GUIDE.md#for-mcp-server-authors) |
 | **Set up OAuth credentials** | [OAuth Guide](OAUTH_GUIDE.md#for-developers-setting-up-harbor) |
-| Read the permission model | [Explainer](../spec/explainer.md#permission-model) |
+| Read the permission model | [Permissions](PERMISSIONS.md), or [Explainer](../spec/explainer.md#permission-model) for the spec's own framing |
 | Build from source | [Contributing](../CONTRIBUTING.md#getting-started) |

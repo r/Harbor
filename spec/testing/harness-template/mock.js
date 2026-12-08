@@ -30,6 +30,10 @@ export function installWebAgentsMock(global) {
     permissionPolicy: null,
     // Scopes this origin holds right now, as Harbor records them.
     granted: new Set(),
+    // Tools allowlisted for mcp:tools.call, as `requestPermissions({ tools })`
+    // accumulates them. Harbor offers agent.run() no installed tool that
+    // isn't in here, however mcp:tools.call itself stands.
+    allowedTools: new Set(),
     textSessionResponse: 'Mocked response',
     textSessionStreamTokens: ['Mocked ', 'streamed ', 'response'],
     textSessionError: null,
@@ -40,6 +44,15 @@ export function installWebAgentsMock(global) {
     // A policy refusal every policy-checked call gets, as Harbor's policy
     // engine would give it (ERR_BLOCKED_BY_POLICY, ERR_QUARANTINED), or null.
     policyRefusal: null,
+    // Mirrors injected.ts's liveFlags defaults: the first three default on,
+    // the last two off, until the person changes them in Harbor's sidebar.
+    featureFlags: {
+      textGeneration: true,
+      toolCalling: true,
+      toolAccess: true,
+      browserInteraction: false,
+      browserControl: false,
+    },
   };
 
   // The scopes Harbor knows (extension/src/page-api/injected.ts).
@@ -83,10 +96,13 @@ export function installWebAgentsMock(global) {
     if (denied.length > 0) {
       const scopes = scopesResult();
       denied.forEach(s => { scopes[s] = 'denied'; });
-      return { granted: false, scopes };
+      return { granted: false, scopes, allowedTools: [...state.allowedTools] };
     }
     requested.forEach(s => state.granted.add(s));
-    return { granted: true, scopes: scopesResult() };
+    // Tools accumulate across requests, the way Harbor's allowlist does;
+    // a request naming no tools leaves the existing allowlist alone.
+    (options.tools || []).forEach(t => state.allowedTools.add(t));
+    return { granted: true, scopes: scopesResult(), allowedTools: [...state.allowedTools] };
   }
 
   // Harbor runs model, tool, session and agent calls past its policy
@@ -103,7 +119,7 @@ export function installWebAgentsMock(global) {
   // The grants a typed action in requestCapabilities() needs
   // (extension/src/page-api/injected.ts, scopesForTypedAction). There is no
   // 'tool.call' action: a session can no longer get tool access at all
-  // (HBR-183) — a page reaches its own tools through document.modelContext,
+  // — a page reaches its own tools through document.modelContext,
   // and the person's installed tools only through agent.run()/agent.chat.open().
   function scopesForTypedAction(action) {
     if (action.startsWith('model.prompt')) return ['model:prompt'];
@@ -160,17 +176,58 @@ export function installWebAgentsMock(global) {
     });
   }
 
+  // window.agent.capabilities() (extension/src/page-api/injected.ts): synchronous,
+  // the recommended way to feature-detect. `scopes` lists every scope Harbor
+  // defines, not just the ones this origin holds — call permissions.list() for that.
+  function capabilities() {
+    const f = state.featureFlags;
+    return {
+      apiVersion: '2.0.0',
+      features: { ...f },
+      surfaces: {
+        languageModel: f.textGeneration,
+        writingAssistance: f.textGeneration,
+        run: f.toolCalling,
+        browser: {
+          activeTab: f.browserInteraction,
+          tabs: f.browserControl,
+          navigate: f.browserControl,
+          fetch: f.browserControl,
+        },
+        mcp: true,
+        chat: true,
+        sessions: true,
+        modelContext: true,
+      },
+      scopes: [...ALL_SCOPES],
+    };
+  }
+
   const agent = {
     requestPermissions,
     requestCapabilities,
+    capabilities,
     permissions: {
-      list: async () => ({ origin: 'http://localhost', scopes: scopesResult() }),
+      list: async () => ({ origin: 'http://localhost', scopes: scopesResult(), allowedTools: [...state.allowedTools] }),
     },
     // No `tools` namespace: agent.tools.list()/call() are gone, with no
-    // alias (HBR-183). A page reaches its own tools through
+    // alias. A page reaches its own tools through
     // document.modelContext; the person's installed tools only through
     // run() below (or agent.chat.open()).
     run: async function* (options) {
+      // Harbor checks the toolCalling flag, then both model:prompt and
+      // model:tools, before it starts a run — and never throws; every
+      // refusal is an `error` event (extension/src/page-api/background.ts).
+      if (!state.featureFlags.toolCalling) {
+        yield { type: 'error', error: { code: 'ERR_FEATURE_DISABLED', message: 'Agentic Tool Use is disabled' } };
+        return;
+      }
+      for (const scope of ['model:prompt', 'model:tools']) {
+        if (!state.granted.has(scope)) {
+          yield { type: 'error', error: { code: 'ERR_PERMISSION_DENIED', message: `Permission ${scope} required` } };
+          return;
+        }
+      }
       if (state.policyRefusal) {
         yield { type: 'error', error: { code: state.policyRefusal, message: 'Blocked by policy.' } };
         return;
@@ -179,8 +236,11 @@ export function installWebAgentsMock(global) {
         yield { type: 'error', error: { code: state.runError.code || 'ERR_AGENT_FAILED', message: state.runError.message || 'Run failed' } };
         return;
       }
-      yield { type: 'status', message: 'Starting...' };
-      yield { type: 'token', token: state.runOutput };
+      // Real event types are only thinking | tool_call | tool_result | final
+      // | error (extension/src/page-api/injected.ts). There is no `status`
+      // or `token` event, no `error` field on `tool_result`, and `final`
+      // carries no `citations` — those were part of an earlier design and
+      // never shipped (spec/explainer.md).
       yield { type: 'final', output: state.runOutput };
     },
   };
@@ -746,12 +806,15 @@ export function installWebAgentsMock(global) {
       /** The user allows every scope the page requests. Nothing is granted until it asks. */
       grantAll() { state.permissionPolicy = true; },
       /** The user denies every request, and any earlier grant is revoked. */
-      denyAll() { state.permissionPolicy = null; state.granted.clear(); },
+      denyAll() { state.permissionPolicy = null; state.granted.clear(); state.allowedTools.clear(); },
       /** These scopes are already granted (say, from an earlier visit); the user allows only these. */
       grantScopes(scopes) {
         state.permissionPolicy = new Set(scopes || []);
         state.granted = new Set(scopes || []);
       },
+      /** The tools allowlisted for mcp:tools.call, as permissions.list() and requestPermissions() report them. */
+      get allowedTools() { return [...state.allowedTools]; },
+      set allowedTools(tools) { state.allowedTools = new Set(tools || []); },
     },
     policy: {
       /**
@@ -780,6 +843,11 @@ export function installWebAgentsMock(global) {
       set runOutput(v) { state.runOutput = v; },
       get runError() { return state.runError; },
       set runError(v) { state.runError = v; },
+    },
+    /** Feature flags behind agent.capabilities(): textGeneration, toolCalling, toolAccess, browserInteraction, browserControl. Defaults match Harbor's own (the first three on, the last two off). */
+    featureFlags: {
+      get(name) { return state.featureFlags[name]; },
+      set(name, value) { state.featureFlags[name] = Boolean(value); },
     },
     modelContext: {
       /** The document's own tools, as document.modelContext.getTools() would return them. */
