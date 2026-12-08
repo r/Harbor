@@ -994,8 +994,11 @@ type PermissionScope =
   | 'browser:activeTab.read'
   | 'browser:activeTab.interact'
   | 'browser:activeTab.screenshot'
-  | 'chat:open'
-  | 'web:fetch';
+  | 'browser:tabs.create'
+  | 'browser:tabs.read'
+  | 'browser:navigate'
+  | 'web:fetch'
+  | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 

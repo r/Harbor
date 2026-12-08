@@ -390,24 +390,23 @@ agent.browser.activeTab.screenshot()
 
 ---
 
-### 8. `web:fetch` (Reserved — Not Implemented in v1)
+### 8. `web:fetch`
 
-**Purpose**: Allow the origin to proxy HTTP requests through the extension.
+**Purpose**: Allow the origin to make HTTP requests through the extension.
 
-**Capabilities Granted** (when implemented):
-- Make HTTP requests to arbitrary URLs
-- Bypass CORS restrictions
-- Access cross-origin resources
+**Capabilities Granted**:
+- Make `http:` and `https:` requests to other origins, without CORS restrictions
+- Never with the person's cookies (`credentials: 'omit'`), and never to the person's own machine or local network, including after a redirect
 
 **User-Facing Description**: "Make web requests on your behalf"
 
-**Risk Level**: High — Could be used to exfiltrate data or access internal networks.
+**Risk Level**: High — Could be used to reach resources the page couldn't otherwise read.
 
-**Status**: Reserved for future implementation. Requesting this permission returns `ERR_NOT_IMPLEMENTED`.
+**Status**: Implemented, behind the `browserControl` feature flag (off by default). Each request also passes Harbor's network egress policy.
 
-**APIs Gated** (future):
+**APIs Gated**:
 ```
-agent.web.fetch()  // Not yet implemented
+agent.browser.fetch(url, options)
 ```
 
 ---
@@ -423,9 +422,12 @@ agent.web.fetch()  // Not yet implemented
 | `mcp:servers.register` | Medium | Write | — |
 | `browser:activeTab.read` | Medium-High | Read | — |
 | `browser:activeTab.interact` | High | Write | `browserInteraction` |
-| `browser:activeTab.screenshot` | Medium | Read | `screenshots` |
+| `browser:activeTab.screenshot` | Medium | Read | `browserInteraction` |
+| `browser:tabs.read` | Medium | Read | `browserControl` |
+| `browser:tabs.create` | High | Read/Write | `browserControl` |
+| `browser:navigate` | High | Write | `browserControl` |
 | `chat:open` | Low | Write | — |
-| `web:fetch` | High | Read/Write | Not implemented |
+| `web:fetch` | High | Read/Write | `browserControl` |
 
 **Feature Flags**: Some permissions require feature flags to be enabled in Harbor settings. This provides an additional layer of control for experimental or high-risk features.
 
@@ -2024,7 +2026,7 @@ See [docs/WEB_AGENTS_API.md#error-handling](../docs/WEB_AGENTS_API.md#error-hand
 | `ERR_LABEL_FLOW_BLOCKED` | Data labels can't flow to the destination | A call carries a data label the destination doesn't accept |
 | `ERR_TOOL_FAILED` | Tool execution failed | MCP tool error, or a page tool whose handler threw or didn't answer in time |
 | `ERR_MODEL_FAILED` | LLM request failed | Backend unavailable |
-| `ERR_NOT_IMPLEMENTED` | Feature not available | `web:fetch` in v1 |
+| `ERR_NOT_IMPLEMENTED` | The host doesn't know the method | A call to a method this version doesn't have |
 | `ERR_SESSION_NOT_FOUND` | Session was destroyed | Operation on destroyed session |
 | `ERR_TIMEOUT` | Request timed out | Slow backend response |
 | `ERR_INTERNAL` | Internal error | Unexpected failure |
