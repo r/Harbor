@@ -240,7 +240,7 @@ The agent decides how to get there: its own tools, memory, and whatever other si
 
 ### What's missing
 
-A documented, stable **local socket / WebSocket / HTTP** surface so non-extension clients can connect. Native messaging is browser-extension-only. The bridge does have an HTTP/WebSocket mode today (`harbor-bridge --http-server`, used by the Safari build) and a Unix socket (`~/.harbor/agent.sock`, used by `AGENT_REACHES_TABS.md`'s outside-agent path) — but neither is a stable, documented surface for third-party clients to build on; treat them as internal until that changes. The HTTP mode in particular accepts requests from any web origin, so run it only while you need it, not while browsing untrusted sites.
+A documented, stable **local socket / WebSocket / HTTP** surface so non-extension clients can connect. Native messaging is browser-extension-only. The bridge does have an HTTP/WebSocket mode today (`harbor-bridge --http-server`, used by the Safari build) and a Unix socket (`~/.harbor/agent.sock`, used by `AGENT_REACHES_TABS.md`'s outside-agent path) — but neither is a stable, documented surface for third-party clients to build on; treat them as internal until that changes.
 
 ### What we want (Phase E)
 

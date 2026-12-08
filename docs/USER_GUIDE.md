@@ -192,7 +192,7 @@ Some MCP servers need credentials (an API key, for example):
 
 **Safari:**
 
-1. **Make sure the bridge is running in HTTP mode:** `bridge-rs/target/release/harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you. This mode accepts requests from any web origin, not just Safari's extension, so run it only while you need it and not while browsing untrusted sites.
+1. **Make sure the bridge is running in HTTP mode:** `bridge-rs/target/release/harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you. It refuses calls from web pages and answers Safari web extensions and local programs such as `curl`.
 
 → See [Safari Setup](QUICKSTART_SAFARI.md) for details.
 
