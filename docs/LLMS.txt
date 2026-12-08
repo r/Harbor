@@ -45,6 +45,7 @@ if (caps.features.toolCalling) {
 | Object | Purpose |
 |--------|---------|
 | `LanguageModel` | Text generation, implementing the [Prompt API](https://webmachinelearning.github.io/prompt-api/) |
+| `Summarizer`, `Writer`, `Rewriter`, `Proofreader`, `Translator`, `LanguageDetector` | Writing Assistance, Proofreader and Translation APIs — same backend/grant as `LanguageModel` |
 | `window.agent` | Tools, browser control, sessions, MCP, chat |
 | `document.modelContext` | WebMCP polyfill — page-defined tools |
 
@@ -61,7 +62,7 @@ if (window.agent && self.LanguageModel) { /* present from the first script, no w
 // if this script starts after that already happened) and Harbor knows
 // the real settings (whichever is later), then again only on a change.
 window.addEventListener('agent-ready', (e) => {
-  console.log('Version:', e.detail.version);   // '1.0.0'
+  console.log('Version:', e.detail.version);   // '2.0.0' (matches capabilities().apiVersion)
   console.log('Features:', e.detail.features); // FeatureFlags
 });
 
@@ -120,14 +121,14 @@ else { /* check result.scopes['model:prompt'] === 'granted-always' */ }
 | `model:prompt` | Low | `LanguageModel.create`, `session.prompt` (asked for by `create()` itself if missing) |
 | `model:tools` | Medium | `agent.run` autonomous loop |
 | `mcp:tools.list` | Low | `agent.run()` seeing the person's installed tools |
-| `mcp:tools.call` | Medium | `agent.run()` using the person's installed tools |
+| `mcp:tools.call` | High | `agent.run()` using the person's installed tools |
 | `mcp:servers.register` | Medium | `agent.mcp.register` (BYOC) |
 | `browser:activeTab.read` | Medium | `agent.browser.activeTab.readability/getElements` |
 | `browser:activeTab.interact` | High | `click`, `fill`, `select`, `scroll` |
 | `browser:activeTab.screenshot` | Medium | `agent.browser.activeTab.screenshot` |
-| `browser:tabs.read` | Medium | `agent.browser.tabs.list`, `tab.*` reads |
-| `browser:tabs.create` | High | `agent.browser.tabs.create/close`, drive spawned tabs |
 | `browser:navigate` | High | `agent.browser.navigate` (active tab) |
+| `browser:tabs.read` | Medium | `agent.browser.tabs.list`, `tab.*` reads |
+| `browser:tabs.create` | Medium | `agent.browser.tabs.create/close`, drive spawned tabs |
 | `web:fetch` | High | `agent.browser.fetch` (CORS-bypassing) |
 | `chat:open` | Low | `agent.chat.open/close` (messages sent from the chat also need `model:prompt`) |
 
@@ -155,11 +156,11 @@ const caps = window.agent.capabilities();
 //   features: { textGeneration, toolCalling, toolAccess,
 //               browserInteraction, browserControl },
 //   surfaces: {
-//     run,
+//     languageModel, writingAssistance, run,
 //     browser: { activeTab, tabs, navigate, fetch },
 //     mcp, chat, sessions, modelContext
 //   },
-//   scopes: PermissionScope[]
+//   scopes: PermissionScope[]  // every scope Harbor defines, not just the ones granted
 // }
 ```
 
@@ -204,6 +205,42 @@ const availability = await LanguageModel.availability();
 
 ---
 
+## Writing Assistance, Proofreader and Translation APIs
+
+Harbor also implements `Summarizer`, `Writer`, `Rewriter` ([Writing Assistance APIs](https://webmachinelearning.github.io/writing-assistance-apis/)), `Proofreader` ([draft](https://webmachinelearning.github.io/proofreader-api/)), and `Translator`/`LanguageDetector` ([Translation API](https://github.com/webmachinelearning/translation-api)) — same backend as `LanguageModel`, same `model:prompt` grant (no second prompt if the page already holds it).
+
+```javascript
+const summarizer = await Summarizer.create({ type: 'tldr', format: 'plain-text', length: 'short' });
+const summary = await summarizer.summarize(articleText, { context: 'A news article.' });
+summarizer.destroy();
+
+const writer = await Writer.create({ tone: 'formal', length: 'medium' });
+const draft = await writer.write('A short thank-you note.');
+
+const rewriter = await Rewriter.create({ tone: 'more-casual' });
+const casual = await rewriter.rewrite(formalParagraph);
+
+const proofreader = await Proofreader.create();
+const { correctedInput, corrections } = await proofreader.proofread('I seen the dog yesterday.');
+// corrections: [{ startIndex, endIndex, correction }, ...]
+
+const translator = await Translator.create({ sourceLanguage: 'en', targetLanguage: 'fr' }); // both required
+const french = await translator.translate('Where is the train station?');
+
+const detector = await LanguageDetector.create();
+const results = await detector.detect('Bonjour, comment allez-vous ?');
+// results: [{ detectedLanguage: 'fr', confidence: 0.92 }, ..., { detectedLanguage: 'und', confidence }]
+```
+
+- `Summarizer`/`Writer`/`Rewriter` have `summarizeStreaming`/`writeStreaming`/`rewriteStreaming` and `measureInputUsage`/`inputQuota` (`inputQuota` is always `Infinity`). `Proofreader` has none of these — no streaming, no `measureInputUsage`/`inputQuota`, no `sharedContext`, no `outputLanguage`.
+- `Proofreader.create()` rejects `NotSupportedError` if `includeCorrectionTypes` or `includeCorrectionExplanations` is `true` — not supported; `corrections` is computed as a text diff, not a dedicated grammar model's output.
+- A `Translator` **identity arc** (same language/script both sides, e.g. `en-US`→`en-GB`, or any tag to itself) is `'available'` with no backend configured, and `translate()` returns the input unchanged with no model call — same for empty/whitespace input. Consent and policy checks still run either way.
+- Each call is task-shaped, not conversational: only that call's own input/`context` is sent, no folded history (the built-in model gets no history at all; the person's own agent keeps its own ACP session per instance, but Harbor sends it only that one call's input each time).
+- All six follow the `textGeneration` flag like `LanguageModel`; off, `availability()` resolves `'unavailable'` (never rejects, including for an identity arc), and everything else refuses with `ERR_FEATURE_DISABLED`.
+- Full details: [WEB_AGENTS_API.md#writing-assistance-proofreader-and-translation-apis](WEB_AGENTS_API.md#writing-assistance-proofreader-and-translation-apis).
+
+---
+
 ## Tools
 
 There is no `window.agent.tools`. A page reaches its own tools through
@@ -227,18 +264,18 @@ for await (const ev of window.agent.run({
     case 'tool_call':   console.log('calling', ev.tool, ev.args); break;
     case 'tool_result': console.log('got', ev.result); break;
     case 'final':       console.log('answer:', ev.output); break;
-    case 'error':       throw new Error(ev.error);
+    case 'error':       throw new Error(ev.error.message);
   }
 }
 ```
 
-Event union (exhaustive):
+Event union (exhaustive — no `status` or `token` event, no `error` field on `tool_result`):
 ```ts
 | { type: 'thinking'; content: string }
 | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
 | { type: 'tool_result'; tool: string; result: unknown }
 | { type: 'final'; output: string }
-| { type: 'error'; error: string }
+| { type: 'error'; error: { code: string; message: string } }
 ```
 
 ---
@@ -248,12 +285,12 @@ Event union (exhaustive):
 ### Active tab — `browserInteraction` flag
 
 ```javascript
-const { title, url, content, length } =
-  await window.agent.browser.activeTab.readability();
+const { url, title, text } = await window.agent.browser.activeTab.readability();
 
-const { elements } = await window.agent.browser.activeTab.getElements({
-  selector: 'a, button, input',
-});
+// getElements() takes no options and resolves directly to the array —
+// no `{ elements }` wrapper. Each item: { ref, tag, type?, text?, placeholder?, value?, role? }
+// (no `checked`, no `rect`).
+const elements = await window.agent.browser.activeTab.getElements();
 
 await window.agent.browser.activeTab.click('ref-123');
 await window.agent.browser.activeTab.fill('ref-456', 'Hello');
@@ -450,19 +487,16 @@ type PermissionScope =
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
-interface ToolDescriptor {
-  serverId: string;
-  name: string;
-  description?: string;
-  inputSchema?: unknown;
-}
+// No window.agent.tools (no ToolDescriptor to list): a page reaches its own
+// tools through document.modelContext; only the person's agent reaches
+// their installed tools, inside agent.run().
 
 type RunEvent =
   | { type: 'thinking'; content: string }
   | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
   | { type: 'tool_result'; tool: string; result: unknown }
   | { type: 'final'; output: string }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: { code: string; message: string } };
 
 // LanguageModel's own types come from the Prompt API spec, not from Harbor:
 // https://webmachinelearning.github.io/prompt-api/
@@ -528,7 +562,7 @@ async function runAgent(task) {
   for await (const ev of window.agent.run({ task, maxToolCalls: 5 })) {
     events.push(ev);
     if (ev.type === 'final') return { output: ev.output, events };
-    if (ev.type === 'error') throw new Error(ev.error);
+    if (ev.type === 'error') throw new Error(ev.error.message);
   }
 }
 ```

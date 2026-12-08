@@ -22,11 +22,13 @@ These APIs are gated by feature flags configured in Harbor's sidebar.
 4. [LanguageModel API](#languagemodel-api)
 5. [Writing Assistance, Proofreader and Translation APIs](#writing-assistance-proofreader-and-translation-apis)
 6. [window.agent API](#windowagent-api)
+   - [agent.capabilities()](#agentcapabilities)
    - [Permissions](#permissions)
    - [Tools](#tools)
    - [Autonomous Agent](#autonomous-agent)
    - [Sessions](#sessions)
    - [Browser APIs](#browser-apis)
+   - [MCP and Chat (BYOC)](#mcp-and-chat-byoc)
 7. [Error Handling](#error-handling)
 8. [TypeScript Definitions](#typescript-definitions)
 9. [Examples](#examples)
@@ -272,6 +274,45 @@ All six follow the same **Text Generation** feature flag as `LanguageModel`, wit
 
 Tools, browser access, and sessions.
 
+### agent.capabilities()
+
+Synchronously describes what this page can ask Harbor to do: the API version, the feature flags currently on, and which sub-namespaces of `window.agent` those flags leave available. This is the recommended way to feature-detect before making other calls — see [Detecting the API](#detecting-the-api), above.
+
+```typescript
+agent.capabilities(): {
+  apiVersion: string;  // e.g. '2.0.0'
+  features: {
+    textGeneration: boolean;
+    toolCalling: boolean;
+    toolAccess: boolean;
+    browserInteraction: boolean;
+    browserControl: boolean;
+  };
+  surfaces: {
+    languageModel: boolean;
+    writingAssistance: boolean;  // Summarizer/Writer/Rewriter/Proofreader/Translator/LanguageDetector
+    run: boolean;
+    browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
+    mcp: boolean; chat: boolean; sessions: boolean; modelContext: boolean;
+  };
+  scopes: PermissionScope[];  // every scope Harbor defines, not just the ones granted
+}
+```
+
+There is no async, richer `capabilities()` with live provider, tool or agent introspection — this is the whole shape, called with no arguments, no permission, and no wait. `capabilities().scopes` lists every `PermissionScope` Harbor defines; it is not the set of scopes this origin currently holds — call [`agent.permissions.list()`](#agentpermissionslist) for that. `surfaces.mcp`, `chat`, `sessions` and `modelContext` are always `true`, since no flag gates them.
+
+```javascript
+const caps = window.agent.capabilities();
+
+if (caps.features.textGeneration) {
+  const session = await LanguageModel.create();
+}
+
+if (caps.features.toolCalling) {
+  for await (const event of window.agent.run({ task: '…' })) { /* … */ }
+}
+```
+
 ### Permissions
 
 All agent capabilities require user permission. The permission system is **per-origin** — each website must request and be granted permissions separately.
@@ -357,26 +398,29 @@ if (result.granted) {
 interface PermissionGrantResult {
   granted: boolean;              // true if ALL requested scopes were granted
   scopes: Record<PermissionScope, PermissionGrant>;  // Status per scope
-  allowedTools: string[];        // Tools the site may call; empty means none
+  allowedTools?: string[];       // Tools the site may call; absent or empty means none
 }
 ```
 
 #### Permission Scopes
 
+Harbor defines 13 scopes. Risk level and description match the permission prompt's own text exactly.
+
 | Scope | Risk | Description |
 |-------|------|-------------|
-| `model:prompt` | 🟢 Low | Generate text using AI models (asked for by `LanguageModel.create()` itself) |
-| `model:tools` | 🟡 Medium | Use AI with tool calling (agentic loop) |
-| `mcp:tools.list` | 🟢 Low | List available MCP tools |
-| `mcp:tools.call` | 🟡 Medium | Execute MCP tools (may access external services) |
-| `mcp:servers.register` | 🟡 Medium | Register website MCP servers (BYOC) |
-| `browser:activeTab.read` | 🟡 Medium | Read content from the active tab |
-| `browser:activeTab.interact` | 🔴 High | Click, fill forms, scroll on active tab |
-| `browser:activeTab.screenshot` | 🟡 Medium | Capture screenshots of the active tab |
-| `browser:tabs.read` | 🟡 Medium | List browser tabs |
-| `browser:tabs.create` | 🔴 High | Open tabs on any site and close them; read them only while they show your own origin's pages |
+| `model:prompt` | 🟢 Low | Generate text using AI (asked for by `LanguageModel.create()` itself) |
+| `model:tools` | 🟡 Medium | Use AI with tool calling (the `agent.run()` loop) |
+| `mcp:tools.list` | 🟢 Low | Let your agent see which of your installed tools are available while it works on this site |
+| `mcp:tools.call` | 🔴 High | Let your agent use your installed tools — like search, files, or online services — on this site's behalf |
+| `mcp:servers.register` | 🟡 Medium | Let this site register its own tool server (BYOC) |
+| `browser:activeTab.read` | 🟡 Medium | Read content and elements from the active tab |
+| `browser:activeTab.interact` | 🔴 High | Click, fill forms, and scroll on the active tab |
+| `browser:activeTab.screenshot` | 🟡 Medium | Capture a screenshot of the active tab |
+| `browser:navigate` | 🔴 High | Navigate the active tab to another URL |
+| `browser:tabs.read` | 🟡 Medium | See the URLs and titles of all open tabs (metadata only, not content) |
+| `browser:tabs.create` | 🟡 Medium | Open new tabs and control the ones this origin created (read, interact, navigate, close) |
+| `web:fetch` | 🔴 High | Make web requests to allowed domains, bypassing CORS |
 | `chat:open` | 🟢 Low | Open the chat sidebar |
-| `web:fetch` | 🔴 High | Fetch URLs bypassing CORS |
 
 #### Tool Allowlisting
 
@@ -670,7 +714,7 @@ The page sends its current list before `agent.run()` or `agent.chat.open()`, so 
 
 Run an AI agent that can use tools to accomplish tasks.
 
-**Requires:** `toolCalling` feature flag enabled
+**Requires:** `toolCalling` feature flag enabled, and both the `model:prompt` and `model:tools` scopes — `agent.run()` checks both before it starts, and fails with `ERR_PERMISSION_DENIED` if either is missing. `mcp:tools.list` and `mcp:tools.call` are needed too for the agent to see and use the person's installed tools during the run.
 
 #### agent.run(options)
 
@@ -719,6 +763,8 @@ for await (const event of window.agent.run({
 | `tool_result` | `tool`, `result` | Tool execution result |
 | `final` | `output` | Final response |
 | `error` | `error` (`{ code, message }`) | The run failed and is over |
+
+These five are exhaustive: there's no `status` or `token` event, and `tool_result` has no `error` field — a failed tool call still reports a `tool_result`, with the failure text as its `result`. `agent.run()`'s output arrives in one piece on `final`, not as a stream of tokens; use `LanguageModel`'s own `promptStreaming()` for streaming text.
 
 `agent.run()` doesn't throw when a run fails. Every failure arrives as one `error` event, after which the run ends: a refusal before it starts (for example, `ERR_PERMISSION_DENIED` without `model:prompt`), the site's permission being revoked partway through, Harbor's policy engine refusing the tool list or, on Harbor's own model, a model call (`ERR_BLOCKED_BY_POLICY`, `ERR_QUARANTINED`), or a model call failing (`ERR_MODEL_FAILED`).
 
@@ -818,10 +864,10 @@ const content = await window.agent.browser.activeTab.readability();
 console.log('Title:', content.title);
 console.log('Content:', content.text);
 
-// Get interactive elements
+// Get interactive elements: { ref, tag, type?, text?, placeholder?, value?, role? }[]
 const elements = await window.agent.browser.activeTab.getElements();
 for (const el of elements) {
-  console.log(`[${el.ref}] ${el.role}: ${el.text || el.placeholder || ''}`);
+  console.log(`[${el.ref}] ${el.tag}: ${el.text || el.placeholder || ''}`);
 }
 
 // Click an element
@@ -833,7 +879,7 @@ await window.agent.browser.activeTab.fill('ref-456', 'Hello world');
 // Select dropdown option
 await window.agent.browser.activeTab.select('ref-789', 'option-value');
 
-// Scroll the page
+// Scroll the page (amount defaults to 300px)
 await window.agent.browser.activeTab.scroll('down', 500);  // direction, amount
 
 // Take a screenshot
@@ -888,6 +934,82 @@ const response = await window.agent.browser.fetch('https://api.example.com/data'
 console.log('Status:', response.status);
 console.log('Body:', response.body);
 ```
+
+---
+
+### MCP and Chat (BYOC)
+
+Bring Your Own Chatbot: a site can register its own MCP server so its tools reach the person's agent, and open Harbor's chat UI with its own configuration. Neither needs the `mcp:tools.*` scopes or the origin's tool allowlist — those gate the person's *installed* tools, not a site's own.
+
+#### agent.mcp.discover()
+
+Finds MCP servers the page declares via `<link rel="mcp-server">` or `<link rel="mcp">` (neither relation is registered with IANA yet). Needs no permission or feature flag.
+
+```html
+<link rel="mcp-server" href="https://shop.example/mcp" title="Shop Assistant"
+      data-tools="search,add_to_cart" data-description="Product search and cart">
+```
+
+```javascript
+const servers = await window.agent.mcp.discover();
+// → [{ url, name, description, tools, transport }]
+```
+
+`name` comes from the link's `title` attribute, `description` from `data-description`, `tools` from a comma-separated `data-tools`, and `transport` from `data-transport` — `'streamable-http'` (the default), `'sse'` or `'websocket'`.
+
+#### agent.mcp.register(options)
+
+Connects Harbor to a server the page names, and offers its tools to this origin's `agent.run()` and `agent.chat.open()` calls.
+
+```javascript
+const result = await window.agent.mcp.register({
+  url: 'https://shop.example/mcp',
+  name: 'Shop Assistant',
+  tools: ['search', 'add_to_cart'],
+  transport: 'streamable-http', // 'streamable-http' (default) | 'sse' | 'websocket'
+});
+// → { success: true, serverId, tools }
+```
+
+**Requires:** `mcp:servers.register` and the `toolAccess` feature flag. The server's `url` must be on the registering page's own origin, or — only when the page itself is also loopback — `localhost`/`127.0.0.1`/`[::1]`. Anything else fails with `ERR_PERMISSION_DENIED` before the permission check even runs.
+
+#### agent.mcp.unregister(serverId)
+
+```javascript
+await window.agent.mcp.unregister(result.serverId);
+```
+
+Needs no permission or feature flag.
+
+#### agent.chat.canOpen()
+
+```javascript
+const { available, reason } = await window.agent.chat.canOpen();
+```
+
+#### agent.chat.open(options?)
+
+Opens Harbor's chat UI, pre-configured with the origin's system prompt, tools and styling.
+
+```javascript
+const chat = await window.agent.chat.open({
+  systemPrompt: 'You are a shopping assistant.',
+  initialMessage: 'How can I help?',
+  tools: ['search', 'add_to_cart'],
+  style: { theme: 'light', accentColor: '#ff9900', position: 'right' },
+});
+// → { success: true, chatId }
+```
+
+**Requires:** `chat:open`, and `model:prompt` since messages sent through it are the origin's prompts, checked and audited under its origin. On the person's own agent over ACP, an open chat holds a per-site agent slot, counted together with `agent.run()` and every open `LanguageModel` session on that backend.
+
+#### agent.chat.close(chatId)
+
+```javascript
+await window.agent.chat.close(chat.chatId);
+```
+
+Harbor makes every MCP call itself: the person's agent never sees the registered server's URL. Each server and each call is still checked by Harbor's policy engine and audited.
 
 ---
 
@@ -981,7 +1103,7 @@ interface FeatureFlags {
   browserControl: boolean;
 }
 
-// Permission types
+// Permission types (all 13 scopes Harbor defines)
 type PermissionScope =
   | 'model:prompt'
   | 'model:tools'
@@ -991,8 +1113,11 @@ type PermissionScope =
   | 'browser:activeTab.read'
   | 'browser:activeTab.interact'
   | 'browser:activeTab.screenshot'
-  | 'chat:open'
-  | 'web:fetch';
+  | 'browser:navigate'
+  | 'browser:tabs.read'
+  | 'browser:tabs.create'
+  | 'web:fetch'
+  | 'chat:open';
 
 type PermissionGrant = 'granted-once' | 'granted-always' | 'denied' | 'not-granted';
 
@@ -1002,24 +1127,26 @@ interface PermissionGrantResult {
   allowedTools?: string[];
 }
 
+interface PermissionStatus {
+  origin: string;
+  scopes: Record<PermissionScope, PermissionGrant>;
+  allowedTools?: string[];
+}
+
 // LanguageModel's own types come from the Prompt API spec, not from Harbor —
 // see spec/explainer.md#languagemodel-prompt-api for its Web IDL.
 
-// Tools
-interface ToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  serverId?: string;
-}
+// There is no window.agent.tools (no list()/call()) — a page reaches its own
+// tools through document.modelContext, and only the person's agent reaches
+// their installed tools, inside agent.run().
 
-// Agent run events
+// Agent run events (exhaustive — there is no `status` or `token` event)
 type AgentRunEvent =
   | { type: 'thinking'; content: string }
   | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
   | { type: 'tool_result'; tool: string; result: unknown }
   | { type: 'final'; output: string }
-  | { type: 'error'; error: string };
+  | { type: 'error'; error: { code: string; message: string } };
 
 // Session capabilities (LLM and browser only — no tool capability)
 interface SessionCapabilities {
@@ -1043,14 +1170,29 @@ interface ReadabilityContent {
   text: string; // main text, line breaks kept, at most 50,000 characters
 }
 
+// What activeTab.getElements() actually returns (extension/src/page-api/handlers/browser-handlers.ts's ElementInfo).
+// There is no `checked` or `rect`: for a checkbox/radio, `value` is the
+// element's `value` attribute, not whether it's checked.
 interface BrowserElement {
   ref: string;
-  role: string;
+  tag: string;    // the element's tag name, lowercased
+  type?: string;  // an <input>'s type attribute
   text?: string;
   placeholder?: string;
   value?: string;
-  checked?: boolean;
-  rect?: { x: number; y: number; width: number; height: number };
+  role?: string;  // the element's own role attribute, if it has one
+}
+
+interface TabInfo {
+  id: number;
+  url: string;
+  title: string;
+  active: boolean;
+  index: number;
+  windowId: number;
+  favIconUrl?: string;
+  status?: 'loading' | 'complete';
+  canControl: boolean; // this origin created the tab, and (list()/create() only) it still shows a page on that origin
 }
 
 // Global declarations
@@ -1067,11 +1209,6 @@ declare global {
       
       permissions: {
         list(): Promise<PermissionStatus>;
-      };
-      
-      tools: {
-        list(): Promise<ToolDescriptor[]>;
-        call(options: { tool: string; args?: Record<string, unknown> }): Promise<unknown>;
       };
       
       run(options: {
@@ -1098,10 +1235,13 @@ declare global {
           screenshot(): Promise<{ dataUrl: string }>;
         };
         navigate(url: string): Promise<{ success: boolean }>;
-        fetch(url: string, options?: RequestInit): Promise<{ body: string; status: number; headers: Record<string, string> }>;
+        fetch(url: string, options?: RequestInit): Promise<{
+          ok: boolean; status: number; statusText: string;
+          headers: Record<string, string>; body: string; url: string;
+        }>;
         tabs: {
           list(): Promise<TabInfo[]>;
-          create(options: { url: string; active?: boolean }): Promise<TabInfo>;
+          create(options: { url: string; active?: boolean; index?: number; windowId?: number }): Promise<TabInfo>;
           close(tabId: number): Promise<boolean>;
         };
         tab: {
@@ -1109,6 +1249,24 @@ declare global {
           getHtml(tabId: number, selector?: string): Promise<{ html: string; url: string; title: string }>;
           waitForLoad(tabId: number, options?: { timeout?: number }): Promise<void>;
         };
+      };
+
+      mcp: {
+        discover(): Promise<Array<{ url: string; name?: string; description?: string; tools?: string[]; transport?: string }>>;
+        register(options: {
+          url: string; name: string; description?: string; tools?: string[];
+          transport?: 'streamable-http' | 'sse' | 'websocket'; // default 'streamable-http'
+        }): Promise<{ success: boolean; serverId?: string; tools?: string[]; error?: { code: string; message: string } }>;
+        unregister(serverId: string): Promise<{ success: boolean }>;
+      };
+
+      chat: {
+        canOpen(): Promise<{ available: boolean; reason?: string }>;
+        open(options?: {
+          systemPrompt?: string; initialMessage?: string; tools?: string[];
+          style?: { theme?: 'light' | 'dark' | 'auto'; accentColor?: string; position?: 'right' | 'left' };
+        }): Promise<{ success: boolean; chatId?: string; error?: { code: string; message: string } }>;
+        close(chatId: string): Promise<{ success: boolean }>;
       };
     };
   }
@@ -1312,7 +1470,4 @@ declare global {
 - [Sessions Guide](./SESSIONS_GUIDE.md) — When to use `LanguageModel` vs `agent.sessions`
 - [JS API Reference](./JS_AI_PROVIDER_API.md) — Detailed API reference
 - [Demo Code](../demo/web-agents/) — Working examples
-
----
-
-**Version:** Web Agents API v1.0
+- [spec/explainer.md](../spec/explainer.md) — the full spec, verified line by line against this code
