@@ -152,8 +152,20 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
-    /// Get the configuration file path.
+    /// Path to `llm.json`, or `HARBOR_LLM_CONFIG` when set. The override is
+    /// for test runs, which give Harbor a scripted model without reading or
+    /// writing the person's own settings (`spec/conformance/hosts/harbor.mjs`).
+    /// Production code never sets it.
     pub fn config_path() -> PathBuf {
+        Self::config_path_with(std::env::var_os("HARBOR_LLM_CONFIG"))
+    }
+
+    /// `config_path`'s resolution, with the override passed in, so tests
+    /// needn't set a process-wide variable. An empty override is ignored.
+    pub fn config_path_with(override_path: Option<std::ffi::OsString>) -> PathBuf {
+        if let Some(p) = override_path.filter(|p| !p.is_empty()) {
+            return PathBuf::from(p);
+        }
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("harbor")
@@ -558,6 +570,24 @@ fn get_provider_display_name(provider_type: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_override_names_the_config_file() {
+        let path = LlmConfig::config_path_with(Some("/tmp/harbor-conformance/llm.json".into()));
+        assert_eq!(path, PathBuf::from("/tmp/harbor-conformance/llm.json"));
+    }
+
+    #[test]
+    fn an_empty_override_is_ignored() {
+        let path = LlmConfig::config_path_with(Some("".into()));
+        assert!(path.ends_with("harbor/llm.json"), "{}", path.display());
+    }
+
+    #[test]
+    fn no_override_is_the_os_config_dir() {
+        let path = LlmConfig::config_path_with(None);
+        assert!(path.ends_with("harbor/llm.json"), "{}", path.display());
+    }
 
     #[test]
     fn local_models_include_every_local_provider_type() {

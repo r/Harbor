@@ -118,10 +118,14 @@ fn find_tool(name: &str) -> Option<&'static Tool> {
 /// spawns its own `harbor-mcp`/`harbor-bridge` subprocess pair with an
 /// isolated environment, so it can point both ends at a private socket
 /// without touching the real `~/.harbor/agent.sock`. Production code never
-/// sets this variable.
+/// sets this variable. Without it, the socket is in Harbor's data directory,
+/// which `$HARBOR_DATA_DIR` names in tests, as `paths::harbor_dir` does.
 fn socket_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("HARBOR_AGENT_SOCKET") {
         return Some(PathBuf::from(p));
+    }
+    if let Some(d) = std::env::var_os("HARBOR_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d).join("agent.sock"));
     }
     dirs::home_dir().map(|h| h.join(".harbor").join("agent.sock"))
 }

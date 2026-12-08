@@ -14,25 +14,31 @@
 // `window.agent.run()` in it, once per turn. Harbor starts goose and gives it
 // what the site offers as one MCP server named after the site's host.
 //
-// Requires: the Firefox extension built (`npm run build`), the bridge and
-// harbor-mcp built (`cargo build --release --manifest-path bridge-rs/Cargo.toml`),
-// Harbor's native bridge registered with Firefox (bridge-rs/install.sh),
+// Requires: Firefox, the Firefox extension built (`npm run build`), the bridge
+// and harbor-mcp built (`cargo build --release --manifest-path bridge-rs/Cargo.toml`),
 // tests/e2e's dependencies installed (`npm ci` in tests/e2e: web-ext and the
-// ACP SDK), and goose. Usage, from the repo root:
+// ACP SDK), and goose. Harbor needn't be installed, and nothing about the
+// machine's own models matters. Usage, from the repo root:
 //
 //   node spec/conformance/hosts/harbor.mjs [--path outside|acp] [--goose /path/to/goose] [--harbor-mcp /path/to/harbor-mcp] [--bridge /path/to/harbor-bridge] [--out report.json] [--keep] [--only id,id]
 //
 // Isolation: goose's config and data live in temporary GOOSE_PATH_ROOT and
 // XDG_CONFIG_HOME directories, and Firefox uses a temporary profile.
-// --path outside: `HARBOR_AGENT_SOCKET` points the bridge and harbor-mcp at a
-// socket in a temporary directory, never the person's ~/.harbor/agent.sock,
-// and the bridge registration is used as installed.
+// `HARBOR_LLM_CONFIG` points the bridge at a temporary llm.json whose only
+// model is the scripted one, so a page's LanguageModel is answered by the
+// same model goose uses, never by the person's own settings or a model the
+// machine happens to have (Apple's on-device model, say).
+// `HARBOR_AGENT_SOCKET` points the bridge and harbor-mcp at a socket in a
+// temporary directory, never the person's ~/.harbor/agent.sock, and
+// `HARBOR_DATA_DIR` gives the bridge a temporary data directory in place of
+// ~/.harbor (ACP working directories, OAuth tokens).
 // --path acp: `HARBOR_ACP_CONFIG` points the bridge at a temporary acp.json
-// naming only goose, never the person's own. That needs a bridge that reads
-// it, so for the run the bridge registration (Firefox's native messaging
-// manifest, shared by every Firefox on the machine) points at a wrapper for
-// this checkout's bridge build. It's restored byte for byte when the run ends,
-// and a run killed outright is repaired by the next one. One run at a time.
+// naming only goose, never the person's own.
+// Those need a bridge that reads them, so for the run the bridge registration
+// (Firefox's native messaging manifest, shared by every Firefox on the
+// machine) points at a wrapper for this checkout's bridge build. It's restored
+// byte for byte when the run ends, or removed if there wasn't one, and a run
+// killed outright is repaired by the next one. One run at a time.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -383,37 +389,102 @@ async function acquireLock() {
     } catch {
       // No such process: the lock is stale.
     }
-    if (alive) throw new Error(`Another --path acp run (pid ${holder}) is using the bridge registration.`);
+    if (alive) throw new Error(`Another conformance run (pid ${holder}) is using the bridge registration.`);
     await writeFile(lock, String(process.pid));
   }
   return () => rm(lock, { force: true });
 }
 
+// The registration bridge-rs/install.sh writes, for a machine without one.
+const MANIFEST_TEMPLATE = {
+  name: 'harbor_bridge',
+  description: 'Harbor Bridge - Local LLM and MCP server for Harbor extension',
+  path: '',
+  type: 'stdio',
+  allowed_extensions: ['harbor@krikorian.co'],
+};
+
+// Where the registration and the swap's backup live; tests pass their own.
+const REAL_PLACES = { manifest: NATIVE_MANIFEST, stateDir: STATE_DIR };
+
+async function readManifest(manifest) {
+  try {
+    return await readFile(manifest, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// Puts the registration back as `original` was: its text, or no file at all
+// when `original` is null.
+async function writeManifest(manifest, original) {
+  if (original === null) await rm(manifest, { force: true });
+  else await writeFile(manifest, original);
+}
+
 // Points the bridge registration at a wrapper for `bridge`, and returns the
-// original manifest text to restore. First repairs a swap a killed run left.
-async function swapBridge(bridge, root) {
-  const backup = join(STATE_DIR, 'harbor_bridge.json.orig');
-  let current = await readFile(NATIVE_MANIFEST, 'utf8');
-  if (String(JSON.parse(current).path ?? '').includes(WRAPPER_PREFIX)) {
-    current = await readFile(backup, 'utf8');
-    await writeFile(NATIVE_MANIFEST, current);
+// original manifest text to restore, or null if there was none. First repairs
+// a swap a killed run left. The backup holds the original text, or nothing
+// when there was no registration.
+export async function swapBridge(bridge, root, { manifest, stateDir } = REAL_PLACES) {
+  const backup = join(stateDir, 'harbor_bridge.json.orig');
+  await mkdir(stateDir, { recursive: true });
+  let current = await readManifest(manifest);
+  if (current !== null && String(JSON.parse(current).path ?? '').includes(WRAPPER_PREFIX)) {
+    const saved = await readFile(backup, 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+      throw new Error(
+        `The bridge registration at ${manifest} still points at a killed run's wrapper, and its backup ${backup} is gone. Reinstall the bridge (bridge-rs/install.sh) or fix the registration by hand, then run again.`
+      );
+    });
+    current = saved === '' ? null : saved;
+    await writeManifest(manifest, current);
     console.log('Restored the bridge registration a killed run left swapped.');
   }
-  await writeFile(backup, current);
+  await writeFile(backup, current ?? '');
   const wrapper = join(root, 'harbor-bridge-native');
   await writeFile(wrapper, `#!/bin/bash\nexec ${JSON.stringify(bridge)} --native-messaging "$@"\n`, {
     mode: 0o755,
   });
-  await writeFile(NATIVE_MANIFEST, JSON.stringify({ ...JSON.parse(current), path: wrapper }, null, 2) + '\n');
+  const base = current === null ? MANIFEST_TEMPLATE : JSON.parse(current);
+  await mkdir(dirname(manifest), { recursive: true });
+  await writeFile(manifest, JSON.stringify({ ...base, path: wrapper }, null, 2) + '\n');
   return current;
 }
 
-async function restoreBridge(original) {
+export async function restoreBridge(original, { manifest } = REAL_PLACES) {
   if (original === undefined) return;
-  await writeFile(NATIVE_MANIFEST, original);
-  if ((await readFile(NATIVE_MANIFEST, 'utf8')) !== original) {
-    throw new Error(`The bridge registration didn't restore; check ${NATIVE_MANIFEST} by hand.`);
+  await writeManifest(manifest, original);
+  if ((await readManifest(manifest)) !== original) {
+    throw new Error(`The bridge registration didn't restore; check ${manifest} by hand.`);
   }
+}
+
+// Harbor's own model settings for the run: the scripted model, and nothing
+// else, so a page's LanguageModel gets the same answers on every machine.
+export async function writeLlmConfig(root, modelUrl) {
+  const path = join(root, 'llm.json');
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 2,
+      default_model: 'openai:conformance-script',
+      providers: {
+        openai: {
+          id: 'openai',
+          provider_type: 'openai',
+          name: 'Conformance model',
+          enabled: true,
+          api_key: 'conformance',
+          base_url: `${modelUrl}/v1`,
+          is_type_default: true,
+        },
+      },
+      models: [{ name: 'conformance-script', model_id: 'openai:conformance-script', is_default: true }],
+    })
+  );
+  return path;
 }
 
 // The person picks their agent in Harbor's sidebar (Settings, Your agent).
@@ -575,7 +646,7 @@ async function main() {
   }
   const bridge =
     typeof arg('--bridge') === 'string' ? arg('--bridge') : join(ROOT, 'bridge-rs/target/release/harbor-bridge');
-  if (path === 'acp' && !existsSync(bridge)) {
+  if (!existsSync(bridge)) {
     throw new Error(`No bridge build at ${bridge}: build it with \`cargo build --release --manifest-path bridge-rs/Cargo.toml\`, or pass --bridge.`);
   }
   const only = typeof arg('--only') === 'string' ? arg('--only').split(',') : null;
@@ -583,7 +654,7 @@ async function main() {
   const unknown = (only ?? []).filter((id) => !CASES.some((c) => c.id === id));
   if (unknown.length) throw new Error(`No such case: ${unknown.join(', ')}`);
 
-  const root = await mkdtemp(join(tmpdir(), path === 'acp' ? WRAPPER_PREFIX : 'harbor-conformance-'));
+  const root = await mkdtemp(join(tmpdir(), WRAPPER_PREFIX));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error('conformance run timed out')), RUN_TIMEOUT_MS);
   const site = await startSite();
@@ -616,17 +687,20 @@ async function main() {
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
   try {
+    releaseLock = await acquireLock();
+    // The bridge Firefox starts inherits these, and harbor-mcp the socket.
+    process.env.HARBOR_LLM_CONFIG = await writeLlmConfig(root, model.url);
+    process.env.HARBOR_DATA_DIR = join(root, 'harbor');
+    const socket = join(root, 'agent.sock');
+    process.env.HARBOR_AGENT_SOCKET = socket;
     if (path === 'outside') {
-      const socket = join(root, 'agent.sock');
-      // Firefox, and the bridge Firefox starts, inherit this.
-      process.env.HARBOR_AGENT_SOCKET = socket;
+      original = await swapBridge(bridge, root);
       firefox = await startFirefox(controller.signal);
       await allowOutsideAgents(await openSidebar(firefox));
       prompts = grantPromptsWhileRunning(firefox);
       agent = await startGoose({ goose, harborMcp, socket, modelUrl: model.url, root });
       for (const testCase of cases) report(await runOutsideCase(agent, model, site, testCase));
     } else {
-      releaseLock = await acquireLock();
       const acpConfig = join(root, 'acp.json');
       const env = await writeGooseConfig(root, model.url);
       await writeFile(

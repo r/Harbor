@@ -55,7 +55,7 @@ Harbor's runner drives Firefox with Harbor in a temporary profile, and real goos
 - **`--path outside`** (the default): goose runs outside the browser, as a person's own agent does, with Harbor's `harbor-mcp` as one of its MCP servers. It opens each case's page with `open_page`, and reaches the page's tools with `list_page_tools` and `call_page_tool` ([docs/AGENT_REACHES_TABS.md](../../docs/AGENT_REACHES_TABS.md)).
 - **`--path acp`**: goose as Harbor's ACP backend, the agent picked in Harbor's sidebar. The runner opens each case's page and starts `window.agent.run()` in it, once per turn, so a case's open step is the page the run starts in. Harbor starts goose and gives it what the site offers as one MCP server. Each `agent.run()` is its own agent session, so on this path a removed tool or a navigation is seen by the next run started in the page, not by a session that stays open across it as on `--path outside`.
 
-Build the extension and the bridge, register the bridge, and install `tests/e2e`'s dependencies (the runner borrows web-ext and the ACP SDK from them). Then, from this repo's root:
+You need Firefox, goose and Node, and neither Skink nor an installed Harbor. Build the extension and the bridge, and install `tests/e2e`'s dependencies (the runner borrows web-ext and the ACP SDK from them). Then, from this repo's root:
 
 ```sh
 npm run build
@@ -67,16 +67,18 @@ node spec/conformance/hosts/harbor.mjs --path acp --out report-acp.json
 
 - goose is `goose` on your `PATH`, or `--goose /path/to/goose`. harbor-mcp is found in `bridge-rs/target/`, or pass `--harbor-mcp /path/to/harbor-mcp`.
 - The runner turns on "Let your agent open and use pages" in the test profile's sidebar, as the person would.
-- `--path outside` touches nothing of yours: `HARBOR_AGENT_SOCKET` puts the bridge's agent socket in a temporary directory instead of `~/.harbor/agent.sock`, goose's data directories are temporary, and the bridge registration is used as installed.
+- Harbor's own model is the scripted one too. The bridge gets a temporary `llm.json` (`HARBOR_LLM_CONFIG`) whose only model is the scripted model, so a page's `LanguageModel` gets the same answers on every machine, whatever models it has (Apple's on-device model, say), and your own Harbor settings are never read.
+- Nothing goes in your `~/.harbor`: the bridge's agent socket (`HARBOR_AGENT_SOCKET`) and its data directory (`HARBOR_DATA_DIR`: ACP working directories, OAuth tokens) are temporary, as are goose's data directories.
 - On both paths the run grants Harbor's permission prompts for `model:prompt`, `model:tools` and `mcp:servers.register`, as the person would. A prompt for any other scope is left unanswered and fails the run.
-- `--path acp` gives the bridge a temporary `acp.json` naming only goose (`HARBOR_ACP_CONFIG`), never yours. Reading `HARBOR_ACP_CONFIG` needs this checkout's bridge, so for the run the bridge registration points at a wrapper for `bridge-rs/target/release/harbor-bridge` (or `--bridge`). It's shared by every Firefox on the machine, so don't start another Firefox with Harbor during a run. It's restored byte for byte when the run ends, even on Ctrl-C, and the next run repairs one killed outright. Only one `--path acp` run at a time.
+- `--path acp` gives the bridge a temporary `acp.json` naming only goose (`HARBOR_ACP_CONFIG`), never yours.
+- Those overrides need this checkout's bridge, so on both paths the bridge registration points at a wrapper for `bridge-rs/target/release/harbor-bridge` (or `--bridge`) for the run. A machine without Harbor installed gets a registration for the run and none after. It's shared by every Firefox on the machine, so don't start another Firefox with Harbor during a run. It's restored byte for byte when the run ends, even on Ctrl-C, and the next run repairs one killed outright. One run at a time.
 - A run takes about two minutes and exits non-zero if any case failed. `--only` and `--keep` work as for Skink.
 
 ## Results
 
 ### Harbor
 
-Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile. `outside`: Harbor's extension at `75d71a79` and its installed bridge, built 2026-11-25. `acp`: extension and bridge at `1ab2437b`.
+Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile, with Harbor's extension and bridge at `0479aa7f` on both paths, whose own model is the scripted one.
 
 | Case | Harbor (outside) | Harbor (acp) |
 | --- | --- | --- |
@@ -90,7 +92,7 @@ Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile. `out
 - **outside:** harbor-mcp gives an agent outside the browser a page's own tools, not the site's MCP servers.
 - **acp:** a server the page registers with `agent.mcp.register()` reaches the agent once the person allows it. A `<link rel="mcp-server">` alone doesn't: `agent.mcp.discover()` reports the page's links back to the page, and the page registers what it wants the agent to have.
 - **Both:** Harbor doesn't read `/.well-known/agent-guide.json`.
-- **`agent-capabilities` and `agent-permissions`** were run later, on both paths, with the extension that rejects a malformed `requestPermissions()` with `TypeError`. On `acp`, the page's request for `model:prompt` needed no prompt: the runner had already granted it to start `agent.run()`.
+- **`agent-capabilities` and `agent-permissions`:** on `acp`, the page's request for `model:prompt` needs no prompt: the runner has already granted it to start `agent.run()`.
 
 Page APIs: `document.modelContext.registerTool`, `window.agent` (with `mcp.register`, `run` and `chat.open`) and `LanguageModel` yes; `navigator.modelContext` and `window.ai` no, both removed. `window.agent.browser` and its tabs are defined, and reach outside the page's document: Harbor keeps them as an experimental stopgap: the sidebar's Browser Interaction and Browser Control settings are off by default, and Harbor refuses the calls while they're off. The report only sees that they exist.
 

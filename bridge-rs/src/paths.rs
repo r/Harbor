@@ -18,8 +18,21 @@ use std::path::PathBuf;
 /// `acp::workspace_dir` treat it as an error instead, since silently
 /// writing OAuth tokens or an agent's working directory under whatever the
 /// bridge's current directory happens to be would be worse than failing.
+///
+/// `HARBOR_DATA_DIR`, when set, names the directory instead. It's for test
+/// runs, which keep the person's `~/.harbor` untouched
+/// (`spec/conformance/hosts/harbor.mjs`). Production code never sets it.
 pub fn harbor_dir() -> Option<PathBuf> {
-    harbor_dir_in(dirs::home_dir())
+    harbor_dir_from(std::env::var_os("HARBOR_DATA_DIR"), dirs::home_dir())
+}
+
+/// `harbor_dir`, with the override and the home directory passed in, so
+/// tests needn't set process-wide state. An empty override is ignored.
+fn harbor_dir_from(override_dir: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    match override_dir.filter(|d| !d.is_empty()) {
+        Some(d) => Some(PathBuf::from(d)),
+        None => harbor_dir_in(home),
+    }
 }
 
 /// `harbor_dir`, taking the home directory explicitly so the "no home
@@ -35,6 +48,30 @@ mod tests {
     #[test]
     fn no_home_directory_yields_none() {
         assert_eq!(harbor_dir_in(None), None);
+    }
+
+    #[test]
+    fn the_override_names_the_data_directory() {
+        assert_eq!(
+            harbor_dir_from(Some("/tmp/run/harbor".into()), Some(PathBuf::from("/home/u"))),
+            Some(PathBuf::from("/tmp/run/harbor"))
+        );
+    }
+
+    #[test]
+    fn an_empty_override_is_ignored() {
+        assert_eq!(
+            harbor_dir_from(Some("".into()), Some(PathBuf::from("/home/u"))),
+            Some(PathBuf::from("/home/u/.harbor"))
+        );
+    }
+
+    #[test]
+    fn the_override_needs_no_home_directory() {
+        assert_eq!(
+            harbor_dir_from(Some("/tmp/run/harbor".into()), None),
+            Some(PathBuf::from("/tmp/run/harbor"))
+        );
     }
 
     #[test]
