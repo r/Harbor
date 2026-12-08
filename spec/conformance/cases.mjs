@@ -45,7 +45,10 @@ export const CASES = [
     steps: [
       { open: '/nav-a.html' },
       { page: 'conformance_nav_a', expect: 'nav:a' },
-      { open: '/nav-b.html' },
+      // The page goes to nav-b.html itself, in the same tab or pane. Opening
+      // nav-b.html with the host's open tool wouldn't test navigation on a
+      // host whose open makes a new tab: the new tab never had nav-a's tools.
+      { page: 'conformance_nav_go', expect: 'nav:going' },
       { page: 'conformance_nav_b', expect: 'nav:b' },
       { gone: { page: 'conformance_nav_a' } },
     ],

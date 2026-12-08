@@ -20,7 +20,7 @@ Each case ends **passed**, **failed**, or **unsupported**. Unsupported means the
 | `webmcp-call` | A page registers a tool with WebMCP's `document.modelContext.registerTool`; the agent sees it and calls it. |
 | `webmcp-error` | A page tool that throws: its message reaches the agent. |
 | `webmcp-remove` | A tool registered with an `AbortSignal` stops being offered once the page aborts it. |
-| `navigation` | Going to another page drops the first page's tools and offers the new page's. |
+| `navigation` | A page that goes to another page on its site, in the same tab or pane, drops its tools; the new page's are offered. |
 | `site-server-link` | A page names its site's MCP server with `<link rel="mcp-server">`; the agent can call that server's tool. |
 | `site-server-script` | A page registers its site's MCP server with `window.agent.mcp.register()`; the agent can call it. |
 | `agent-guide` | The site's `/.well-known/agent-guide.json` (the WebMCP site-guide proposal, webmachinelearning/webmcp#340) reaches the agent. |
@@ -47,9 +47,37 @@ GOOSE_BINARY=/path/to/goose node spec/conformance/hosts/skink.mjs --skink /path/
 
 ### Harbor
 
-Not yet. Harbor's runner will drive Firefox with the extension, its ACP backend set to goose, and goose's provider pointed at the scripted model.
+Harbor's runner drives Firefox with Harbor in a temporary profile, and real goose with the scripted model as its provider. goose can reach Harbor two ways, and each result says which one it was measured on:
+
+- **`--path outside`** (the default): goose runs outside the browser, as a person's own agent does, with Harbor's `harbor-mcp` as one of its MCP servers. It opens each case's page with `open_page`, and reaches the page's tools with `list_page_tools` and `call_page_tool` ([docs/AGENT_REACHES_TABS.md](../../docs/AGENT_REACHES_TABS.md)).
+- **`--path acp`**: goose as Harbor's ACP backend, started by a page's `agent.run()`. Not built yet.
+
+Build the extension and the bridge, register the bridge, and install `tests/e2e`'s dependencies (the runner borrows web-ext and the ACP SDK from them). Then, from this repo's root:
+
+```sh
+npm run build
+cargo build --release --manifest-path bridge-rs/Cargo.toml
+(cd tests/e2e && npm ci)
+node spec/conformance/hosts/harbor.mjs --out report.json
+```
+
+- goose is `goose` on your `PATH`, or `--goose /path/to/goose`. harbor-mcp is found in `bridge-rs/target/`, or pass `--harbor-mcp /path/to/harbor-mcp`.
+- The runner turns on "Let your agent open and use pages" in the test profile's sidebar, as the person would.
+- Nothing of yours is touched: `HARBOR_AGENT_SOCKET` puts the bridge's agent socket in a temporary directory instead of `~/.harbor/agent.sock`, goose's data directories are temporary, and the bridge registration is used as installed. A run takes about two minutes and exits non-zero if any case failed. `--only` and `--keep` work as for Skink.
 
 ## Results
+
+### Harbor
+
+Run on 2026-12-08 UTC with `--path outside`: Harbor's extension at `75d71a79`, its installed bridge built 2026-11-25, stock goose 1.61.1, Firefox in a temporary profile:
+
+| Case | Harbor (outside) |
+| --- | --- |
+| `webmcp-call`, `webmcp-error`, `webmcp-remove`, `navigation` | passed |
+| `site-server-link`, `site-server-script` | unsupported: harbor-mcp gives an agent outside the browser a page's own tools, not the site's MCP servers. A page's `<link rel="mcp-server">` and `agent.mcp.register()` reach agent work the page starts (`agent.run()`), which `--path acp` will check. |
+| `agent-guide` | unsupported: Harbor doesn't read `/.well-known/agent-guide.json` |
+
+Page APIs: `document.modelContext.registerTool`, `window.agent` (with `mcp.register`, `run` and `chat.open`) and `LanguageModel` yes; `navigator.modelContext` and `window.ai` no, both removed. `window.agent.browser` and its tabs are defined, and reach outside the page's document: Harbor keeps them as an experimental stopgap: the sidebar's Browser Interaction and Browser Control settings are off by default, and Harbor refuses the calls while they're off. The report only sees that they exist.
 
 ### Skink
 
@@ -58,7 +86,7 @@ Runs on 2026-12-08 UTC against Skink at `6ac6af5b7`, stock goose 1.61.1:
 | Case | Skink |
 | --- | --- |
 | `webmcp-call` | failed in one of the two runs that check where an open landed: the first page opened in the freshly started app was reported to the agent as `about:blank` (a Skink bug, filed). Passed otherwise. |
-| `webmcp-error`, `webmcp-remove`, `navigation` | passed |
+| `webmcp-error`, `webmcp-remove`, `navigation` | passed (`navigation` rerun after it changed to a page that navigates itself: passed) |
 | `site-server-link` | passed |
 | `site-server-script` | unsupported: Skink has no `window.agent` yet |
 | `agent-guide` | passed |
@@ -67,4 +95,6 @@ Page APIs: `document.modelContext.registerTool` and `navigator.modelContext` yes
 
 ## Adding a host
 
-Write `hosts/<host>.mjs`: start the host with the scripted model as its agent's model provider (for goose: `GOOSE_PROVIDER: openai`, `OPENAI_HOST: <model url>`), give the model an adapter with `find(tools, step)`, `openArgs(url)` and `opened(text, url)` (did the open tool really reach the page?), answer the host's consent prompts, and run `CASES`. Every message the runner sends for a case must carry `caseTag(id)` from `model.mjs`; the model ignores requests without the current case's tag.
+Write `hosts/<host>.mjs`: start the host with the scripted model as its agent's model provider (for goose: `GOOSE_PROVIDER: openai`, `OPENAI_HOST: <model url>`), give the model an adapter with `find(tools, step)`, `openArgs(url)` and `opened(text, url)` (did the open tool really reach the page? `samePage()` in `model.mjs` helps), answer the host's consent prompts, and run `CASES`.
+
+If a page's tools aren't tools of their own, but sit behind one tool that lists them and another that calls them (as with Harbor's harbor-mcp), give the adapter `pages` too: `handleIn(openText)` (the page handle the open returned), `listArgs(page)`, `toolsIn(listText)` (the tool names, or `null` if the answer isn't a list yet) and `callArgs(page, tool, input)`, and have `find` answer `{ list: true }` and `{ call: true }` with those two tools' names. `hosts/harbor.mjs` is the example. Every message the runner sends for a case must carry `caseTag(id)` from `model.mjs`; the model ignores requests without the current case's tag.
