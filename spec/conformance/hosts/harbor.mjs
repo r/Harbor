@@ -440,23 +440,34 @@ async function selectAgent(sval) {
 
 // Harbor asks the person before a site uses their agent (model:prompt,
 // model:tools) or registers a server (mcp:servers.register). The run is the
-// person and allows each, clicking on a timer so the closing prompt window
-// can't hang the evaluation.
+// person and allows those, clicking on a timer so the closing prompt window
+// can't hang the evaluation. A prompt for any other scope is left unanswered
+// and reported, and fails the run: no case should need one.
+const EXPECTED_SCOPES = new Set(['model:prompt', 'model:tools', 'mcp:servers.register']);
+
 function grantPromptsWhileRunning(firefox) {
   let running = true;
   const granted = [];
+  const refused = [];
+  const seen = new Set();
   (async () => {
     while (running) {
       try {
         const { tabs = [] } = await firefox.client.request('listTabs');
         for (const tab of tabs.filter((t) => t.url.includes('/permission-prompt.html'))) {
+          const scopes = (new URL(tab.url).searchParams.get('scopes') ?? '').split(',').filter(Boolean);
+          if (!scopes.every((scope) => EXPECTED_SCOPES.has(scope))) {
+            if (!seen.has(tab.url)) refused.push(scopes.join(','));
+            seen.add(tab.url);
+            continue;
+          }
           const frame = (await firefox.client.request({ to: tab.actor, type: 'getTarget' })).frame;
-          const text = await firefox.evaluate(frame.consoleActor, 'document.body.textContent');
-          granted.push(String(text).replace(/\s+/g, ' ').trim().slice(0, 200));
           await firefox.evaluate(
             frame.consoleActor,
             'setTimeout(() => document.querySelector("#btn-grant")?.click(), 0); true'
           );
+          if (!seen.has(tab.url)) granted.push(scopes.join(','));
+          seen.add(tab.url);
         }
       } catch {
         // The prompt closed between listing and clicking.
@@ -466,6 +477,7 @@ function grantPromptsWhileRunning(firefox) {
   })();
   return {
     granted,
+    refused,
     stop: () => {
       running = false;
     },
@@ -653,6 +665,14 @@ async function main() {
   }
 
   const matrix = { host: 'harbor', path, at: new Date().toISOString(), cases: results };
+  if (prompts) {
+    matrix.prompts = { granted: prompts.granted, refused: prompts.refused };
+    console.log(`Permission prompts granted: ${prompts.granted.join('; ') || 'none'}`);
+    if (prompts.refused.length) {
+      console.error(`Permission prompts for scopes no case needs, left unanswered: ${prompts.refused.join('; ')}`);
+      process.exitCode = 1;
+    }
+  }
   printMatrix(matrix);
   const out = arg('--out');
   if (typeof out === 'string') await writeFile(out, JSON.stringify(matrix, null, 2));
