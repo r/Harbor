@@ -1384,7 +1384,7 @@ declare global {
       try {
         // Request permissions
         await window.agent.requestPermissions({
-          scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+          scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
           reason: 'To check the time'
         });
         

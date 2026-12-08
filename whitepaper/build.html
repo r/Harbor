@@ -123,7 +123,7 @@ document.getElementById("ask").onclick = async () =&gt; {
       on for development.
     </p>
     <pre class="ex-code" style="white-space: pre">await agent.requestPermissions({
-  scopes: ["model:tools", "mcp:tools.list", "mcp:tools.call"],
+  scopes: ["model:prompt", "model:tools", "mcp:tools.list", "mcp:tools.call"],
   reason: "Research assistant needs search and memory.",
   tools: ["brave-search/search", "memory/save"],
 });

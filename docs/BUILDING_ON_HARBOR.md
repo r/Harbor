@@ -216,7 +216,7 @@ A site doesn't orchestrate other sites itself. It hands the task to the person's
 
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
   reason: 'Research this topic using your other tools'
 });
 

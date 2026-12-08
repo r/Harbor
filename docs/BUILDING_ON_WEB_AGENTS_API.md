@@ -395,7 +395,7 @@ async function summarizeCurrentPage() {
 ```javascript
 async function runTask(taskDescription) {
   const { granted } = await window.agent.requestPermissions({
-    scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+    scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
     reason: 'Run AI task with tools'
   });
   if (!granted) throw new Error('Permission denied');

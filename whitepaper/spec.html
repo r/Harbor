@@ -99,7 +99,7 @@ const reply = await session.prompt(`Summarize this article: ${article}`);</pre>
       person's installed tools; the page never does.
     </p>
     <pre class="ex-code" style="white-space: pre">await window.agent.requestPermissions({
-  scopes: ["model:tools", "mcp:tools.list", "mcp:tools.call"],
+  scopes: ["model:prompt", "model:tools", "mcp:tools.list", "mcp:tools.call"],
   reason: "Research assistant needs search.",
 });
 

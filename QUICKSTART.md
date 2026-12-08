@@ -267,7 +267,7 @@ A page never calls an installed tool directly. Ask the agent to, inside
 
 ```javascript
 await window.agent.requestPermissions({
-  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
   tools: ['time-wasm/time.now'],  // the installed tools this site may have the agent use
 });
 
