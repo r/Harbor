@@ -2607,7 +2607,7 @@ Harbor can run inference on native browser AI (Firefox's built-in ML, Chrome's o
 
 ## Open Questions
 
-### 1. Streaming API Design ✅ IMPLEMENTED (for `LanguageModel`)
+### 1. Streaming API Design (implemented for `LanguageModel`)
 
 ~~Should streaming use `ReadableStream` instead of `AsyncIterable` for better consistency with Fetch API patterns?~~
 
@@ -2649,13 +2649,13 @@ const session = await LanguageModel.create({
 });
 ```
 
-### 4. Model Selection ❌ CLOSED — not a page-facing feature
+### 4. Model Selection (closed: not a page-facing feature)
 
 ~~Should users be able to specify which model to use?~~
 
 No. Earlier drafts of this API let a page name a `provider` and `model` on `window.ai.createTextSession()`, and list providers via `ai.providers.list()`. `LanguageModel.create()` has no such options, and there's no provider-listing API: the person picks their model, or their own agent, in Harbor's sidebar, and every `LanguageModel` session or `agent.run()` call answers through whichever backend is currently selected. A page that wants a specific model has no way to ask for one — by design, since the choice belongs to the person, not the site.
 
-### 5. Capability Negotiation ✅ IMPLEMENTED (via `agent.capabilities()`, not provider listing)
+### 5. Capability Negotiation (implemented via `agent.capabilities()`, not provider listing)
 
 `agent.capabilities()` provides a unified, synchronous capability query:
 
