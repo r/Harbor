@@ -66,14 +66,15 @@ cargo build --release --target wasm32-wasip1
 ```
 
 The WASM binary will be at:
-- Debug: `target/wasm32-wasip1/debug/my_mcp_server.wasm`
-- Release: `target/wasm32-wasip1/release/my_mcp_server.wasm`
+- Debug: `target/wasm32-wasip1/debug/my-mcp-server.wasm`
+- Release: `target/wasm32-wasip1/release/my-mcp-server.wasm`
+
+(Cargo keeps the hyphens from the package name in `Cargo.toml` — rename both together if you change one.)
 
 ## Customization Checklist
 
 - [ ] Update `Cargo.toml` with your package info
 - [ ] Update `manifest.json` with your server info
-- [ ] Add required capabilities if needed
 - [ ] Implement your tools in `src/main.rs`
 - [ ] Update tool definitions in both manifest and code
 - [ ] Build and test

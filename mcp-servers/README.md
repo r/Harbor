@@ -9,7 +9,7 @@ Harbor supports two types of MCP servers:
 | Type | Language | Best For |
 |------|----------|----------|
 | **JavaScript** | JavaScript | Quick prototypes, API wrappers, familiar ecosystem |
-| **WASM** | Rust, Go, C++ | Production use, security-critical, high performance |
+| **WASM** | Rust, Go, C++ | Sandboxed computation with no network or filesystem needs |
 
 ## Directory Structure
 
@@ -66,10 +66,7 @@ https://example.com/my-mcp-server/manifest.json
 
 ### Local Development
 
-For local development, you can load servers from the filesystem:
-
-1. Point to a local manifest file in the Harbor settings
-2. The server will be loaded and hot-reloaded on changes (for JS servers)
+For local development, upload a manifest file (or a zip containing one) from the sidebar's "Add Server" form or the directory page's drag-and-drop/file picker.
 
 ## Quick Start: Create Your Own Server
 
@@ -111,49 +108,20 @@ See [templates/wasm-rust/](./templates/wasm-rust/) for the full template.
 For comprehensive documentation on writing MCP servers, see:
 
 - **[AUTHORING_GUIDE.md](./AUTHORING_GUIDE.md)** - Complete guide to writing MCP servers
+- **[MCP_MANIFEST_SPEC.md](../docs/MCP_MANIFEST_SPEC.md)** - Manifest fields every server shares
 - **[JS_MCP_SERVER_SPEC.md](../docs/JS_MCP_SERVER_SPEC.md)** - JavaScript server specification
 - **[MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md)** - WASM manifest specification
 
 ## Server Capabilities
 
-MCP servers can request various capabilities:
-
-| Capability | Description | Example Use Case |
-|------------|-------------|------------------|
-| `network` | HTTP requests to specific hosts | API integrations |
-| `filesystem` | Read/write local files | Note-taking apps |
-| `llm` | Access to LLM providers | Text summarization |
-| `oauth` | OAuth authentication flow | Google, GitHub APIs |
-
-All capabilities are **opt-in** and require user approval.
+Only JS servers have anything resembling a capability: declaring at least one host under `capabilities.network.hosts` turns on `fetch` inside their sandbox. OAuth (`oauth`) and secrets (`secretsDecl`) are configuration, not a capability grant — see [MCP_MANIFEST_SPEC.md](../docs/MCP_MANIFEST_SPEC.md). WASM servers have no network or filesystem access today, regardless of what a manifest claims.
 
 ## Security Model
 
-Harbor MCP servers run in sandboxed environments:
+- **JavaScript servers** run in the native bridge's QuickJS, with a capability-gated `fetch`. If the bridge isn't connected, one bundled server (`echo-js`) falls back to an in-browser Web Worker with everything network-related simply deleted; other JS servers fall back to a stub.
+- **WASM servers** run inside the extension itself, under WASI, with no network or filesystem access.
 
-- **JavaScript servers** run in isolated Web Workers with capability-restricted `fetch`
-- **WASM servers** run in WASI sandboxes with host-mediated access
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Harbor Host                                                 │
-│  ┌────────────────────────────────────────────────────────┐ │
-│  │  Capability Enforcer                                    │ │
-│  │  - Validates network requests against manifest          │ │
-│  │  - Injects secrets as environment variables             │ │
-│  │  - Manages OAuth tokens                                 │ │
-│  └──────────────────────────┬─────────────────────────────┘ │
-│                              │                               │
-│  ┌───────────────────────────▼───────────────────────────┐  │
-│  │  Sandbox (Web Worker / WASI)                           │  │
-│  │  ┌─────────────────────────────────────────────────┐   │  │
-│  │  │  Your MCP Server                                │   │  │
-│  │  │  - Only declared capabilities available         │   │  │
-│  │  │  - No access to browser/extension APIs          │   │  │
-│  │  └─────────────────────────────────────────────────┘   │  │
-│  └────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
+See [JS_MCP_SERVER_SPEC.md](../docs/JS_MCP_SERVER_SPEC.md) and [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md) for the details of each sandbox.
 
 ## Contributing
 
