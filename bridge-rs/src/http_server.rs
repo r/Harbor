@@ -189,9 +189,14 @@ fn is_allowed_host(host: Option<&HeaderValue>, port: u16) -> bool {
 }
 
 /// Refuses any request that isn't from the Safari extension or a local
-/// program. A browser always sends `Origin` on a cross-origin request, on
-/// any POST and on a WebSocket upgrade, so a request without one comes from
-/// a non-browser program such as curl, which already runs as the person.
+/// program. A browser sends `Origin` on every POST, every CORS request and
+/// every WebSocket upgrade, so a POST or upgrade without one comes from a
+/// non-browser program such as curl, which already runs as the person.
+///
+/// A browser does leave `Origin` off a plain GET or HEAD (an `<img>`, a
+/// `no-cors` fetch, a navigation), so any web page can reach a GET route.
+/// Keep every GET route free of side effects and secrets: today that's
+/// only `/health`, plus `/ws`, whose upgrade always carries `Origin`.
 fn caller_allowed(headers: &HeaderMap, port: u16) -> bool {
     if !is_allowed_host(headers.get(header::HOST), port) {
         return false;
@@ -849,8 +854,9 @@ mod tests {
         let _ = ws.close(None).await;
     }
 
-    /// The health endpoint answers only allowed callers too, so a page can't
-    /// use it to detect that Harbor's bridge is running.
+    /// The health endpoint refuses web origins too. (A page can still tell
+    /// the bridge is running from a `no-cors` GET, which sends no Origin;
+    /// it just can't read the answer.)
     #[tokio::test]
     async fn health_refuses_web_origins() {
         let port = spawn_server().await;

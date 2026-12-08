@@ -109,7 +109,7 @@ firefox   # or your browser's launch command
 
 `config/oauth.env.example` documents the variable names; nothing loads that file automatically. Env vars are read once, at the bridge's startup, and only take precedence over the sidebar's saved credentials until the bridge next restarts — saving through the sidebar replaces the in-memory credentials immediately, so it wins from that point on, even with the env vars still set.
 
-For Safari, which doesn't launch the bridge for you, export the vars before you start it yourself: `set -a; source config/oauth.env; set +a; bridge-rs/target/release/harbor-bridge --http-server`. See the warning about `--http-server` under [OAuth Callback Port](#oauth-callback-port) below.
+For Safari, which doesn't launch the bridge for you, export the vars before you start it yourself: `set -a; source config/oauth.env; set +a; bridge-rs/target/release/harbor-bridge --http-server`. See [OAuth Callback Port](#oauth-callback-port) below for who `--http-server` answers.
 
 ### Google OAuth Setup
 
