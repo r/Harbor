@@ -11,7 +11,6 @@
 import { browserAPI } from './browser-compat';
 import { hydrateIcons, icon, type IconName } from './icons';
 import { loadFromUrl, loadFromFile, type LoadResult } from './storage/package-loader';
-// NOTE: Feature flags are enforced by Web Agents API extension, not Harbor
 
 // Make this a module to avoid global scope conflicts
 export {};
