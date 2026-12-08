@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A tool that removes itself</title>
+
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>A tool that removes itself</h1>
+<p id="status">Loading</p>
+<script>
+
+var controller = new AbortController();
+conformanceRegister({
+  name: 'conformance_once',
+  description: 'Answers once:done, then removes itself from the page.',
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  execute: function () {
+    setTimeout(function () { controller.abort(); conformanceStatus('Removed conformance_once'); }, 0);
+    return 'once:done';
+  }
+}, controller.signal).then(function () { conformanceStatus('Registered conformance_once'); },
+        function (e) { conformanceStatus('Failed: ' + e.message); });
+</script>
+</body>
+</html>

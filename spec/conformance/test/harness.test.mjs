@@ -1,0 +1,255 @@
+// Checks the harness itself, so a bug in it can't show up as a host passing.
+// Run: node --test spec/conformance/test/harness.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { caseTag, startModel } from '../model.mjs';
+import { parseApis } from '../report.mjs';
+import { startSite } from '../site/server.mjs';
+
+const adapter = {
+  find(tools, step) {
+    if (step.open) return tools.find((n) => n === 'open');
+    const name = step.page ?? step.report ?? step.server;
+    return tools.find((n) => n === name);
+  },
+  openArgs: (url) => ({ url }),
+  opened: (text) => text.startsWith('{"url"'),
+};
+
+const toolDefs = (names) =>
+  names.map((name) => ({ type: 'function', function: { name, parameters: {} } }));
+
+async function ask(model, { tools, messages, stream = false }) {
+  const response = await fetch(`${model.url}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'conformance-script', stream, tools: toolDefs(tools), messages }),
+  });
+  if (stream) return response.text();
+  return (await response.json()).choices[0].message;
+}
+
+function conversation(id = 'x') {
+  const messages = [{ role: 'user', content: `${caseTag(id)} start` }];
+  return {
+    messages,
+    answer(call, text) {
+      messages.push({ role: 'assistant', tool_calls: [call] });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: text });
+    },
+  };
+}
+
+test('a case passes when each tool answers as expected', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ open: '/a' }, { page: 'echo', expect: 'echo:hi' }] },
+    adapter,
+    'http://site'
+  );
+  const chat = conversation();
+  const open = await ask(model, { tools: ['open', 'echo'], messages: chat.messages });
+  assert.equal(open.tool_calls[0].function.name, 'open');
+  assert.deepEqual(JSON.parse(open.tool_calls[0].function.arguments), { url: 'http://site/a' });
+  chat.answer(open.tool_calls[0], '{"url":"http://site/a"}');
+  const echo = await ask(model, { tools: ['open', 'echo'], messages: chat.messages });
+  chat.answer(echo.tool_calls[0], 'echo:hi');
+  const done = await ask(model, { tools: ['open', 'echo'], messages: chat.messages });
+  assert.equal(done.content, 'CASE_DONE');
+  assert.equal(run.status, 'passed');
+});
+
+test('a wrong answer fails the case and says what came back', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ page: 'echo', expect: 'echo:hi' }] },
+    adapter,
+    'http://site'
+  );
+  const chat = conversation();
+  const call = await ask(model, { tools: ['echo'], messages: chat.messages });
+  chat.answer(call.tool_calls[0], 'something else');
+  const reply = await ask(model, { tools: ['echo'], messages: chat.messages });
+  assert.equal(reply.content, 'CASE_FAILED');
+  assert.equal(run.status, 'failed');
+  assert.match(run.notes[0], /got "something else"/);
+});
+
+test('a missing tool waits for later turns, then fails', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ page: 'echo', expect: 'x' }] },
+    adapter,
+    'http://site'
+  );
+  const chat = conversation();
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(
+      (await ask(model, { tools: ['other'], messages: chat.messages })).content,
+      'CASE_WAIT'
+    );
+  }
+  assert.equal(
+    (await ask(model, { tools: ['other'], messages: chat.messages })).content,
+    'CASE_FAILED'
+  );
+  assert.equal(run.status, 'failed');
+  assert.equal(run.turnsEnded, 4);
+});
+
+test('a missing tool for a feature the host may lack is unsupported, not failed', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', unsupportedIfMissing: 'feature', steps: [{ server: 'ping', expect: 'pong' }] },
+    adapter,
+    'http://site'
+  );
+  const chat = conversation();
+  for (let i = 0; i < 4; i += 1) await ask(model, { tools: ['other'], messages: chat.messages });
+  assert.equal(run.status, 'unsupported');
+});
+
+test('a tool that should be gone but stays fails the case', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin({ id: 'x', steps: [{ gone: { page: 'once' } }] }, adapter, 'http://site');
+  const chat = conversation();
+  for (let i = 0; i < 4; i += 1) await ask(model, { tools: ['once'], messages: chat.messages });
+  assert.equal(run.status, 'failed');
+  assert.match(run.notes[0], /still offered/);
+});
+
+test('text the agent never received fails a seen step, after waiting', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin({ id: 'x', steps: [{ seen: 'marker-1' }] }, adapter, 'http://site');
+  const chat = conversation();
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(
+      (await ask(model, { tools: ['open'], messages: chat.messages })).content,
+      'CASE_WAIT'
+    );
+  }
+  await ask(model, { tools: ['open'], messages: chat.messages });
+  assert.equal(run.status, 'failed');
+});
+
+test('text that reaches the agent on a later turn passes a seen step', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin({ id: 'x', steps: [{ seen: 'marker-1' }] }, adapter, 'http://site');
+  const chat = conversation();
+  assert.equal(
+    (await ask(model, { tools: ['open'], messages: chat.messages })).content,
+    'CASE_WAIT'
+  );
+  chat.messages.push({ role: 'user', content: `${caseTag('x')} continue, marker-1` });
+  assert.equal(
+    (await ask(model, { tools: ['open'], messages: chat.messages })).content,
+    'CASE_DONE'
+  );
+  assert.equal(run.status, 'passed');
+});
+
+test("an open the host refused fails at the open, whatever the host's wording", async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin(
+    { id: 'x', steps: [{ open: '/a' }, { page: 'echo', expect: 'echo:hi' }] },
+    adapter,
+    'http://site'
+  );
+  const chat = conversation();
+  const open = await ask(model, { tools: ['open', 'echo'], messages: chat.messages });
+  chat.answer(open.tool_calls[0], 'The site is not allowed right now.');
+  assert.equal(
+    (await ask(model, { tools: ['open', 'echo'], messages: chat.messages })).content,
+    'CASE_FAILED'
+  );
+  assert.match(run.notes[0], /^open \/a: The site is not allowed/);
+});
+
+test("a request from an earlier case doesn't count toward the next one", async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  model.begin({ id: 'first', steps: [{ page: 'echo', expect: 'x' }] }, adapter, 'http://site');
+  const second = model.begin(
+    { id: 'second', steps: [{ page: 'echo', expect: 'echo:hi' }] },
+    adapter,
+    'http://site'
+  );
+  const stale = await ask(model, { tools: ['echo'], messages: conversation('first').messages });
+  assert.equal(stale.content, 'Conformance site');
+  assert.equal(second.index, 0);
+  assert.equal(second.pending, null);
+  const chat = conversation('second');
+  const call = await ask(model, { tools: ['echo'], messages: chat.messages });
+  chat.answer(call.tool_calls[0], 'echo:hi');
+  await ask(model, { tools: ['echo'], messages: chat.messages });
+  assert.equal(second.status, 'passed');
+});
+
+test('requests that are not part of a case get a plain answer', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin({ id: 'x', steps: [{ page: 'echo' }] }, adapter, 'http://site');
+  const reply = await ask(model, {
+    tools: [],
+    messages: [{ role: 'user', content: 'Name this chat' }],
+  });
+  assert.equal(reply.content, 'Conformance site');
+  assert.equal(run.status, null);
+});
+
+test('a streamed tool call carries its arguments and ends with [DONE]', async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  model.begin({ id: 'x', steps: [{ page: 'echo', args: { text: 'hi' } }] }, adapter, 'http://site');
+  const body = await ask(model, {
+    tools: ['echo'],
+    messages: conversation().messages,
+    stream: true,
+  });
+  const chunks = body
+    .split('\n\n')
+    .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+    .map((line) => JSON.parse(line.slice(6)));
+  const call = chunks[0].choices[0].delta.tool_calls[0];
+  assert.equal(call.function.name, 'echo');
+  assert.deepEqual(JSON.parse(call.function.arguments), { text: 'hi' });
+  assert.equal(chunks[1].choices[0].finish_reason, 'tool_calls');
+  assert.ok(body.trimEnd().endsWith('data: [DONE]'));
+});
+
+test('the page API report is read whether or not the host JSON-encodes it', () => {
+  const report = { 'window.agent': false, 'navigator.modelContext': true };
+  assert.deepEqual(parseApis(`apis:${JSON.stringify(report)}`), report);
+  assert.deepEqual(parseApis(JSON.stringify(`apis:${JSON.stringify(report)}`)), report);
+  assert.equal(parseApis('nothing here'), null);
+});
+
+test("the site's MCP servers answer tools/list and tools/call", async (t) => {
+  const site = await startSite();
+  t.after(() => site.close());
+  const rpc = async (path, method, params) =>
+    (
+      await (
+        await fetch(site.origin + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+      ).json()
+    ).result;
+  assert.equal((await rpc('/mcp', 'tools/list')).tools[0].name, 'conformance_server_ping');
+  assert.equal(
+    (await rpc('/mcp-js', 'tools/call', { name: 'conformance_script_ping' })).content[0].text,
+    'pong:script'
+  );
+  const guide = await (await fetch(`${site.origin}/.well-known/agent-guide.json`)).json();
+  assert.match(guide.sections[0].summary, /guide-marker-7f3a/);
+});

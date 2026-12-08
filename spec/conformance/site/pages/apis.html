@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Which page APIs the host offers</title>
+
+<script src="/conformance.js"></script>
+</head>
+<body>
+<h1>Which page APIs the host offers</h1>
+<p id="status">Loading</p>
+<script>
+
+conformanceRegister({
+  name: 'conformance_report_apis',
+  description: 'Reports which agent-related page APIs exist on this page, as JSON.',
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  execute: function () {
+    var dmc = document.modelContext, nmc = navigator.modelContext;
+    var report = {
+      'document.modelContext.registerTool': !!(dmc && typeof dmc.registerTool === 'function'),
+      'navigator.modelContext': !!nmc,
+      'window.agent': typeof window.agent === 'object' && window.agent !== null,
+      'window.agent.mcp.register': !!(window.agent && window.agent.mcp && typeof window.agent.mcp.register === 'function'),
+      'window.agent.run': !!(window.agent && typeof window.agent.run === 'function'),
+      'window.agent.chat.open': !!(window.agent && window.agent.chat && typeof window.agent.chat.open === 'function'),
+      'window.agent.browser (reach outside the document)': !!(window.agent && window.agent.browser),
+      'window.agent.tabs (reach outside the document)': !!(window.agent && (window.agent.tabs || (window.agent.browser && window.agent.browser.tabs))),
+      'LanguageModel': typeof window.LanguageModel !== 'undefined',
+      'window.ai': typeof window.ai !== 'undefined'
+    };
+    return 'apis:' + JSON.stringify(report);
+  }
+}).then(function () { conformanceStatus('Registered conformance_report_apis'); },
+        function (e) { conformanceStatus('Failed: ' + e.message); });
+</script>
+</body>
+</html>

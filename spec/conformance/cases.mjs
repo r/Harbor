@@ -1,0 +1,78 @@
+// The conformance cases, written once for every host. Each step is one thing
+// the agent does or checks; a host's adapter turns "open a page", "a page's
+// tool" and "the site server's tool" into the names that host gives goose.
+//
+// Steps:
+//   { open: path }                     open a page on the site
+//   { page: tool, args?, expect }      call a tool the open page registered
+//   { server: tool, args?, expect }    call a tool from the site's own MCP server
+//   { gone: { page: tool } }           the tool must no longer be offered
+//   { seen: text }                     the agent must have received this text somewhere
+//   { report: tool }                   call a page tool and record its JSON answer, unjudged
+//
+// A step whose tool never appears fails the case, unless the case names the
+// feature it depends on in `unsupportedIfMissing`: then the host just doesn't
+// offer that feature, which the matrix reports as unsupported, not failed.
+
+export const CASES = [
+  {
+    id: 'webmcp-call',
+    title: 'A page registers a WebMCP tool and the agent calls it',
+    steps: [
+      { open: '/webmcp.html' },
+      { page: 'conformance_echo', args: { text: 'hello' }, expect: 'echo:hello' },
+    ],
+  },
+  {
+    id: 'webmcp-error',
+    title: "A page tool's thrown error reaches the agent",
+    steps: [{ open: '/webmcp.html' }, { page: 'conformance_fail', expect: 'boom-from-page' }],
+  },
+  {
+    id: 'webmcp-remove',
+    title: 'A tool removed with its AbortSignal stops being offered',
+    steps: [
+      { open: '/once.html' },
+      { page: 'conformance_once', expect: 'once:done' },
+      { gone: { page: 'conformance_once' } },
+    ],
+  },
+  {
+    id: 'navigation',
+    title: "Navigating drops the old page's tools and offers the new page's",
+    steps: [
+      { open: '/nav-a.html' },
+      { page: 'conformance_nav_a', expect: 'nav:a' },
+      { open: '/nav-b.html' },
+      { page: 'conformance_nav_b', expect: 'nav:b' },
+      { gone: { page: 'conformance_nav_a' } },
+    ],
+  },
+  {
+    id: 'site-server-link',
+    title: 'A page names its site\'s MCP server with <link rel="mcp-server">',
+    unsupportedIfMissing: '<link rel="mcp-server">',
+    steps: [{ open: '/link.html' }, { server: 'conformance_server_ping', expect: 'pong:link' }],
+  },
+  {
+    id: 'site-server-script',
+    title: "A page registers its site's MCP server with window.agent.mcp.register()",
+    unsupportedIfMissing: 'window.agent.mcp.register()',
+    steps: [
+      { open: '/register.html' },
+      { server: 'conformance_script_ping', expect: 'pong:script' },
+    ],
+  },
+  {
+    id: 'agent-guide',
+    title: "The site's /.well-known/agent-guide.json reaches the agent",
+    unsupportedIfMissing: '/.well-known/agent-guide.json',
+    steps: [{ open: '/' }, { seen: 'guide-marker-7f3a' }],
+  },
+  {
+    id: 'page-apis',
+    title: 'Which agent-related page APIs the host offers',
+    informational: true,
+    steps: [{ open: '/apis.html' }, { report: 'conformance_report_apis' }],
+  },
+];

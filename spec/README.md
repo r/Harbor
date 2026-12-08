@@ -268,6 +268,7 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 | **[Full Explainer](explainer.md)** | Complete specification with Web IDL |
 | **[Security & Privacy](security-privacy.md)** | Threat model and mitigations |
 | **[Examples](examples/)** | Working code examples |
+| **[Conformance](conformance/)** | Checks which parts of the contract a host (Harbor, Skink, …) keeps, with a test site and a scripted model |
 
 ---
 
@@ -276,6 +277,7 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 | Implementation | Platform | Status |
 |----------------|----------|--------|
 | **[Harbor](../)** | Firefox, Chrome | Working implementation |
+| **[Skink](https://github.com/samuelcole/goose/tree/skink)** | Desktop app (built on goose) | WebMCP and site MCP servers; `window.agent` and Harbor's Prompt API not yet. See [conformance results](conformance/#results). |
 
 ---
 

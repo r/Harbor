@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "site": {
+    "name": "Conformance site",
+    "description": "Test pages for checking what a host offers sites."
+  },
+  "sections": [
+    {
+      "id": "webmcp",
+      "title": "WebMCP tools",
+      "url": "/webmcp.html",
+      "summary": "A page that registers conformance_echo and conformance_fail. Marker: guide-marker-7f3a."
+    }
+  ],
+  "workflows": []
+}
