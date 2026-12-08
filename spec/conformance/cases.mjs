@@ -75,6 +75,25 @@ export const CASES = [
     steps: [{ open: '/' }, { seen: 'guide-marker-7f3a' }],
   },
   {
+    id: 'agent-capabilities',
+    title: 'window.agent.capabilities() reports the API version, features and scopes',
+    unsupportedIfMissing: 'window.agent',
+    steps: [{ open: '/agent.html' }, { page: 'conformance_agent_capabilities', expect: 'caps:ok' }],
+  },
+  {
+    // The runner plays the person and grants the request, so the answers it
+    // checks are the ones a granted site should see.
+    id: 'agent-permissions',
+    title: 'A page asks for a scope with requestPermissions() and sees it in permissions.list()',
+    unsupportedIfMissing: 'window.agent.requestPermissions()',
+    steps: [
+      { open: '/agent.html' },
+      { page: 'conformance_agent_malformed', expect: 'malformed:TypeError' },
+      { page: 'conformance_agent_request', expect: 'perm:granted' },
+      { page: 'conformance_agent_list', expect: 'list:granted' },
+    ],
+  },
+  {
     id: 'page-apis',
     title: 'Which agent-related page APIs the host offers',
     steps: [{ open: '/apis.html' }, { report: 'conformance_report_apis' }],
