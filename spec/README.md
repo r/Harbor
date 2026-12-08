@@ -98,14 +98,14 @@ The user experience looks like:
 ┌────────────────────────────────────────────────┐
 │  example.com wants to:                         │
 │                                                │
-│  🤖 Generate text using AI                     │
-│  🔧 Use the following tools:                   │
-│     ☑ brave-search/search                      │
-│     ☑ memory/save                              │
+│  Use AI with tool calling                      │
+│  Use your tools:                               │
+│     [x] brave-search/search                    │
+│     [x] memory/save                            │
 │                                                │
 │  "To help you research this topic"             │
 │                                                │
-│  ○ Allow once    ● Always allow                │
+│  ( ) Allow once    (*) Always allow            │
 │                                                │
 │  [ Deny ]                    [ Allow ]         │
 └────────────────────────────────────────────────┘
@@ -127,7 +127,7 @@ const session = await LanguageModel.create({
 ```javascript
 // Choose your tools: request only the scopes you need
 await window.agent.requestPermissions({
-  scopes: ['model:tools', 'mcp:tools.list', 'mcp:tools.call'],
+  scopes: ['model:prompt', 'model:tools', 'mcp:tools.list', 'mcp:tools.call'],
   tools: ['brave-search/search', 'memory/save'],  // pick exactly which tools
   reason: 'Research assistant needs search access'
 });
@@ -277,7 +277,7 @@ await window.agent.chat.open();  // Opens user's AI chatbot
 | Implementation | Platform | Status |
 |----------------|----------|--------|
 | **[Harbor](../)** | Firefox, Chrome | Working implementation. See [conformance results](conformance/#results). |
-| **[Skink](https://github.com/samuelcole/goose/tree/skink)** | Desktop app (built on goose) | WebMCP and site MCP servers; `window.agent` and Harbor's Prompt API not yet. See [conformance results](conformance/#results). |
+| **[Skink](https://github.com/samuelcole/goose/tree/skink)** | Desktop app (built on goose) | WebMCP and site MCP servers; `window.agent` not yet. `LanguageModel` is available already, from Chromium, not from Skink itself. See [conformance results](conformance/#results). |
 
 ---
 

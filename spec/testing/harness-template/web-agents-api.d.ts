@@ -157,16 +157,15 @@ interface AgentRunOptions {
 }
 
 type RunEvent =
-  | { type: 'status'; message: string }
-  | { type: 'tool_call'; tool: string; args: unknown }
-  | { type: 'tool_result'; tool: string; result: unknown; error?: ApiError }
-  | { type: 'token'; token: string }
-  | { type: 'final'; output: string; citations?: unknown[] }
+  | { type: 'thinking'; content: string }
+  | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; tool: string; result: unknown }
+  | { type: 'final'; output: string }
   | { type: 'error'; error: ApiError };
 
 /**
  * One typed action in agent.requestCapabilities(). There is no 'tool.call'
- * action: a session can no longer get tool access (HBR-183). A page reaches
+ * action: a session can no longer get tool access at all. A page reaches
  * its own tools through document.modelContext, and the person's installed
  * tools only through agent.run() or agent.chat.open().
  */
@@ -186,6 +185,30 @@ interface AgentSession {
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): AsyncIterable<string>;
   terminate(): Promise<void>;
+}
+
+/** window.agent.capabilities()'s return shape (extension/src/page-api/injected.ts). Synchronous. */
+interface AgentCapabilities {
+  apiVersion: string;
+  features: {
+    textGeneration: boolean;
+    toolCalling: boolean;
+    toolAccess: boolean;
+    browserInteraction: boolean;
+    browserControl: boolean;
+  };
+  surfaces: {
+    languageModel: boolean;
+    writingAssistance: boolean;
+    run: boolean;
+    browser: { activeTab: boolean; tabs: boolean; navigate: boolean; fetch: boolean };
+    mcp: boolean;
+    chat: boolean;
+    sessions: boolean;
+    modelContext: boolean;
+  };
+  /** Every scope Harbor defines, not just the ones this origin currently holds. */
+  scopes: PermissionScope[];
 }
 
 declare global {
@@ -257,8 +280,10 @@ declare global {
         reason?: string;
       }): Promise<AgentSession>;
       permissions: { list(): Promise<PermissionStatus> };
+      /** Synchronous. The recommended way to feature-detect before making other calls. */
+      capabilities(): AgentCapabilities;
       // No `tools` namespace: agent.tools.list()/call() are gone, with no
-      // alias (HBR-183).
+      // alias.
       run(options: AgentRunOptions): AsyncIterable<RunEvent>;
       browser?: unknown;
       sessions?: unknown;

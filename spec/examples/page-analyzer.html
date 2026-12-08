@@ -149,7 +149,7 @@
   </style>
 </head>
 <body>
-  <h1>📄 Page Analyzer</h1>
+  <h1>Page Analyzer</h1>
   <p class="subtitle">Read and analyze the content of your current browser tab</p>
   
   <div class="card">
@@ -162,10 +162,10 @@
   <div class="card">
     <h2>Actions</h2>
     <div class="actions">
-      <button id="read" class="primary">📖 Read Tab</button>
-      <button id="summarize" class="secondary" disabled>📝 Summarize</button>
-      <button id="extract" class="secondary" disabled>🔑 Key Points</button>
-      <button id="sentiment" class="secondary" disabled>😊 Sentiment</button>
+      <button id="read" class="primary">Read Tab</button>
+      <button id="summarize" class="secondary" disabled>Summarize</button>
+      <button id="extract" class="secondary" disabled>Key Points</button>
+      <button id="sentiment" class="secondary" disabled>Sentiment</button>
     </div>
   </div>
   
@@ -218,13 +218,13 @@
         
         tabInfoEl.innerHTML = `
           <div class="tab-info">
-            <div class="tab-icon">📄</div>
+            <div class="tab-icon">Tab</div>
             <div class="tab-details">
               <div class="tab-title">${escapeHtml(tabContent.title)}</div>
               <div class="tab-url">${escapeHtml(tabContent.url)}</div>
               <div class="tab-stats">
-                <span>📊 ${wordCount.toLocaleString()} words</span>
-                <span>📝 ${charCount.toLocaleString()} characters</span>
+                <span>${wordCount.toLocaleString()} words</span>
+                <span>${charCount.toLocaleString()} characters</span>
               </div>
             </div>
           </div>

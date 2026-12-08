@@ -34,7 +34,7 @@ This document describes the security and privacy aspects of the Web Agent API sp
 | User data (browsing) | Origin isolation, permission gates |
 | AI resources | Rate limiting, budget controls |
 | Tool access | Allowlisting, per-call validation |
-| Credentials | Encrypted storage, restricted file permissions |
+| Credentials | Stored in the browser's own extension storage (`storage.local`, `harbor_server_secrets`), alongside Harbor's other local data — Harbor doesn't separately encrypt them |
 
 ---
 
@@ -218,17 +218,19 @@ When using cloud providers (OpenAI, Anthropic), data leaves the machine:
 
 ### Logging Policy
 
-Implementations SHOULD NOT log:
+Harbor's own debug/console logging does not include:
 - Prompt content
 - AI responses
 - Tool arguments
 - Tool results
 - Page content from `activeTab.readability()`
 
-Implementations MAY log metadata for debugging:
+Console logs MAY include metadata for debugging:
 - Tool names (not arguments)
 - Error codes (not details)
 - Timing information
+
+This is separate from the **agent turn record** Harbor keeps for the person's own review — see [Data Retained](#data-retained), below. That record is not a debug log: it exists so the person can see, in the sidebar's activity feed, what a site asked their own agent to do, including while the page that started it is gone or the turn was never shown.
 
 ---
 
@@ -238,20 +240,23 @@ Implementations MAY log metadata for debugging:
 
 | Data | Location | Duration | Purpose |
 |------|----------|----------|---------|
-| Permission grants | Extension storage | Until revoked | Remember user choices |
-| Tool allowlists | Extension storage | Until revoked | Access control |
-| Server configs | Local filesystem | Until removed | MCP server management |
+| Permission grants | Extension storage (`storage.local`, `harbor_origin_permissions`) | Until revoked | Remember user choices |
+| Tool allowlists | Extension storage (part of `harbor_origin_permissions`) | Until revoked | Access control |
+| Server configs and credentials | Extension storage (`harbor_mcp_servers`, `harbor_server_secrets`) | Until removed | MCP server management |
+| Agent turn records, kept only when the person's own agent (not Harbor's built-in model) answers a `LanguageModel`, `agent.sessions` or `agent.run` turn: site origin, which API started the turn, the prompt (truncated to 4,000 characters), each tool call's title and kind (not its arguments or result), and how the turn ended | Extension storage (`storage.local`, `harbor_agent_turns`) | Newest 200 turns; oldest drop as new ones are recorded | The sidebar's activity feed, so the person can see what a site asked their agent to do |
+| Policy audit records: origin, the typed action, resource identifiers (server/tool/host/path — not tool arguments or results), the decision and its reason, information-flow labels | In-memory ring buffer (default capacity 5,000 records) | Until the buffer rolls over, or the background page restarts | The activity feed, the "Why?" trace, and the watchdog's rolling stats |
 
 ### Data NOT Retained
 
 | Data | Reason |
 |------|--------|
-| Prompts | Privacy - user content |
 | AI responses | Privacy - could contain sensitive info |
 | Tool call arguments | Privacy - could contain credentials |
 | Tool results | Privacy - could contain private data |
 | Active tab content | Privacy - user browsing data |
 | Conversation history | Privacy - destroyed with session |
+
+The prompt sent to the person's own agent is the one exception: it is kept, truncated, in the agent turn record above, for the person's own activity feed — not sent anywhere else, and not part of Harbor's own debug logging (see [Logging Policy](#logging-policy), above).
 
 ### Third-Party Data Sharing
 
@@ -306,8 +311,8 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 |--------|------------|
 | Infinite tool loops | `maxToolCalls` limit (default: 5) |
 | Denial of service | Rate limiting per origin |
-| Concurrent abuse | Max 2 concurrent requests per origin |
-| Slow tool calls | 30-second timeout per tool call |
+| Concurrent abuse | At most 2 live agent processes per origin at once (`agent.run()` while running, plus a `LanguageModel` session for its whole life, counted together), when the person's own agent is selected over ACP (`extension/src/page-api/acp-agent-limits.ts`) |
+| Slow tool calls | Timeouts per call: 60 seconds for a page's own tools (`extension/src/mcp/page-tools.ts`), 120 seconds for an installed MCP tool reached through the native bridge (`extension/src/llm/native-bridge.ts`) |
 
 ### Against Data Exfiltration
 
@@ -334,7 +339,7 @@ This spec assumes the model will sometimes be tricked. The defense is scope, not
 
 When building applications with Harbor APIs:
 
-### ✅ Do
+### Do
 
 - Request only the permissions you need
 - Provide a clear `reason` in permission requests
@@ -343,7 +348,7 @@ When building applications with Harbor APIs:
 - Destroy sessions when done
 - Use `AbortSignal` for cancellable operations
 
-### ❌ Don't
+### Don't
 
 - Request all permissions upfront "just in case"
 - Include sensitive data in prompts without user awareness
@@ -368,6 +373,4 @@ Report implementation-specific vulnerabilities to the relevant implementation ma
 ---
 
 **Author**: Raffi Krikorian
-
-*Last updated: January 2026*
 

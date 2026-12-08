@@ -81,7 +81,7 @@
   </style>
 </head>
 <body>
-  <h1>💬 Web Agent API: Basic Chat</h1>
+  <h1>Web Agent API: Basic Chat</h1>
   
   <div id="status" class="status unavailable">
     Checking Web Agent API availability...
@@ -110,7 +110,7 @@
     // Initialize
     async function init() {
       if (!window.agent) {
-        statusEl.textContent = '❌ Web Agent API not available';
+        statusEl.textContent = 'Web Agent API not available';
         return;
       }
 
@@ -122,16 +122,16 @@
         });
 
         statusEl.className = 'status available';
-        statusEl.textContent = '✓ Web Agent API connected';
+        statusEl.textContent = 'Web Agent API connected';
         inputEl.disabled = false;
         sendBtn.disabled = false;
         inputEl.focus();
       } catch (err) {
         if (err?.name === 'NotAllowedError') {
-          statusEl.textContent = '❌ Permission denied';
+          statusEl.textContent = 'Permission denied';
           return;
         }
-        statusEl.textContent = '❌ Error: ' + err.message;
+        statusEl.textContent = 'Error: ' + err.message;
       }
     }
     

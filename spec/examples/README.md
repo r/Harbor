@@ -7,7 +7,7 @@ Working examples demonstrating the Web Agent API (`LanguageModel` and `window.ag
 | Example | Description | Permissions Used |
 |---------|-------------|------------------|
 | [basic-chat.html](./basic-chat.html) | Simple chat interface with streaming | `model:prompt` |
-| [agent-with-tools.html](./agent-with-tools.html) | Agent task runner with MCP tools | `model:tools`, `mcp:tools.list`, `mcp:tools.call` |
+| [agent-with-tools.html](./agent-with-tools.html) | Agent task runner with MCP tools | `model:prompt`, `model:tools`, `mcp:tools.list`, `mcp:tools.call` |
 | [page-analyzer.html](./page-analyzer.html) | Analyze current tab content | `model:prompt`, `browser:activeTab.read` |
 
 ## Running the Examples
@@ -66,7 +66,7 @@ const response = await session.prompt('Hello');
 
 // Streaming — a ReadableStream yielding plain string deltas (Prompt API compatible).
 for await (const chunk of session.promptStreaming('Hello')) {
-  process.stdout.write(chunk);
+  document.body.textContent += chunk;
 }
 
 // Clean up
