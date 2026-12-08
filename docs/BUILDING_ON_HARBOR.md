@@ -18,7 +18,7 @@ If you're just looking for the API reference, read [`WEB_AGENTS_API.md`](./WEB_A
 | A page that can drive itself or a spawned tab | `WEB_AGENTS_API.md` § *Browser APIs* | `demo/web-agent-control/` |
 | A background "Hermes-style" assistant | This doc, § *Hermes pattern* | `AGENTIC_BROWSER_ROADMAP.md` Phase C |
 | An agentic browser product | This doc, § *Agentic browser pattern* | `AGENTIC_BROWSER_ROADMAP.md` Phase D |
-| A non-browser local AI app | This doc, § *Non-browser consumers* | `bridge-rs/` and `bridge-ts/` |
+| A non-browser local AI app | This doc, § *Non-browser consumers* | `bridge-rs/` |
 
 ---
 
@@ -235,13 +235,11 @@ The agent decides how to get there: its own tools, memory, and whatever other si
 
 ### What ships today
 
-`bridge-rs` is a working local broker. It speaks length-prefixed JSON over native messaging to the Harbor extension. It connects to providers, hosts native MCP servers, manages OAuth.
-
-`bridge-ts/` is a TypeScript scaffold that knows the message protocol.
+`bridge-rs` is a working local broker. It speaks length-prefixed JSON over native messaging to the Harbor extension. It connects to LLM providers, runs JS MCP servers sandboxed in its own QuickJS engine (not as `npx`/`uvx`/Docker subprocesses — there's no native/stdio MCP client), and manages OAuth.
 
 ### What's missing
 
-A documented, stable **local socket / WebSocket / HTTP** surface so non-extension clients can connect. Native messaging is browser-extension-only.
+A documented, stable **local socket / WebSocket / HTTP** surface so non-extension clients can connect. Native messaging is browser-extension-only. The bridge does have an HTTP/WebSocket mode today (`harbor-bridge --http-server`, used by the Safari build) and a Unix socket (`~/.harbor/agent.sock`, used by `AGENT_REACHES_TABS.md`'s outside-agent path) — but neither is a stable, documented surface for third-party clients to build on; treat them as internal until that changes. The HTTP mode in particular accepts requests from any web origin, so run it only while you need it, not while browsing untrusted sites.
 
 ### What we want (Phase E)
 
@@ -272,7 +270,7 @@ Real products mix these. Examples:
 
 - **"Just give me cross-origin DOM access."** No. The same-tab and spawn-and-control models are deliberate. The escape hatch is Phase D (designated extension-driver), not loosening the page model.
 - **"Just put my keys in Harbor and let my page use them."** Permissions are per-origin. If you want a key only your site uses, the user adds it to Harbor and grants your origin `model:prompt`. The key never leaves the bridge.
-- **"Make `agent.run` accept any tool list."** It already does (the `tools` option). The router is a default; pass an explicit list and it's bypassed.
+- **"Make `agent.run` accept any tool list."** It doesn't today — `agent.run()` takes `{ task, maxToolCalls, systemPrompt }` and always offers every tool the origin was granted, plus the site's own; a page can't narrow that list for a single run.
 - **"Why can't my page register a background agent?"** Because then any page could install a persistent process on the user's behalf. Background agents are an extension-side concept, with extension-grade trust.
 
 ---

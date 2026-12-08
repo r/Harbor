@@ -6,7 +6,7 @@ A JavaScript MCP server is plain JS that speaks MCP's JSON-RPC over `MCP.readLin
 
 - **Lower barrier to entry** — no compilation step, familiar language
 - **Faster iteration** — bundle and deploy JS without a build toolchain
-- **Capability-gated** — the bridge decides what the script can reach, not the script itself
+- **Capability-gated, mostly** — the bridge decides what the script can reach for most things; `MCP.requestHost('http.get', ...)` is the one exception, open to every JS server regardless of its declared capabilities (see below)
 
 ## Where it runs
 
@@ -44,7 +44,12 @@ MCP.writeLine(JSON.stringify(response));
 
 #### `MCP.requestHost(method: string, params?: object): Promise<unknown>`
 
-Asks the Harbor extension to do something the sandbox can't do itself — today that's a small set of browser-capture host methods (e.g. `browser.capturePage`, `http.get`). The call carries the request's origin/tab context so the extension can apply its own permission checks. Most servers never need this.
+Asks the Harbor extension to do something the sandbox can't do itself. Two different gates apply, depending on the method:
+
+- `browser.capturePage`, `browser.getCookies`, `browser.loginThenCapture`, `browser.ensureLogin` — browser-capture methods. The extension checks the call's origin and only answers these from the Harbor sidebar/Tool Tester.
+- `http.get` — a GET request run from the extension instead of the sandbox. This one is open to **any** JS server: there's no origin check and no tie to the manifest's declared `capabilities.network.hosts`. It only requires an `https://` URL and sends no cookies.
+
+Most servers never need this.
 
 ### `fetch(url, options)` — gated fetch
 
@@ -330,8 +335,8 @@ module.exports = {
 
 ### Common Errors
 
-**"Network access denied"** or a `fetch` that silently has no effect
-- Check that `capabilities.network.hosts` is non-empty in the manifest
+**`ReferenceError: fetch is not defined`**
+- `fetch` is only defined at all when `capabilities.network.hosts` is non-empty in the manifest. There's no separate "access denied" error — with an empty or missing list, `fetch` simply doesn't exist.
 
 **"JS server failed to initialize within timeout"**
 - Only applies to the builtin-worker fallback below — check for a syntax error in the bundled code

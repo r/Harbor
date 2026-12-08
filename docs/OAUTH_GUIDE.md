@@ -68,11 +68,17 @@ Harbor can handle OAuth flows on behalf of MCP servers, so users don't need to c
 
 ### When Do I Need OAuth?
 
-You need to sign in via OAuth when installing an MCP server whose manifest includes an `oauth` section — for example, the bundled Gmail server.
+You need to sign in via OAuth when installing an MCP server whose manifest includes an `oauth` section — today that means the bundled Gmail server, installed from the Directory's bundled-server card.
+
+### Before you install: Google credentials
+
+Google OAuth needs a client ID/secret configured first — Harbor doesn't ship its own. Open Settings → **App credentials** and enter a Google Client ID/secret before installing Gmail (see [For Developers Setting Up Harbor](#for-developers-setting-up-harbor) for where to get one). Without this, installing fails with "OAuth provider 'google' is not configured".
 
 ### How It Happens
 
-There's no separate "Authorize" step you click through: when you click **Install** on a server that declares `oauth`, Harbor opens a sign-in tab for you automatically (Google or GitHub, whichever the server needs). Sign in, grant the requested scopes, and the tab closes back to Harbor, which finishes installing the server.
+There's no separate "Authorize" step you click through: click **Install** on the Gmail card in the Directory, and Harbor opens a sign-in tab for you automatically. Sign in, grant the requested scopes, and the tab closes back to Harbor, which finishes installing the server.
+
+This only works for the Directory's bundled Gmail card today. Installing an `oauth`-declaring server from a URL or a dropped file doesn't start a sign-in flow — it either refuses the install (if you're not already signed in) or installs the server in a degraded, tokenless state. Build your own OAuth server as a bundled Directory card, or wait for that path to be supported generally.
 
 ### Removing Your Sign-In
 
@@ -90,16 +96,20 @@ If you're building Harbor from source or deploying it, you'll need to configure 
 
 ### Quick Setup
 
-The bridge (`bridge-rs`, a native process, not the `npm run build` extension bundle) reads OAuth credentials from its process environment at startup — `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` and the GitHub equivalents (`bridge-rs/src/oauth/mod.rs`). `config/oauth.env.example` documents the variable names; nothing currently loads that file automatically, so export them yourself before starting the bridge, for example:
+The sidebar's Settings → **App credentials** panel is the reliable way to set OAuth credentials (see [Runtime Overrides](#runtime-overrides-for-end-users) below) — it works no matter how the bridge was started, and takes effect immediately.
+
+Exporting env vars works too, but only if they reach the same process the browser launches. The bridge (`bridge-rs`, a native process, not the `npm run build` extension bundle) reads OAuth credentials from its process environment at startup — `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` and the GitHub equivalents (`bridge-rs/src/oauth/mod.rs`). Firefox and Chrome launch the bridge binary themselves as a native-messaging host; a `cargo run` in your own terminal starts a *different* process that the browser never talks to. So export the vars in the shell you launch the browser from, for example:
 
 ```bash
 cp config/oauth.env.example config/oauth.env
 # edit config/oauth.env with your credentials, then:
 set -a; source config/oauth.env; set +a
-cd bridge-rs && cargo run --release
+firefox   # or your browser's launch command
 ```
 
-Env vars set this way take precedence over anything saved through the sidebar (below).
+`config/oauth.env.example` documents the variable names; nothing loads that file automatically. Env vars are read once, at the bridge's startup, and only take precedence over the sidebar's saved credentials until the bridge next restarts — saving through the sidebar replaces the in-memory credentials immediately, so it wins from that point on, even with the env vars still set.
+
+For Safari, which doesn't launch the bridge for you, export the vars before you start it yourself: `set -a; source config/oauth.env; set +a; harbor-bridge --http-server`. See the warning about `--http-server` under [OAuth Callback Port](#oauth-callback-port) below.
 
 ### Google OAuth Setup
 
@@ -128,7 +138,7 @@ HARBOR_GOOGLE_CLIENT_SECRET="your-client-secret"
 3. Fill in:
    - Application name: Harbor
    - Homepage URL: `https://github.com/r/harbor`
-   - Authorization callback URL: `http://localhost:8765/oauth/callback`
+   - Authorization callback URL: `http://127.0.0.1:8765/oauth/callback`
 4. Copy Client ID and generate a Client Secret:
 
 ```bash
@@ -140,11 +150,13 @@ HARBOR_GITHUB_CLIENT_SECRET="your-client-secret"
 
 ### OAuth Callback Port
 
-Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — there's no env var the bridge reads for it, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
+Harbor's OAuth callback server always listens on `127.0.0.1:8765`, at `/oauth/callback` (`bridge-rs/src/oauth/server.rs`, `flow.rs`). The port isn't configurable today — `config/oauth.env.example`'s `HARBOR_OAUTH_CALLBACK_PORT` variable is nothing the bridge reads, so if something else on your machine holds port 8765, free it rather than trying to redirect Harbor to another one.
+
+**A separate warning, if you run `harbor-bridge --http-server` (the Safari build's mode):** that mode accepts requests, including `oauth.get_tokens`, from any web origin, not just the extension. Run it only while you need it, and not while browsing untrusted sites.
 
 ### Runtime Overrides (for end users)
 
-End users don't edit env files. The sidebar's Settings → **App credentials** panel has a Client ID / Client secret form per provider; saving it calls `oauth.set_credentials`, which writes `~/.harbor/oauth_credentials.json` and takes effect immediately, no rebuild or restart needed. A developer's env vars (above) still take precedence over whatever's in that file. (Harbor's OAuth *tokens* — `~/.harbor/oauth_tokens.json` — do get mode 600; the credentials file doesn't yet.)
+End users don't edit env files. The sidebar's Settings → **App credentials** panel has a Client ID / Client secret form per provider; saving it calls `oauth.set_credentials`, which writes `~/.harbor/oauth_credentials.json` and takes effect immediately, no rebuild or restart needed. A developer's env vars only win if they were set before the bridge's current run started; saving in the sidebar replaces the in-memory credentials right away and wins from then on, even with those env vars still exported. (Harbor's OAuth *tokens* — `~/.harbor/oauth_tokens.json` — do get mode 600; the credentials file doesn't yet.)
 
 ---
 
@@ -179,9 +191,8 @@ If your server needs OAuth, add an `oauth` section to your manifest:
 
 ### Using OAuth Tokens
 
-Harbor injects the access token as an environment variable:
+Harbor injects the access token as an environment variable. This only works for a **JS** server — WASM servers get no OAuth support at all (they run with an empty environment):
 
-**JavaScript:**
 ```javascript
 const token = process.env.GMAIL_ACCESS_TOKEN;
 
@@ -190,12 +201,6 @@ const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/mes
     'Authorization': `Bearer ${token}`
   }
 });
-```
-
-**Rust/WASM:**
-```rust
-let token = std::env::var("GMAIL_ACCESS_TOKEN")?;
-// Use token in HTTP requests
 ```
 
 ### OAuth Manifest Options
@@ -207,7 +212,7 @@ This is the full shape (`McpServerOAuth`, `extension/src/wasm/types.ts`) — the
 | `provider` | string | Yes | `"google"` or `"github"` — the only two implemented (see [Supported Providers](#supported-providers)) |
 | `scopes` | string[] | Yes | OAuth scopes to request |
 | `tokenEnvVar` | string | Yes | Env var name the access token is injected under |
-| `refreshTokenEnvVar` | string | No | Env var name for the refresh token |
+| `refreshTokenEnvVar` | string | No | Declared for completeness; destructured but never used — Harbor doesn't currently inject a refresh token through it |
 
 ### Token Refresh
 
@@ -238,15 +243,15 @@ async function callApi() {
 Harbor doesn't have OAuth credentials for this provider.
 
 **Solutions:**
-1. As an end user: open the sidebar's Settings → **App credentials** and enter a Client ID/secret for the provider.
-2. As a developer running from source: export `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` (or the GitHub equivalents) in the bridge's environment before starting it, and restart the bridge.
+1. As an end user: open the sidebar's Settings → **App credentials** and enter a Client ID/secret for the provider. This takes effect immediately.
+2. As a developer running from source: export `HARBOR_GOOGLE_CLIENT_ID`/`HARBOR_GOOGLE_CLIENT_SECRET` (or the GitHub equivalents) in the shell you launch the browser from, then relaunch the browser so it starts a fresh bridge process with those vars set (see [Quick Setup](#quick-setup) above).
 
 ### "Invalid redirect URI"
 
 The OAuth callback URL doesn't match what's configured in the provider.
 
 **Solutions:**
-1. Ensure your OAuth app's callback URL is exactly `http://localhost:8765/oauth/callback` — this is the same path for every provider, including GitHub.
+1. Ensure your OAuth app's callback URL is exactly `http://127.0.0.1:8765/oauth/callback` — this is the same path for every provider, including GitHub.
 
 ### "Port already in use" during OAuth
 
@@ -263,7 +268,7 @@ Usually Harbor refreshes tokens automatically, but sometimes:
 - Provider revoked the token
 
 **Solutions:**
-1. Remove the server's stored connection and reinstall it, to go through sign-in again
+1. Uninstalling and reinstalling the server does *not* force a new sign-in: removal doesn't touch stored tokens, and `oauth.status` still reports you as authenticated on reinstall. To force a real re-auth, quit Harbor's bridge, delete the server's entry from `~/.harbor/oauth_tokens.json`, then reinstall the server.
 2. Check if the app still has access in the provider's settings
 
 ### "Unverified app" warning (Google)
@@ -288,7 +293,9 @@ Google shows this warning for OAuth apps that haven't completed verification.
 
 4. **WASM Servers**: OAuth is not supported for WASM MCP servers. Use JavaScript servers for OAuth-requiring integrations.
 
-5. **Token Storage**: Tokens are stored in `~/.harbor/oauth_tokens.json` with file permissions set to 600. This may not be sufficient for all security requirements.
+5. **Token Storage**: Tokens are stored in `~/.harbor/oauth_tokens.json` with file permissions set to 600; `oauth_credentials.json` isn't restricted to the owner yet. This may not be sufficient for all security requirements.
+
+6. **No Revocation on Removal**: Uninstalling a server doesn't revoke or delete its stored tokens. Use the provider's own settings page (above) or delete the entry from `~/.harbor/oauth_tokens.json` directly.
 
 ---
 

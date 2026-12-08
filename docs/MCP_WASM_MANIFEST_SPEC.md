@@ -27,9 +27,12 @@ It can also be zipped (`.zip` or `.mcp.zip`) for upload or URL install; Harbor f
   "name": "mcp-time",
   "version": "1.0.0",
   "description": "Get current time information",
+  "runtime": "wasm",
   "moduleUrl": "server.wasm"
 }
 ```
+
+`runtime: "wasm"` is required for a Directory URL or zip install — see [MCP_MANIFEST_SPEC.md](./MCP_MANIFEST_SPEC.md#root-fields).
 
 ## Full Example
 
@@ -43,6 +46,7 @@ It can also be zipped (`.zip` or `.mcp.zip`) for upload or URL install; Harbor f
   "author": { "name": "Jane Developer", "url": "https://github.com/jane" },
   "license": "MIT",
 
+  "runtime": "wasm",
   "moduleUrl": "server.wasm",
 
   "tools": [
@@ -67,7 +71,7 @@ It can also be zipped (`.zip` or `.mcp.zip`) for upload or URL install; Harbor f
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `moduleUrl` (alias `wasmUrl`) | string | One of | URL/path to the `.wasm` file, resolved relative to the manifest |
+| `moduleUrl` (alias `wasmUrl`) | string | One of | URL/path to the `.wasm` file, resolved relative to the manifest — but only for a Directory URL/zip install, which normalizes either name to `moduleBytesBase64` before storing. A raw manifest uploaded through the sidebar's **+ File** keeps whichever name you used; the WASM session only reads `moduleUrl`/`moduleBytesBase64`, so a manifest with only `wasmUrl`/`wasmBase64` falls to the stub there. Prefer `moduleUrl`/`moduleBytesBase64` unless you know the install goes through the Directory loader. |
 | `moduleBytesBase64` (alias `wasmBase64`) | string | these | Base64-encoded module bytes, embedded in the manifest |
 | `entrypoint` | string | No | Filename hint Harbor uses to find the module inside a zip, when `moduleUrl`/`wasmUrl` isn't given |
 
@@ -107,6 +111,7 @@ There is currently no capability model enforced for WASM servers: a WASM module 
   "name": "calculator",
   "version": "1.0.0",
   "description": "Math operations",
+  "runtime": "wasm",
   "moduleUrl": "calculator.wasm",
   "tools": [
     { "name": "calculate", "description": "Evaluate math expression" }

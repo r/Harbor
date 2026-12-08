@@ -8,10 +8,13 @@ Harbor doesn't install servers from a package registry (no npm/PyPI/Docker/binar
 
 ## How a server gets installed
 
-- **Directory page** (`extension/src/directory.html`) — one-click install of the servers Harbor bundles, plus a URL field and a drag-and-drop/file-picker for `.json`, `.mcp.json` and `.zip`/`.mcp.zip` files.
-- **Sidebar** — "Add Server" accepts the same manifest formats, plus a form for adding a remote server directly (URL, transport, optional auth header).
-- **Manifest URL** — a JSON file, either already carrying its code (`scriptBase64` / `moduleBytesBase64`) or naming it via `scriptUrl` / `moduleUrl` resolved relative to that URL; Harbor fetches the code once and embeds it.
-- **Zip file** — a `manifest.json` plus the script or `.wasm` file it names, zipped together (stored, uncompressed, or deflate).
+There's no "MCP Servers" panel or "Add Server" dialog. The sidebar's **Tools** panel has three entry points:
+
+- **Directory** (`extension/src/directory.html`) — one-click install of the servers Harbor bundles, plus a URL field and a drag-and-drop/file-picker for `.json`, `.mcp.json` and `.zip`/`.mcp.zip` files. A URL or zip install through here needs `runtime` set in the manifest (see **Root Fields** below).
+- **+ File** — uploads a `.wasm` file, or a raw `.json` manifest, straight to the background, without fetching anything. A manifest here can guess `runtime` from which fields are present, but a relative `scriptUrl`/`moduleUrl` won't resolve — only an embedded (`scriptBase64`/`moduleBytesBase64`) or absolute-URL manifest actually runs.
+- **+ Remote** — a form for adding a `remote`-runtime server directly (URL, transport, optional auth header).
+- **Manifest URL** (via Directory) — a JSON file, either already carrying its code (`scriptBase64` / `moduleBytesBase64`) or naming it via `scriptUrl` / `moduleUrl` resolved relative to that URL; Harbor fetches the code once and embeds it.
+- **Zip file** (via Directory) — a `manifest.json` plus the script or `.wasm` file it names, zipped together (stored, uncompressed, or deflate).
 
 ## Minimal Example
 
@@ -67,7 +70,7 @@ A server with secrets and OAuth:
 | `id` | string | **Yes** | Unique among installed servers. Harbor names each tool `<id>/<toolName>`, so `id` can't contain `/`; Harbor refuses to install one that does |
 | `name` | string | **Yes** | Display name |
 | `version` | string | By convention | Not validated by Harbor today, but every bundled and example manifest sets it |
-| `runtime` | `"js"` \| `"wasm"` \| `"remote"` | No | If omitted, the install flow guesses from which fields are present (a script → `js`, a module → `wasm`) |
+| `runtime` | `"js"` \| `"wasm"` \| `"remote"` | Depends | **Required** for a Directory URL or zip install — without it, the loader doesn't know whether to fetch `scriptUrl` or `moduleUrl`, and the install fails with "No executable code found". Only the sidebar's raw **+ File** JSON upload guesses it from which fields are present (a script → `js`, a module → `wasm`). Set it explicitly either way. |
 | `permissions` | string[] | No | Carried through from the manifest, not currently read or enforced by anything — don't rely on it |
 | `capabilities.network.hosts` | string[] | No | JS-only; see [JS_MCP_SERVER_SPEC.md](./JS_MCP_SERVER_SPEC.md#available-globals-quickjs-in-the-bridge) |
 | `secretsDecl` | SecretDeclaration[] | No | See **Secrets** below |
@@ -100,7 +103,7 @@ JS servers (`runtime: "js"`): `scriptUrl` or `scriptBase64`. WASM servers (`runt
 | `remoteTransport` | `"sse"` \| `"websocket"` | No | Defaults to `"sse"` |
 | `remoteAuthHeader` | string | No | Sent as the `Authorization` header, e.g. `"Bearer <token>"` |
 
-A person's own installed remote servers only support `sse` and `websocket` today (the sidebar's "Add Server" form offers just those two). Streamable HTTP is the default transport for a *site's* own `document.modelContext` server registration, which is a separate, page-facing mechanism — not something a person installs here.
+A person's own installed remote servers only support `sse` and `websocket` today (the sidebar's **+ Remote** form offers just those two). Streamable HTTP is the default transport for a *site's* own server registration — `agent.mcp.register()` or `<link rel="mcp-server">` — which is a separate, page-facing mechanism (see [WEB_AGENTS_API.md](WEB_AGENTS_API.md)), not something a person installs here. `document.modelContext` is a different thing: a page's own WebMCP tools, with no transport of its own.
 
 ### Secrets
 
@@ -142,7 +145,7 @@ The person types values into Harbor's sidebar; Harbor stores them locally and in
 | `tokenEnvVar` | string | **Yes** | Env var the access token is injected as |
 | `refreshTokenEnvVar` | string | No | Declared for completeness; Harbor doesn't currently inject a refresh token through it |
 
-Harbor runs the OAuth flow, stores the tokens, and injects the access token before starting the server. There's no user-supplied-OAuth-app mode and no API-enablement wizard — that's on the person's Google/GitHub app, outside Harbor.
+Harbor runs the OAuth flow, stores the tokens, and injects the access token before starting the server — but only when the server is installed from the Directory's bundled Gmail card; a URL- or file-installed `oauth` server can't sign in today (see [OAUTH_GUIDE.md](OAUTH_GUIDE.md)). There is a user-supplied-OAuth-app mode: the sidebar's Settings → App credentials lets a person enter their own Google/GitHub app's Client ID/secret, which Harbor then uses for every `oauth` server. There's no API-enablement wizard — registering scopes and enabling APIs is on the person's Google/GitHub app, outside Harbor.
 
 ### Tools
 

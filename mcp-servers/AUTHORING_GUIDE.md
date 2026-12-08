@@ -101,7 +101,7 @@ main().catch(console.error);
 |--------|-------------|
 | `MCP.readLine()` | Read next JSON-RPC request (returns Promise) |
 | `MCP.writeLine(str)` | Write JSON-RPC response |
-| `MCP.requestHost(method, params)` | Ask the extension to run a host-mediated action (browser capture); most servers don't need it |
+| `MCP.requestHost(method, params)` | Ask the extension to run a host-mediated action: browser-capture methods (gated to the Harbor sidebar/Tool Tester), or `http.get` (open to any server, `https://` only, no capability check); most servers don't need either |
 | `fetch(url, opts)` | Only defined if `capabilities.network.hosts` is non-empty — currently on/off, not yet a per-host filter |
 | `process.env` | Environment variables and secrets |
 | `console.*` | Logging, prefixed `[JS:<server-id>]` in the browser console |
@@ -190,8 +190,8 @@ rollup src/server.js --file dist/server.js --format=iife
 ### Project Setup
 
 ```bash
-# Create new project
-cargo new --name my-mcp-server .
+# Create new project (cargo new refuses a non-empty directory; use init instead)
+cargo init --name my-mcp-server .
 
 # Add wasm target
 rustup target add wasm32-wasip1
@@ -341,6 +341,7 @@ The WASM binary will be at `target/wasm32-wasip1/release/my-mcp-server.wasm` (Ca
   "version": "1.0.0",
   "description": "A WASM MCP server",
 
+  "runtime": "wasm",
   "moduleUrl": "target/wasm32-wasip1/release/my-mcp-server.wasm",
 
   "tools": [
@@ -568,23 +569,17 @@ Harbor handles:
 
 ## Testing Your Server
 
-### Local Testing with stdio
+### Local Testing
 
-Test your server by piping JSON-RPC messages:
-
-```bash
-# List tools
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node server.js
-
-# Call a tool
-echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"greet","arguments":{"name":"World"}}}' | node server.js
-```
+There's no local harness for a JS server today: it depends on the `MCP` global the bridge's QuickJS engine injects, which plain Node doesn't provide, so `node server.js` fails with `ReferenceError: MCP is not defined`. To iterate, install the server in Harbor and watch the browser console (below), or write your own `MCP` stub if you need to run the protocol logic outside Harbor.
 
 ### Testing with Harbor
 
-1. Load your manifest in Harbor's "Add Server" dialog
-2. Point to your local files
-3. Use the Harbor sidebar to test tool calls
+There's no "Add Server" dialog. From the sidebar's **Tools** panel:
+
+1. **JS server:** serve your directory over HTTP and install by URL in the Directory, or zip `manifest.json` with your script and install the zip. Either way, set `runtime: "js"` explicitly.
+2. **WASM server:** use **+ File** and pick the built `.wasm` directly — a URL or zip install currently falls back to a non-functional stub for WASM (see [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md)).
+3. Use the Harbor sidebar to test tool calls.
 
 ### Debugging
 
@@ -593,7 +588,7 @@ echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"greet","ar
 - Check that the bridge is connected if nothing shows up at all
 
 **WASM:**
-- Use `eprintln!` for debug output (goes to stderr)
+- `eprintln!` output doesn't currently surface anywhere Harbor shows you — stderr is folded into the same stream as a tool's JSON-RPC output, and any line that doesn't parse as JSON is silently dropped. Don't rely on it for debugging; test your logic outside WASI first.
 - Check WASI compatibility issues
 - Remember each call runs in a fresh WASI instance — no in-memory state between calls
 

@@ -103,18 +103,14 @@ Permanently delete an email.
 
 ## Installation
 
+This server is bundled with Harbor, as the Gmail card in the sidebar's **Tools → Directory**. That's currently the only install path that can sign in: a URL- or file-installed copy of this manifest can't start the OAuth flow.
+
 ### Via Harbor UI
 
-1. Open Harbor sidebar
-2. Go to MCP Servers → Add Server
-3. Enter the manifest URL or upload `manifest.json`
-4. Complete the Google OAuth authorization
-
-### Manual Installation
-
-1. Copy `manifest.json` and `gmail-harbor.js` to your server
-2. Add the server in Harbor settings
-3. Configure OAuth credentials
+1. Open Settings → **App credentials** and enter a Google Client ID/secret, if you haven't already (Harbor doesn't ship its own — see [OAUTH_GUIDE.md](../../../docs/OAUTH_GUIDE.md)).
+2. Open the Harbor sidebar's **Tools → Directory**.
+3. Click **Install** on the Gmail card.
+4. Complete the Google OAuth authorization in the tab Harbor opens.
 
 ## OAuth Configuration
 
@@ -124,7 +120,7 @@ This server requires Google OAuth with the following scopes:
 - `gmail.send` - Send emails
 - `gmail.modify` - Modify labels
 
-Harbor handles the OAuth flow automatically. When you first use the server, you'll be prompted to authorize Gmail access.
+Harbor handles the OAuth flow automatically, as part of installing the server from the Directory (above) — not on first tool use.
 
 ## Gmail Query Syntax
 

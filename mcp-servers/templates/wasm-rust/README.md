@@ -26,7 +26,7 @@ A starter template for building WASM MCP servers in Rust for Harbor.
    ```
 
 6. Test with Harbor:
-   - Load the manifest in Harbor
+   - There's no "Add Server" dialog. Use the sidebar's **Tools → + File** and pick the built `.wasm` file directly — a URL or zip install currently falls back to a non-functional stub for WASM servers (see [MCP_WASM_MANIFEST_SPEC.md](../../../docs/MCP_WASM_MANIFEST_SPEC.md)).
    - Call your tools from the sidebar
 
 ## Prerequisites
@@ -117,7 +117,7 @@ Example:
 
 ### Getting System Time
 
-WASM can't access the system clock. If you need the current time, have the host pass it as a parameter or use the time server as a dependency.
+WASM can't access the system clock. If you need the current time, have the host pass it as a parameter — this is how the bundled `time-wasm` server works. Servers can't call each other, so there's no "depend on the time server" option.
 
 ## Optimizing WASM Size
 

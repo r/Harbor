@@ -75,8 +75,8 @@ Your agent can only call the tools a page offers. It can't click, type or read t
 MCP servers give the AI tools like timezone conversion, email, or a server of your own.
 
 1. Open the sidebar's **Tools** panel and click **Directory** to browse the bundled servers (Time Server, Echo Server, Gmail).
-2. Click **Install** on one, for example the Time Server.
-3. Harbor starts it for you; back in the Tools panel it shows a **Running** status.
+2. Time Server and Echo Server are already installed and running — they're bundled with Harbor and start automatically. Gmail is the one that needs an **Install** click, which also takes you through Google sign-in (see [OAUTH_GUIDE.md](OAUTH_GUIDE.md)).
+3. To try starting and stopping a server yourself, use the Tools panel directly: find Time Server or Echo Server in the list and use its Stop/Start control.
 
 ---
 
@@ -107,8 +107,8 @@ The Harbor sidebar lets you:
 
 - **Agent sessions** — See every site with a session open, and stop it with **Terminate** (shown only while one exists)
 - **Activity** — Every permission decision, newest first, with a **Why?** link; above it, every turn a site ran on your own agent, with its tool calls
-- **Site permissions** — What you've allowed or denied, site by site, with **Revoke**
-- **Browser agent capabilities** — Switches for whole families of the API: Text Generation, Tool Access, Agentic Tool Use, Browser Interaction, Browser Control
+- **Site permissions** — What you've allowed or denied, site by site, with **Revoke All**
+- **Browser agent capabilities** — Switches for whole families of the API: Text generation, Tool access, Agentic tool use, Browser interaction, Browser control
 - **Tools** — Install, start and stop MCP servers, and open the Directory to browse bundled ones
 - **Settings** — Your agent (built-in model or an ACP agent), Harbor's built-in model, and app credentials for OAuth
 
@@ -126,7 +126,7 @@ The demos are static pages, not something the sidebar opens. Follow [Quickstart 
 
 **From the bundled list:** open the sidebar's **Tools** panel, click **Directory**, then **Install** on a server. Harbor starts it automatically.
 
-**From a URL or file:** in the Directory's "Install from URL or File" section, give the address of an MCP server package — a single-file distributable manifest (`.json`/`.mcp.json`), a `.zip` package, or a URL whose manifest points at hosted files — or drop the file itself. This isn't a generic "paste a GitHub repo" installer: the URL or file has to be one of these package shapes.
+**From a URL or file:** in the Directory's "Install from URL or File" section, give the address of an MCP server package — a single-file distributable manifest (`.json`/`.mcp.json`), a `.zip` package, or a URL whose manifest points at hosted files — or drop the file itself. This isn't a generic "paste a GitHub repo" installer: the URL or file has to be one of these package shapes. A manifest you drop here needs `runtime` set, and either its code embedded or an absolute `scriptUrl`/`moduleUrl` — a manifest that only names a relative file won't resolve.
 
 **A remote server you run yourself:** in the sidebar's **Tools** panel, click **+ Remote** and give its address (SSE or WebSocket) and, if it needs one, an authorization header.
 
@@ -137,7 +137,7 @@ A server's status is one of two states, plus one variant:
 | Status | Meaning |
 |--------|---------|
 | Running | Server is connected and operational |
-| Running (Stub) | A JS-runtime server with no bridge connected — it runs in a bundled in-browser fallback with no real tools |
+| Running (Stub) | A JS-runtime server with no bridge connected. For Echo Server, this still runs real tools — it falls back to an in-browser Worker (the sidebar labels it "(Stub)" too, but it isn't one). Every other JS server falls back to an actual stub: it lists its declared tools, but answers each call with a message explaining the bridge isn't connected. |
 | Stopped | Installed but not running |
 
 ### API Keys
@@ -179,13 +179,12 @@ Some MCP servers need credentials (an API key, for example):
    cat ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/harbor_bridge.json
    ```
 
-2. **Verify the extension ID** in `allowed_origins` matches your Harbor extension ID from `chrome://extensions`
+2. **Verify the extension ID** in `allowed_origins` matches your Harbor extension ID from `chrome://extensions`. `install.sh` writes the stable ID from `manifest.chrome.json`'s `key`, so no manual edit is needed for a normal build — only a custom build without that key would need one.
 
-3. **Reinstall the bridge** and update the manifest:
+3. **Reinstall the bridge**:
    ```bash
    cd bridge-rs
    ./install.sh
-   # Then edit the manifest to add your extension ID
    ```
 
 4. **Restart Chrome completely**
@@ -194,7 +193,7 @@ Some MCP servers need credentials (an API key, for example):
 
 **Safari:**
 
-1. **Make sure the bridge is running in HTTP mode:** `harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you.
+1. **Make sure the bridge is running in HTTP mode:** `harbor-bridge --http-server`. Safari reaches it at `127.0.0.1:8766`; nothing starts it for you. This mode accepts requests from any web origin, not just Safari's extension, so run it only while you need it and not while browsing untrusted sites.
 
 → See [Safari Setup](QUICKSTART_SAFARI.md) for details.
 
@@ -228,7 +227,7 @@ Some MCP servers need credentials (an API key, for example):
 
 1. You may have previously denied permission
 2. Go to Harbor sidebar → **Site permissions**
-3. Find the site and click **Revoke**, so it's asked again
+3. Find the site and click **Revoke All**, so it's asked again
 4. Refresh the page and try again
 
 ---

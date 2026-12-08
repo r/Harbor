@@ -60,10 +60,11 @@ Harbor has a hybrid architecture with two execution paths:
 
 ```
 ┌─────────────────────────┐   postMessage    ┌──────────────────────────┐
-│      Web Page           │ ◄───────────────► │  Content Script          │
+│      Web Page           │ ◄───────────────► │  Page-world script       │
 │  LanguageModel / agent  │                   │  (injected.ts)           │
 └─────────────────────────┘                   └───────────┬──────────────┘
-                                                          │ chrome.runtime
+                                                          │ content-script.ts,
+                                                          │ then chrome.runtime
                                                           ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     Browser Extension (Chrome/Firefox)                   │
@@ -89,7 +90,7 @@ Harbor has a hybrid architecture with two execution paths:
                                           └──────────────┘              └──────────────┘
 ```
 
-A WASM or remote/site MCP server never reaches the bridge at all — it's hosted entirely in the extension's own in-browser runtime (`extension/src/wasm/`, `extension/src/mcp/`). Only prompts to an LLM provider and calls to a **JS** MCP server cross native messaging into the Rust bridge; the JS server itself then runs sandboxed in the bridge's QuickJS runtime (`bridge-rs/src/js/`), not as an `npx`/`uvx` subprocess. See [MCP_HOST.md](MCP_HOST.md) for the full picture.
+A WASM or remote/site MCP server never reaches the bridge at all — it's hosted entirely in the extension's own in-browser runtime (`extension/src/wasm/`, `extension/src/mcp/`). Prompts to an LLM provider and calls to a **JS** MCP server cross native messaging into the Rust bridge; the JS server itself then runs sandboxed in the bridge's QuickJS runtime (`bridge-rs/src/js/`), not as an `npx`/`uvx` subprocess. So do several other things this diagram leaves out: the person's own ACP agent (`acp.*`, the primary path for a site's model/tool calls once one is configured — see [ACP_BACKEND_DESIGN.md](ACP_BACKEND_DESIGN.md)), OAuth flows (`oauth.*`), and the person's outside agent reaching into page tools (`page_tools.*`, `agent_tabs.*`, `host_request`). See the [Method Registry](#bridge-protocol) below for the full list, and [MCP_HOST.md](MCP_HOST.md) for the MCP picture.
 
 ### Data Flow
 
@@ -105,6 +106,8 @@ A WASM or remote/site MCP server never reaches the bridge at all — it's hosted
 3. **Background Script** → Sends a native message (`llm.*` or `js.*`) to the Rust bridge
 4. **Rust Bridge** → Executes via the configured LLM provider, or the QuickJS sandbox running the JS server's code
 5. **Response** → Flows back through the same chain
+
+This is the path a page's own calls take. The person's own ACP agent, OAuth flows, and the person's outside agent reaching into page tools cross the same native messaging channel by other methods (`acp.*`, `oauth.*`, `page_tools.*`/`agent_tabs.*`) — see the [Method Registry](#bridge-protocol) below.
 
 ---
 
@@ -195,7 +198,7 @@ if (typeof window.agent !== 'undefined') {
 }
 
 // Wait for provider to be ready (Harbor-specific event)
-window.addEventListener('harbor-provider-ready', () => {
+window.addEventListener('agent-ready', () => {
   console.log('Harbor is ready to use');
 });
 ```
@@ -367,11 +370,10 @@ agent.run(options: {
 **Event Types:**
 ```typescript
 type RunEvent =
-  | { type: 'status'; message: string }
-  | { type: 'tool_call'; tool: string; args: unknown }
-  | { type: 'tool_result'; tool: string; result: unknown; error?: ApiError }
-  | { type: 'token'; token: string }
-  | { type: 'final'; output: string; citations?: Citation[] }
+  | { type: 'thinking'; content: string }
+  | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; tool: string; result: unknown }
+  | { type: 'final'; output: string }
   | { type: 'error'; error: ApiError };
 ```
 
@@ -382,17 +384,14 @@ for await (const event of window.agent.run({
   task: 'What GitHub repos do I have?'
 })) {
   switch (event.type) {
-    case 'status':
-      console.log('Status:', event.message);
+    case 'thinking':
+      console.log('Thinking:', event.content);
       break;
     case 'tool_call':
       console.log('Calling:', event.tool);
       break;
     case 'tool_result':
       console.log('Result:', event.result);
-      break;
-    case 'token':
-      process.stdout.write(event.token);
       break;
     case 'final':
       console.log('\n\nFinal:', event.output);
@@ -465,16 +464,16 @@ extension code.
 
 | Surface | Where it lives | Notes |
 |---|---|---|
-| Per-origin grants | `browser.storage.local` (`harbor_permissions:*`) | Resolved at Tier 8. Same storage `requestPermissions` writes to. |
+| Per-origin grants | `browser.storage.local` (`harbor_origin_permissions`) | Resolved at Tier 8. Same storage `requestPermissions` writes to. |
 | Audit ring buffer | In-memory in `extension/src/policy/audit.ts` | ~5,000 records. Wiped on extension restart. |
 | Watchdog state | In-memory in `extension/src/policy/watchdog.ts` | Per-origin, reset from the sidebar. |
-| Policy documents | `browser.storage.managed` (managed) + `browser.storage.local` (user) | Loaded by `extension/src/policy/store.ts`. |
+| Policy documents | `browser.storage.managed` (managed) + `browser.storage.local` (user, under `harbor_policy_v2`) | Loaded by `extension/src/policy/store.ts`. |
 
 ---
 
 ## Bridge Protocol
 
-The extension talks to `bridge-rs` over native messaging: length-prefixed JSON on the bridge's stdin/stdout. Most calls are a JSON-RPC-shaped request/response (`native_messaging.rs`, `rpc/mod.rs`); two kinds of message skip that shape, below.
+The extension talks to `bridge-rs` over native messaging: length-prefixed JSON on the bridge's stdin/stdout. Most calls are a JSON-RPC-shaped request/response (`native_messaging.rs`, `rpc/mod.rs`); a few other message shapes also appear on the same channel, below.
 
 ### Message Format
 
@@ -486,14 +485,16 @@ interface RpcMessage {
   params?: unknown;
 }
 
+// The bridge's actual reply carries type: 'rpc_response'
 interface RpcResponse {
+  type: 'rpc_response';
   id: string | number;
   result?: unknown;
   error?: { code: number; message: string };
 }
 ```
 
-`llm.chat_stream` and `acp.open` are streaming methods: the bridge answers with a series of `{ type: 'stream', id, event }` messages instead of one `RpcResponse`. A `host_request`/`host_response` pair (not an extension-initiated RPC) is how the bridge asks the extension to do something on its behalf — opening or reading a tab the person's outside agent asked for (`agent_tabs.rs`).
+`llm.chat_stream` and `acp.open` are streaming methods: the bridge answers with a series of `{ type: 'stream', id, event }` messages instead of one `RpcResponse`. A `host_request`/`host_response` pair (not an extension-initiated RPC) is how the bridge asks the extension to do something on its behalf — opening or reading a tab the person's outside agent asked for (`agent_tabs.rs`). The bridge also emits `{ type: 'console', server_id, level, message }` for a JS server's console calls, and `{ type: 'status', status, message }` on its own startup — neither is a reply to any request.
 
 ### Method Registry
 
@@ -505,7 +506,7 @@ The full, current list is the handler registry in `bridge-rs/src/rpc/mod.rs` —
 | `js.*` | `start_server`, `stop_server`, `call` (one call into a running JS server), `list_servers` — the QuickJS sandbox; see [MCP_HOST.md](MCP_HOST.md) |
 | `oauth.*` | `start_flow`, `get_tokens`, `status`, `revoke`, `list_providers`, `get_credentials_status`, `set_credentials`, `remove_credentials` — see [OAUTH_GUIDE.md](OAUTH_GUIDE.md) |
 | `mcp.*` | `register_tools`, `unregister_tools`, `list_tools`, `call_tool`, `poll_pending_calls`, `submit_call_result` — the Safari-only tool registry sync (the extension's WASM/remote servers can't reach Web Agents directly over HTTP there), not a bridge-side MCP client |
-| `fs.*` | `read`, `write`, `list` — used by the JS sandbox's filesystem capability |
+| `fs.*` | `read`, `write`, `list` — registered stubs; each one currently answers `-32002 "Filesystem access not implemented"`. JS servers have no filesystem access today. |
 | `acp.*` | `list_agents`, `get_agents`, `resolve_command`, `close`, plus the streaming `open` and the inline-dispatched `send`/`save_agents` — never answered over the Safari HTTP/WebSocket surface |
 | `page_tools.*` | `open`, `close` — the person's outside agent opening/using a page's tools (`AGENT_REACHES_TABS.md`); also never over HTTP |
 | `agent_tabs.*` | `info` (the relay itself is a `host_request`, not a method the extension calls) |
@@ -607,7 +608,7 @@ const response = await bridgeChat({
 });
 ```
 
-Streaming goes through the same `bridgeRequest('llm.chat_stream', ...)` path (`extension/src/llm/bridge-client.ts`), consumed as the series of token/done/error events `native_messaging.rs` emits for that method; see [Internal bridge chat contract](#internal-bridge-chat-contract) above.
+Streaming goes through `bridgeStreamRequest('llm.chat_stream', ...)` (`extension/src/llm/bridge-client.ts`), consumed as the series of token/done/error events `native_messaging.rs` emits for that method; see [Internal bridge chat contract](#internal-bridge-chat-contract) above.
 
 ### Tool Calling Support
 
@@ -621,11 +622,15 @@ There's no package installer, runtime detection, or process-isolation mode: noth
 
 ### Server Types and Where They Come From
 
+There's no "MCP Servers" panel or "Add Server" dialog. Install happens from the sidebar's **Tools** panel, which has three entry points: **Directory** (one-click install of bundled servers, plus a URL/file field that goes through `package-loader.ts`, resolving `scriptUrl`/`moduleUrl` and fetching or embedding the code), **+ Remote** (a form for `remote`-runtime servers), and **+ File** (uploads a `.wasm` or `.json` file directly to the background, without going through `package-loader.ts` — a raw manifest's `scriptUrl`/`moduleUrl` is stored as-is and resolved later, which fails for a relative URL).
+
 | Runtime | Source | Runs in |
 |---|---|---|
-| `wasm` | A bundled server (`extension/src/directory.ts`'s `BUNDLED_SERVERS`), a `.wasm`/manifest `.json`/`.zip` package loaded by URL or file (`extension/src/storage/package-loader.ts`) | The extension's own WASM sandbox |
+| `wasm` | A bundled server (`extension/src/directory.ts`'s `BUNDLED_SERVERS`), the Directory's URL/file install (`extension/src/storage/package-loader.ts`), or the sidebar's **+ File** (`.wasm` binary, or a raw `.json` manifest with embedded bytes) | The extension's own WASM sandbox |
 | `js` | Same sources, with JS source instead of WASM | The bridge's QuickJS sandbox (`js.start_server`/`js.call`), so it needs the bridge connected — otherwise the sidebar shows it as "Running (Stub)" |
 | `remote` | A URL the person adds from the sidebar's Tools panel (`+ Remote`), or a site's own server from `agent.mcp.register()` | A direct SSE/WebSocket/streamable-HTTP connection from the extension (`extension/src/mcp/remote-transport.ts`) |
+
+A URL or zip install through the Directory needs `runtime` set explicitly in the manifest — without it, the loader can't tell which field (`scriptUrl` vs `moduleUrl`) to fetch, and the install fails with "No executable code found". Only the sidebar's raw **+ File** JSON upload guesses `runtime` from which fields are present.
 
 ### Manifest Storage
 
@@ -640,7 +645,7 @@ const servers = await loadInstalledServers();
 await addInstalledServer(manifest);
 ```
 
-Starting and stopping a server just flips its manifest's `running` flag and, for a `js` server, calls `js.start_server`/`js.stop_server` on the bridge; there's no crash detection or automatic restart. A server's status is one of two states: **Running** or **Stopped** (plus **Running (Stub)** for a `js` server when the bridge isn't connected).
+Starting a server successfully persists `autostart: true` on its manifest (plus the live `tools/list` result), and stopping clears it; for a `js` server, starting and stopping also call `js.start_server`/`js.stop_server` on the bridge. Every server with `autostart: true` is started again the next time the extension loads — that's the restart policy; there's no crash detection beyond it. "Running" itself is in-memory state, not anything stored. A server's status is one of two states: **Running** or **Stopped** (plus **Running (Stub)** for a `js` server when the bridge isn't connected).
 
 ### Secret Management
 
@@ -760,18 +765,11 @@ interface AgentRunOptions {
 }
 
 type RunEvent =
-  | { type: 'status'; message: string }
-  | { type: 'tool_call'; tool: string; args: unknown }
-  | { type: 'tool_result'; tool: string; result: unknown; error?: ApiError }
-  | { type: 'token'; token: string }
-  | { type: 'final'; output: string; citations?: Citation[] }
+  | { type: 'thinking'; content: string }
+  | { type: 'tool_call'; tool: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; tool: string; result: unknown }
+  | { type: 'final'; output: string }
   | { type: 'error'; error: ApiError };
-
-interface Citation {
-  source: 'tab' | 'tool';
-  ref: string;
-  excerpt: string;
-}
 
 interface ApiError {
   code: string;

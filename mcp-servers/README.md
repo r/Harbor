@@ -48,17 +48,15 @@ These servers demonstrate real-world integrations and patterns.
 
 ### From Harbor UI
 
-1. Open the Harbor sidebar in your browser
-2. Go to "MCP Servers"
-3. Click "Add Server"
-4. Either:
-   - Paste a manifest URL
-   - Upload a manifest file
-   - Browse the server catalog
+There's no "MCP Servers" panel or "Add Server" dialog. Open the Harbor sidebar's **Tools** panel, and use one of:
+
+- **Directory** — one-click install of bundled servers, plus a URL field and a drag-and-drop/file-picker for `.json`/`.mcp.json`/`.zip` packages. A URL or zip install needs `runtime` set explicitly in the manifest.
+- **+ File** — upload a `.wasm` file, or a raw `.json` manifest with its code embedded (or an absolute `scriptUrl`/`moduleUrl`).
+- **+ Remote** — add a `remote`-runtime server by URL, transport and optional auth header.
 
 ### From Manifest URL
 
-Servers can be installed from a URL pointing to their `manifest.json`:
+Through the Directory, servers can be installed from a URL pointing to their `manifest.json`:
 
 ```
 https://example.com/my-mcp-server/manifest.json
@@ -66,7 +64,7 @@ https://example.com/my-mcp-server/manifest.json
 
 ### Local Development
 
-For local development, upload a manifest file (or a zip containing one) from the sidebar's "Add Server" form or the directory page's drag-and-drop/file picker.
+For local development, either serve your server's directory over HTTP and install it by URL in the Directory, or zip `manifest.json` with its script/`.wasm` file and install the zip. The sidebar's **+ File** only takes a `.wasm` binary or a self-contained `.json` manifest (code embedded, not referenced by a relative path).
 
 ## Quick Start: Create Your Own Server
 
@@ -80,7 +78,8 @@ cd my-server
 # Edit manifest.json with your server info
 # Edit server.js with your tool implementations
 
-# Test locally with Harbor
+# Test with Harbor: serve this directory over HTTP and install by URL
+# in the Directory, or zip manifest.json + server.js and install the zip
 ```
 
 See [templates/javascript/](./templates/javascript/) for the full template.
@@ -98,7 +97,9 @@ cd my-server
 # Build
 cargo build --release --target wasm32-wasip1
 
-# Test with Harbor
+# Test with Harbor: install the built .wasm directly via the sidebar's
+# + File (URL/zip installs currently fall back to a non-functional stub
+# for WASM — see MCP_WASM_MANIFEST_SPEC.md)
 ```
 
 See [templates/wasm-rust/](./templates/wasm-rust/) for the full template.
@@ -114,11 +115,11 @@ For comprehensive documentation on writing MCP servers, see:
 
 ## Server Capabilities
 
-Only JS servers have anything resembling a capability: declaring at least one host under `capabilities.network.hosts` turns on `fetch` inside their sandbox. OAuth (`oauth`) and secrets (`secretsDecl`) are configuration, not a capability grant — see [MCP_MANIFEST_SPEC.md](../docs/MCP_MANIFEST_SPEC.md). WASM servers have no network or filesystem access today, regardless of what a manifest claims.
+Only JS servers have anything resembling a capability: declaring at least one host under `capabilities.network.hosts` turns on `fetch` inside their sandbox — an on/off switch, not yet a per-host filter. OAuth (`oauth`) and secrets (`secretsDecl`) are configuration, not a capability grant — see [MCP_MANIFEST_SPEC.md](../docs/MCP_MANIFEST_SPEC.md). WASM servers have no network or filesystem access today, regardless of what a manifest claims.
 
 ## Security Model
 
-- **JavaScript servers** run in the native bridge's QuickJS, with a capability-gated `fetch`. If the bridge isn't connected, one bundled server (`echo-js`) falls back to an in-browser Web Worker with everything network-related simply deleted; other JS servers fall back to a stub.
+- **JavaScript servers** run in the native bridge's QuickJS, with `fetch` gated on/off by `capabilities.network.hosts` (not a filesystem capability — JS servers have no filesystem access). `MCP.requestHost('http.get', ...)` is a separate path that's open to any JS server regardless of capabilities. If the bridge isn't connected, one bundled server (`echo-js`) falls back to an in-browser Web Worker with everything network-related simply deleted; other JS servers fall back to a stub.
 - **WASM servers** run inside the extension itself, under WASI, with no network or filesystem access.
 
 See [JS_MCP_SERVER_SPEC.md](../docs/JS_MCP_SERVER_SPEC.md) and [MCP_WASM_MANIFEST_SPEC.md](../docs/MCP_WASM_MANIFEST_SPEC.md) for the details of each sandbox.
