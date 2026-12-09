@@ -411,6 +411,21 @@ test("Skink's adapter finds a page tool whose name Skink shortened", async () =>
   assert.equal(skinkAdapter.find(tools, { page: 'echo' }), undefined);
 });
 
+test("a page's own prompt gets its marker echoed, outside any case", async (t) => {
+  const model = await startModel();
+  t.after(() => model.close());
+  const run = model.begin({ id: 'x', steps: [{ page: 'echo' }] }, adapter, 'http://site');
+  const reply = await ask(model, {
+    tools: [],
+    messages: [
+      { role: 'system', content: 'You are the conformance model.' },
+      { role: 'user', content: 'Answer conformance-prompt:7c41' },
+    ],
+  });
+  assert.equal(reply.content, 'lm-echo:7c41');
+  assert.equal(run.status, null);
+});
+
 // The Harbor runner swaps Firefox's bridge registration for a run. These use a
 // temporary directory in place of the real registration.
 async function swapPlaces(t) {

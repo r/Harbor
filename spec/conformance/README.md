@@ -26,7 +26,8 @@ Each case ends **passed**, **failed**, or **unsupported**. Unsupported means the
 | `agent-guide` | The site's `/.well-known/agent-guide.json` (the WebMCP site-guide proposal, webmachinelearning/webmcp#340) reaches the agent. |
 | `agent-capabilities` | `window.agent.capabilities()` reports `apiVersion`, `features` and a `scopes` list that includes `model:prompt`. |
 | `agent-permissions` | A malformed `requestPermissions()` rejects with `TypeError`. A request for `model:prompt` resolves granted once the person (the runner) allows it, and `permissions.list()` then shows the grant for the page's origin. |
-| `page-apis` | Not judged: which agent-related APIs a page can see, including any that reach outside the page's own document (`window.agent.browser`, tabs). A site shouldn't control anything outside its document, so a host offering those shows it here. A browser's own APIs count too: Skink's `LanguageModel`, for one, is Chromium's built-in Prompt API, not something Skink adds. |
+| `prompt-api` | A page prompts through the Prompt API's `LanguageModel`: `availability()` answers `available`, and a nonce the page sends with `prompt()`, then with `promptStreaming()`, comes back from the scripted model. The runner grants `model:prompt` where the host asks. A `LanguageModel` the agent's model doesn't answer, such as one a browser ships, fails. |
+| `page-apis` | Not judged: which agent-related APIs a page can see, including any that reach outside the page's own document (`window.agent.browser`, tabs). A site shouldn't control anything outside its document, so a host offering those shows it here. A browser's own APIs count too: a `LanguageModel` a browser ships shows here even when the agent's model doesn't answer it (`prompt-api` checks that). |
 
 Page tools return plain strings, the most neutral WebMCP answer. Every tool declares `readOnlyHint`, so hosts that ask before acting tools don't stop the run; whether a host honors annotations isn't checked here, since the agent's model never sees them.
 
@@ -86,10 +87,12 @@ Runs on 2026-12-08 UTC, stock goose 1.61.1, Firefox in a temporary profile, with
 | `site-server-script` | unsupported | passed |
 | `agent-guide` | unsupported | unsupported |
 | `agent-capabilities`, `agent-permissions` | passed | passed |
+| `prompt-api` | passed | passed |
 
 - **outside:** harbor-mcp gives an agent outside the browser a page's own tools, not the site's MCP servers.
 - **acp:** a server the page registers with `agent.mcp.register()` reaches the agent once the person allows it. A `<link rel="mcp-server">` alone doesn't: `agent.mcp.discover()` reports the page's links back to the page, and the page registers what it wants the agent to have.
 - **Both:** Harbor doesn't read `/.well-known/agent-guide.json`.
+- **`prompt-api`** was run later, at `b33b52a5`, with the same extension and bridge. On `acp` the page's prompt reaches the scripted model through goose, Harbor's backend. On `outside` goose isn't Harbor's backend, so it's answered by Harbor's own model, which the run sets to the scripted one: the pass shows Harbor's `LanguageModel` works, not that the page reached goose. `create()` asks for `model:prompt` itself, and the runner grants it.
 - **`agent-capabilities` and `agent-permissions`:** on `acp`, the page's request for `model:prompt` needs no prompt: the runner has already granted it to start `agent.run()`.
 
 Page APIs: `document.modelContext.registerTool`, `window.agent` (with `mcp.register`, `run` and `chat.open`) and `LanguageModel` yes; `navigator.modelContext` and `window.ai` no, both removed. `window.agent.browser` and its tabs are defined, and reach outside the page's document: Harbor keeps them as an experimental stopgap: the sidebar's Browser Interaction and Browser Control settings are off by default, and Harbor refuses the calls while they're off. The report only sees that they exist.
@@ -106,8 +109,9 @@ Runs on 2026-12-08 UTC, stock goose 1.61.1. Every case at Skink `7308e46ab`, whi
 | `site-server-script` | passed. Skink attaches the server only with the site's site-access grant, which also answers `mcp:servers.register`; the server must be on the page's exact origin, so unlike Harbor a loopback page can't register a loopback server on another port or host name (`localhost` from `127.0.0.1`, say). |
 | `agent-guide` | passed |
 | `agent-capabilities`, `agent-permissions` | passed. The runner answers Skink's "use your agent" prompt with **This session**. |
+| `prompt-api` | passed at `efd97ab4a`, the change that answers `LanguageModel` with the person's own model, run with goose built from that change (it adds a one-shot completion method). `create()` asks for `model:prompt` with the "use your agent" prompt. Failed before it, at `16ae7f003`: Chromium's `LanguageModel` answered `availability()` with `unavailable`. |
 
-Page APIs: `document.modelContext.registerTool`, `navigator.modelContext` and `window.agent` yes; `window.agent.mcp.register` yes; `run` and `chat.open` no, not yet; `window.agent.browser` and tabs no, by design: Skink gives a site no reach outside its own document. `LanguageModel` yes, from Chromium; `window.ai` no. The report looks for `window.ai` only to show whether a host still exposes that legacy surface, which Harbor removed; it isn't part of the contract.
+Page APIs: `document.modelContext.registerTool`, `navigator.modelContext` and `window.agent` yes; `window.agent.mcp.register` yes; `run` and `chat.open` no, not yet; `window.agent.browser` and tabs no, by design: Skink gives a site no reach outside its own document. `LanguageModel` yes: Chromium's before `efd97ab4a`, Skink's own from it; `window.ai` no. The report looks for `window.ai` only to show whether a host still exposes that legacy surface, which Harbor removed; it isn't part of the contract.
 
 ## Adding a host
 

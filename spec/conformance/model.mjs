@@ -6,6 +6,10 @@ import { createServer } from 'node:http';
 
 const MAX_WAITS = 3;
 
+// A page's own LanguageModel prompt carries this marker, and the model answers
+// with its nonce, so a case can tell a prompt reached the agent's model.
+const PROMPT_MARKER = /conformance-prompt:([a-z0-9]+)/;
+
 // Every message the runner sends for a case carries this tag, and the model
 // only plays a case for requests whose latest user message has it, so a
 // request left over from an earlier case can't count toward the next one.
@@ -242,6 +246,11 @@ export function startModel() {
     const body = JSON.parse(raw);
     requests.push({ at: Date.now(), tools: (body.tools ?? []).length });
     const lastUser = [...(body.messages ?? [])].reverse().find((m) => m.role === 'user');
+    const prompted = PROMPT_MARKER.exec(textOf(lastUser?.content));
+    if (prompted) {
+      respond(res, body, { text: `lm-echo:${prompted[1]}` });
+      return;
+    }
     const forCase =
       run &&
       !run.status &&

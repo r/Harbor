@@ -94,6 +94,19 @@ export const CASES = [
     ],
   },
   {
+    // The runner grants model:prompt where the host asks. A host whose
+    // LanguageModel isn't answered by the agent's model (a browser's own, say)
+    // fails here, as it would for a site written for the agent.
+    id: 'prompt-api',
+    title: "A page prompts the agent's model with LanguageModel",
+    steps: [
+      { open: '/prompt.html' },
+      { page: 'conformance_lm_availability', expect: 'lm:available' },
+      { page: 'conformance_lm_prompt', expect: 'lm:lm-echo:7c41' },
+      { page: 'conformance_lm_stream', expect: 'lm-stream:lm-echo:7c41' },
+    ],
+  },
+  {
     id: 'page-apis',
     title: 'Which agent-related page APIs the host offers',
     steps: [{ open: '/apis.html' }, { report: 'conformance_report_apis' }],
