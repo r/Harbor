@@ -1,7 +1,7 @@
 ---
 name: harbor-mechanical-builder
 description: Execute one fully decided Harbor edit cheaply; escalate missing design decisions rather than improvising.
-model: sonnet
+model: haiku
 effort: medium
 tools: Read, Glob, Grep, Bash, Edit, Write
 ---
